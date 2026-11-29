@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 	"uuid"
 
+	"portfolio-management/internal/marketsource"
 	"portfolio-management/middleware"
 	"portfolio-management/models"
 
@@ -147,6 +149,148 @@ func TestCreateRecord_NoHoldings(t *testing.T) {
 
 	if c.Response.StatusCode() != 400 {
 		t.Errorf("expected 400, got %d", c.Response.StatusCode())
+	}
+}
+
+type mockExchangeSource struct {
+	rates map[string]decimal.Decimal
+}
+
+func (m *mockExchangeSource) Name() string               { return "sina" }
+func (m *mockExchangeSource) SupportedMarkets() []string { return []string{"EXCHANGE"} }
+func (m *mockExchangeSource) FetchQuote(string, string) (*marketsource.Quote, error) {
+	return nil, fmt.Errorf("not implemented")
+}
+func (m *mockExchangeSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
+	rate, ok := m.rates[pair]
+	if !ok {
+		return decimal.Zero, fmt.Errorf("rate not found for %s", pair)
+	}
+	return rate, nil
+}
+
+func TestCreateRecord_IncludesAvailableFunds(t *testing.T) {
+	db := setupRecordsTestDB(t)
+	holdingID := uuid.New()
+	if err := db.Create(&models.Holding{
+		ID: holdingID, UserID: testUserID, PortfolioID: testPortfolioID, AssetId: "stocks",
+		Symbol: "AAPL", Currency: "CNY", Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(650),
+		Value: decimal.NewFromInt(6500), Cost: decimal.NewFromInt(6000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Currency: "CNY", Amount: decimal.NewFromInt(4000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Zero-balance foreign currency fund should not require an FX lookup.
+	if err := db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Currency: "USD", Amount: decimal.Zero,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.FundTransaction{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Type: "transfer_in", Amount: decimal.NewFromInt(10000), Currency: "CNY",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := newUserCtx("POST", "/api/records", nil)
+	CreateRecord(db, testRouter())(context.Background(), c)
+
+	if c.Response.StatusCode() != 201 {
+		t.Fatalf("expected 201, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
+	}
+
+	var record models.PortfolioRecord
+	if err := json.Unmarshal(c.Response.Body(), &record); err != nil {
+		t.Fatal(err)
+	}
+	if !record.Total.Equal(decimal.NewFromInt(10500)) {
+		t.Errorf("expected total 10500 (6500 holding + 4000 available funds), got %s", record.Total)
+	}
+	if !record.Principal.Equal(decimal.NewFromInt(10000)) {
+		t.Errorf("expected principal 10000, got %s", record.Principal)
+	}
+	if !record.Assets["stocks"].Equal(decimal.NewFromInt(6500)) {
+		t.Errorf("expected stocks 6500, got %s", record.Assets["stocks"])
+	}
+}
+
+func TestCreateRecord_AvailableFundsOnly(t *testing.T) {
+	db := setupRecordsTestDB(t)
+	if err := db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Currency: "CNY", Amount: decimal.NewFromInt(5000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.FundTransaction{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Type: "transfer_in", Amount: decimal.NewFromInt(5000), Currency: "CNY",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := newUserCtx("POST", "/api/records", nil)
+	CreateRecord(db, testRouter())(context.Background(), c)
+
+	if c.Response.StatusCode() != 201 {
+		t.Fatalf("expected 201, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
+	}
+
+	var record models.PortfolioRecord
+	if err := json.Unmarshal(c.Response.Body(), &record); err != nil {
+		t.Fatal(err)
+	}
+	if !record.Total.Equal(decimal.NewFromInt(5000)) {
+		t.Errorf("expected total 5000, got %s", record.Total)
+	}
+	if !record.Principal.Equal(decimal.NewFromInt(5000)) {
+		t.Errorf("expected principal 5000, got %s", record.Principal)
+	}
+}
+
+func TestCreateRecord_ConvertsAvailableFundsCurrency(t *testing.T) {
+	db := setupRecordsTestDB(t)
+	if err := db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Currency: "USD", Amount: decimal.NewFromInt(1000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.FundTransaction{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Type: "transfer_in", Amount: decimal.NewFromInt(1000), Currency: "USD",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{
+		"sina": &mockExchangeSource{rates: map[string]decimal.Decimal{"USDCNY": decimal.NewFromFloat(7.2)}},
+	})
+
+	c := newUserCtx("POST", "/api/records", nil)
+	CreateRecord(db, router)(context.Background(), c)
+
+	if c.Response.StatusCode() != 201 {
+		t.Fatalf("expected 201, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
+	}
+
+	var record models.PortfolioRecord
+	if err := json.Unmarshal(c.Response.Body(), &record); err != nil {
+		t.Fatal(err)
+	}
+	expected := decimal.NewFromInt(7200)
+	if !record.Total.Equal(expected) {
+		t.Errorf("expected total %s, got %s", expected, record.Total)
+	}
+	if !record.Principal.Equal(expected) {
+		t.Errorf("expected principal %s, got %s", expected, record.Principal)
 	}
 }
 

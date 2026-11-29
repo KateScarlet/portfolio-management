@@ -135,6 +135,13 @@ func CreateRecord(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			total = total.Add(convertedHoldings[i].Value)
 		}
 
+		fundsTotal, err := calcAvailableFundsTotal(ctx, db, user.UserID, portfolioID, displayCurrency, router)
+		if err != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		total = total.Add(fundsTotal)
+
 		if total.IsZero() {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "没有数据可记录"})
 			return

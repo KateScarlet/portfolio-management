@@ -20,6 +20,34 @@ import (
 
 var currencyConversionTolerance = decimal.RequireFromString("0.01")
 
+// calcAvailableFundsTotal sums all available funds for a user's portfolio converted to targetCurrency.
+func calcAvailableFundsTotal(ctx context.Context, db *gorm.DB, userID, portfolioID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
+	funds, err := gorm.G[models.AvailableFund](db).
+		Where("user_id = ? AND portfolio_id = ?", userID, portfolioID).
+		Find(ctx)
+	if err != nil {
+		return decimal.Zero, err
+	}
+
+	total := decimal.Zero
+	for _, f := range funds {
+		if f.Amount.IsZero() {
+			continue
+		}
+		amt := f.Amount
+		if f.Currency != "" && f.Currency != targetCurrency {
+			pair := f.Currency + targetCurrency
+			rate, err := router.ExchangeRate(userID, pair)
+			if err != nil {
+				return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: %w", pair, err)
+			}
+			amt = amt.Mul(rate)
+		}
+		total = total.Add(amt)
+	}
+	return total, nil
+}
+
 func CalcPrincipal(db *gorm.DB, portfolioID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
 	return calcPrincipalByQuery(db.Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}), targetCurrency, router)
 }
