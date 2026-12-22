@@ -22,6 +22,8 @@ function parseDecimalInput(value: string) {
   }
 }
 
+const NIL_UUID = "00000000-0000-0000-0000-000000000000"
+
 export default function SellModal({
   portfolioId,
   holding,
@@ -31,13 +33,22 @@ export default function SellModal({
 }: SellModalProps) {
   const mergedAccounts: MergedHoldingAccount[] =
     ("accounts" in holding ? (holding as MergedHolding).accounts : null) || []
-  const [accountId, setAccountId] = useState(
-    mergedAccounts.length === 1 ? mergedAccounts[0].accountId : holding.accountId || ""
-  )
+  const initialAccountId =
+    mergedAccounts.length > 0
+      ? mergedAccounts[0].accountId
+      : holding.accountId && holding.accountId !== NIL_UUID
+        ? holding.accountId
+        : ""
+  const [accountId, setAccountId] = useState(initialAccountId)
+  const initialAccount = mergedAccounts.find((a) => a.accountId === initialAccountId)
+  const initialMaxShares = initialAccount ? initialAccount.shares : holding.shares || "0"
+  const initialMaxValue = initialAccount ? initialAccount.value : holding.value || "0"
+  const holdingCurrency = holding.currency || displayCurrency
+
   const [sellPrice, setSellPrice] = useState(
-    holding.shares && toDecimal(holding.shares).isPositive()
+    toDecimal(initialMaxShares).isPositive()
       ? (holding.price || "0").toString()
-      : holding.value.toString()
+      : initialMaxValue.toString()
   )
   const [sellFee, setSellFee] = useState("")
   const [sellDate, setSellDate] = useState(new Date().toISOString().split("T")[0])
@@ -46,28 +57,32 @@ export default function SellModal({
 
   // 获取当前选中账户的持仓信息
   const selectedAccount = mergedAccounts.find((a) => a.accountId === accountId)
-  const maxShares = selectedAccount?.shares || holding.shares || "0"
+  const maxShares = selectedAccount ? selectedAccount.shares : holding.shares || "0"
+  const maxValue = selectedAccount ? selectedAccount.value : holding.value || "0"
+  const isShareBased = toDecimal(maxShares).isPositive()
   const [sellShares, setSellShares] = useState(
-    maxShares && toDecimal(maxShares).isPositive() ? maxShares.toString() : ""
+    toDecimal(initialMaxShares).isPositive() ? initialMaxShares.toString() : ""
   )
 
-  // 当账户切换时，重置卖出份额
+  // 当账户切换时，重置卖出份额/金额
   const handleAccountChange = (newAccountId: string) => {
     setAccountId(newAccountId)
     const newAccount = mergedAccounts.find((a) => a.accountId === newAccountId)
-    const newMaxShares = newAccount?.shares || holding.shares || "0"
+    const newMaxShares = newAccount ? newAccount.shares : holding.shares || "0"
+    const newMaxValue = newAccount ? newAccount.value : holding.value || "0"
     if (toDecimal(newMaxShares).isPositive()) {
       setSellShares(newMaxShares.toString())
     } else {
       setSellShares("")
+      setSellPrice(newMaxValue.toString())
     }
   }
 
   const confirmSell = async () => {
     const feeStr = sellFee || "0"
-    const dateMs = new Date(sellDate).toISOString()
+    const dateMs = sellDate ? new Date(sellDate).toISOString() : new Date().toISOString()
 
-    if (toDecimal(maxShares).isPositive() && holding.price) {
+    if (isShareBased && (holding.symbol || holding.price)) {
       const sShares = parseDecimalInput(sellShares)
       const sPrice = parseDecimalInput(sellPrice)
       if (!sShares?.isPositive()) {
@@ -84,9 +99,7 @@ export default function SellModal({
       }
 
       const targetHoldingId =
-        mergedAccounts.length > 0
-          ? mergedAccounts.find((a) => a.accountId === accountId)?.holdingId || holding.id
-          : holding.id
+        mergedAccounts.length > 0 ? selectedAccount?.holdingId || holding.id : holding.id
 
       try {
         const result = await api.sellHolding(
@@ -110,18 +123,16 @@ export default function SellModal({
         showToast("请输入有效的卖出金额", "error")
         return
       }
-      if (sValue.greaterThan(holding.value)) {
+      if (sValue.greaterThan(maxValue)) {
         showToast(
-          `卖出金额不能超过持有值 ${formatCurrencyByCode(holding.value, displayCurrency)}`,
+          `卖出金额不能超过持有值 ${formatCurrencyByCode(maxValue, holdingCurrency)}`,
           "error"
         )
         return
       }
 
       const targetHoldingId =
-        mergedAccounts.length > 0
-          ? mergedAccounts.find((a) => a.accountId === accountId)?.holdingId || holding.id
-          : holding.id
+        mergedAccounts.length > 0 ? selectedAccount?.holdingId || holding.id : holding.id
 
       try {
         const result = await api.sellHolding(
@@ -163,14 +174,16 @@ export default function SellModal({
               >
                 {mergedAccounts.map((a) => (
                   <option key={a.accountId} value={a.accountId}>
-                    {a.accountName} ({a.shares}股)
+                    {toDecimal(a.shares).isPositive()
+                      ? `${a.accountName} (${a.shares}股)`
+                      : `${a.accountName} (${formatCurrencyByCode(a.value, holdingCurrency)})`}
                   </option>
                 ))}
               </select>
             </div>
           )}
 
-          {toDecimal(maxShares).isPositive() ? (
+          {isShareBased ? (
             <>
               <div className="flex flex-col gap-2">
                 <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
@@ -198,7 +211,7 @@ export default function SellModal({
           ) : (
             <div className="flex flex-col gap-2">
               <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                卖出金额 (最多: {formatCurrencyByCode(holding.value, displayCurrency)})
+                卖出金额 (最多: {formatCurrencyByCode(maxValue, holdingCurrency)})
               </label>
               <input
                 type="number"

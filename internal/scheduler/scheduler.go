@@ -116,20 +116,20 @@ func (s *PriceScheduler) schedulePortfolio(userID, portfolioID uuid.UUID) {
 
 	key := syncKey(userID, portfolioID)
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return
+	}
 	state, exists := s.states[key]
 	if !exists {
 		state = &syncState{
 			interval: time.Duration(interval) * time.Minute,
 		}
 		s.states[key] = state
-	} else {
-		state.mu.Lock()
-		state.interval = time.Duration(interval) * time.Minute
-		state.mu.Unlock()
 	}
-	s.mu.Unlock()
 
 	state.mu.Lock()
+	state.interval = time.Duration(interval) * time.Minute
 	if state.timer != nil {
 		state.timer.Stop()
 	}
@@ -153,6 +153,7 @@ func (s *PriceScheduler) schedulePortfolio(userID, portfolioID uuid.UUID) {
 		s.syncAndReschedule(userID, portfolioID, state, version)
 	})
 	state.mu.Unlock()
+	s.mu.Unlock()
 
 	slog.Info("scheduled portfolio sync", "userId", userID.String(), "portfolioId", portfolioID.String(), "delay", delay)
 }
@@ -167,6 +168,7 @@ func (s *PriceScheduler) stopSchedule(userID, portfolioID uuid.UUID) {
 			state.timer.Stop()
 			state.timer = nil
 		}
+		state.scheduleVersion++
 		state.mu.Unlock()
 		delete(s.states, key)
 	}
@@ -177,27 +179,59 @@ func (s *PriceScheduler) stopSchedule(userID, portfolioID uuid.UUID) {
 	}
 }
 
+// StopPortfolio stops scheduled syncs and cleans up state for a deleted portfolio.
+func (s *PriceScheduler) StopPortfolio(userID, portfolioID uuid.UUID) {
+	s.stopSchedule(userID, portfolioID)
+	if s.notifier != nil {
+		s.notifier.CleanupPortfolio(userID, portfolioID)
+	}
+}
+
+// StopUser stops all scheduled syncs and cleans up state for a deleted user.
+func (s *PriceScheduler) StopUser(userID uuid.UUID) {
+	prefix := userID.String() + ":"
+	stoppedCount := 0
+	s.mu.Lock()
+	for key, state := range s.states {
+		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
+			state.mu.Lock()
+			if state.timer != nil {
+				state.timer.Stop()
+				state.timer = nil
+			}
+			state.scheduleVersion++
+			state.mu.Unlock()
+			delete(s.states, key)
+			stoppedCount++
+		}
+	}
+	s.mu.Unlock()
+
+	if s.notifier != nil {
+		s.notifier.CleanupUser(userID)
+	}
+	if stoppedCount > 0 {
+		slog.Info("stopped user portfolio syncs", "userId", userID.String(), "count", stoppedCount)
+	}
+}
+
 func (s *PriceScheduler) syncAndReschedule(userID, portfolioID uuid.UUID, state *syncState, version uint64) {
-	s.mu.RLock()
-	stopped := s.stopped
-	s.mu.RUnlock()
-	if stopped {
+	if s.isStopped() {
 		return
 	}
 
 	s.syncPortfolio(userID, portfolioID, state)
 
+	s.mu.RLock()
+	stopped := s.stopped
 	state.mu.Lock()
-	if state.scheduleVersion != version {
-		state.mu.Unlock()
-		return
-	}
-	if state.timer != nil && !s.isStopped() {
+	if !stopped && state.scheduleVersion == version && state.timer != nil {
 		state.timer = time.AfterFunc(state.interval, func() {
 			s.syncAndReschedule(userID, portfolioID, state, version)
 		})
 	}
 	state.mu.Unlock()
+	s.mu.RUnlock()
 }
 
 func (s *PriceScheduler) isStopped() bool {
@@ -226,6 +260,10 @@ func (s *PriceScheduler) syncPortfolio(userID, portfolioID uuid.UUID, state *syn
 	state.syncing = true
 	state.mu.Unlock()
 
+	s.runSyncPortfolio(userID, portfolioID, state)
+}
+
+func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *syncState) {
 	s.publishEvent(userID, portfolioID, EventSyncStarted, SyncStartedData{})
 
 	defer func() {
@@ -264,6 +302,7 @@ func (s *PriceScheduler) syncPortfolio(userID, portfolioID uuid.UUID, state *syn
 	synced := 0
 	failed := 0
 	syncedPrices := make(map[string]decimal.Decimal)
+	holdingUpdates := make([]HoldingUpdate, 0, len(holdings))
 
 	sem := make(chan struct{}, maxConcurrentFetch)
 	results := make(chan syncResult, len(holdings))
@@ -301,7 +340,7 @@ func (s *PriceScheduler) syncPortfolio(userID, portfolioID uuid.UUID, state *syn
 
 		updates := map[string]any{
 			"price": r.result.Price,
-			"value": r.holding.Shares.Mul(r.result.Price),
+			"value": gorm.Expr("shares * ?", r.result.Price),
 		}
 		if err := s.db.Model(&models.Holding{}).Where("id = ? AND portfolio_id = ?", r.holding.ID, portfolioID).Updates(updates).Error; err != nil {
 			slog.Error("failed to update holding", "userId", userID.String(), "portfolioId", portfolioID.String(), "id", r.holding.ID, "error", err)
@@ -311,6 +350,14 @@ func (s *PriceScheduler) syncPortfolio(userID, portfolioID uuid.UUID, state *syn
 
 		synced++
 		syncedPrices[r.holding.Symbol] = r.result.Price
+		holdingUpdates = append(holdingUpdates, HoldingUpdate{
+			HoldingID: r.holding.ID.String(),
+			Symbol:    r.holding.Symbol,
+			Market:    r.holding.Market,
+			Currency:  r.holding.Currency,
+			Price:     r.result.Price.String(),
+			Value:     r.holding.Shares.Mul(r.result.Price).String(),
+		})
 		slog.Info("synced holding", "userId", userID.String(), "portfolioId", portfolioID.String(), "name", r.holding.Name, "symbol", r.holding.Symbol, "price", r.result.Price)
 	}
 
@@ -337,21 +384,8 @@ func (s *PriceScheduler) syncPortfolio(userID, portfolioID uuid.UUID, state *syn
 		})
 	}
 
-	var updates []HoldingUpdate
-	for symbol, price := range syncedPrices {
-		for i := range holdings {
-			if holdings[i].Symbol == symbol {
-				updates = append(updates, HoldingUpdate{
-					Symbol: symbol,
-					Price:  price.String(),
-					Value:  holdings[i].Shares.Mul(price).String(),
-				})
-				break
-			}
-		}
-	}
-	if len(updates) > 0 {
-		s.publishEvent(userID, portfolioID, EventPriceUpdated, PriceUpdatedData{Holdings: updates})
+	if len(holdingUpdates) > 0 {
+		s.publishEvent(userID, portfolioID, EventPriceUpdated, PriceUpdatedData{Holdings: holdingUpdates})
 	}
 
 	if s.notifier != nil {
@@ -372,10 +406,18 @@ func (s *PriceScheduler) TriggerSyncForPortfolio(userID, portfolioID uuid.UUID) 
 		state = &syncState{}
 		s.states[key] = state
 	}
+	state.mu.Lock()
+	if state.syncing {
+		state.mu.Unlock()
+		s.mu.Unlock()
+		return false
+	}
+	state.syncing = true
+	state.mu.Unlock()
 	s.mu.Unlock()
 
-	s.router.ClearAllCaches()
-	go s.syncPortfolio(userID, portfolioID, state)
+	s.router.ClearUserCaches(userID)
+	go s.runSyncPortfolio(userID, portfolioID, state)
 	return true
 }
 
@@ -387,10 +429,23 @@ func (s *PriceScheduler) TriggerSyncForPortfolioSync(userID, portfolioID uuid.UU
 		state = &syncState{}
 		s.states[key] = state
 	}
+	state.mu.Lock()
+	if state.syncing {
+		status := SyncStatus{
+			LastSyncAt:  state.lastSyncAt,
+			LastSyncErr: state.lastSyncErr,
+			Syncing:     true,
+		}
+		state.mu.Unlock()
+		s.mu.Unlock()
+		return status, false
+	}
+	state.syncing = true
+	state.mu.Unlock()
 	s.mu.Unlock()
 
-	s.router.ClearAllCaches()
-	s.syncPortfolio(userID, portfolioID, state)
+	s.router.ClearUserCaches(userID)
+	s.runSyncPortfolio(userID, portfolioID, state)
 
 	state.mu.Lock()
 	defer state.mu.Unlock()

@@ -298,7 +298,7 @@ func TestBarkNotification(db *gorm.DB, router *marketsource.Router) app.HandlerF
 				total = total.Add(amt)
 			}
 
-			principal, err := CalcPrincipal(db, portfolioID, displayCurrency, router)
+			principal, err := CalcPrincipal(db, user.UserID, portfolioID, displayCurrency, router)
 			if err != nil {
 				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "计算累计投入失败: " + err.Error()})
 				return

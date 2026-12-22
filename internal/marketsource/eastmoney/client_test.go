@@ -132,3 +132,28 @@ func TestEastmoneyResponse_NumericF43(t *testing.T) {
 		t.Errorf("expected f43 = 10250, got %d", n)
 	}
 }
+
+func TestScaleEastmoneyPrice(t *testing.T) {
+	p, err := scaleEastmoneyPrice(10250, 3)
+	if err != nil || p.String() != "10.25" {
+		t.Fatalf("expected 10.25, got %s, err=%v", p, err)
+	}
+	if _, err := scaleEastmoneyPrice(100, -1); err == nil {
+		t.Fatal("expected error for negative f59 instead of divide-by-zero panic")
+	}
+	if _, err := scaleEastmoneyPrice(100, 20); err == nil {
+		t.Fatal("expected error for oversized f59")
+	}
+}
+
+func TestMatchUSQuoteID(t *testing.T) {
+	if matchUSQuoteID("105.AAPL", "AAPL", "AA") {
+		t.Fatal("fuzzy match 105.AAPL should not match ticker AA")
+	}
+	if !matchUSQuoteID("106.AA", "AA", "AA") {
+		t.Fatal("exact match 106.AA should match ticker AA")
+	}
+	if matchUSQuoteID("116.00700", "00700", "00700") {
+		t.Fatal("non-US exchange prefix 116 should not match")
+	}
+}

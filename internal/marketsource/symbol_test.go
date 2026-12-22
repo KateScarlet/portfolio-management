@@ -26,6 +26,8 @@ func TestNormalizeSymbol(t *testing.T) {
 		{"2800", "HK", "2800.HK"},
 		{"HK00700", "HK", "0700.HK"},
 		{"00700.HK", "HK", "0700.HK"},
+		{"80700", "HK", "80700.HK"},
+		{"080700", "HK", "80700.HK"},
 
 		// US
 		{"AAPL", "US", "AAPL.US"},
@@ -58,6 +60,9 @@ func TestNormalizeSymbol(t *testing.T) {
 		{"GC", "COMMODITY_INTL", "GC.INTL"},
 		{"gc", "COMMODITY_INTL", "GC.INTL"},
 		{"GC.INTL", "COMMODITY_INTL", "GC.INTL"},
+		{"GC=F", "COMMODITY_INTL", "GC.INTL"},
+		{"SI=F", "COMMODITY_INTL", "SI.INTL"},
+		{"GC=F.INTL", "COMMODITY_INTL", "GC.INTL"},
 	}
 
 	for _, tt := range tests {
@@ -84,6 +89,7 @@ func TestNormalizeForSource(t *testing.T) {
 		{"AAPL.US", "US", "yahoo", "AAPL"},
 		{"BTC.CC", "CRYPTO", "yahoo", "BTC-USD"},
 		{"GC.INTL", "COMMODITY_INTL", "yahoo", "GC=F"},
+		{"GC=F.INTL", "COMMODITY_INTL", "yahoo", "GC=F"},
 		{"001811.CNOF", "FUND", "yahoo", "001811.SZ"},
 
 		// Tencent

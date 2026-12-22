@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vite-plus/test"
-import type { Holding } from "../types"
+import type { Holding, MergedHolding } from "../types"
 import * as api from "../api"
 import SellModal from "./SellModal"
 
@@ -61,6 +61,71 @@ describe("SellModal", () => {
       "holding-1",
       "0.00000001",
       "100000",
+      "0",
+      "0",
+      expect.any(String)
+    )
+  })
+
+  it("initializes multi-account merged holding to first account instead of nil UUID", async () => {
+    const mergedHolding: MergedHolding = {
+      id: "holding-a",
+      portfolioId: "portfolio-1",
+      assetId: "stocks",
+      symbol: "AAPL.US",
+      name: "Apple",
+      market: "US",
+      currency: "USD",
+      shares: "30",
+      price: "150",
+      value: "4500",
+      cost: "3000",
+      accountId: "00000000-0000-0000-0000-000000000000",
+      accounts: [
+        {
+          holdingId: "holding-a",
+          accountId: "account-a",
+          accountName: "Broker A",
+          shares: "10",
+          cost: "1000",
+          value: "1500",
+        },
+        {
+          holdingId: "holding-b",
+          accountId: "account-b",
+          accountName: "Broker B",
+          shares: "20",
+          cost: "2000",
+          value: "3000",
+        },
+      ],
+    }
+    vi.mocked(api.sellHolding).mockResolvedValue({
+      soldHolding: mergedHolding,
+      availableFunds: "1500",
+    })
+
+    render(
+      <SellModal
+        portfolioId="portfolio-1"
+        holding={mergedHolding}
+        displayCurrency="CNY"
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText("卖出份额 (最多: 10)")).toBeInTheDocument()
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "account-b" } })
+    expect(screen.getByText("卖出份额 (最多: 20)")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "确认卖出" }))
+    await waitFor(() => expect(api.sellHolding).toHaveBeenCalled())
+    expect(api.sellHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      "holding-b",
+      "20",
+      "150",
       "0",
       "0",
       expect.any(String)

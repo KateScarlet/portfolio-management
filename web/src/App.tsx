@@ -130,10 +130,10 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
   const [availableFunds, setAvailableFunds] = useState<AvailableFund[]>([])
   const [fundTransactions, setFundTransactions] = useState<FundTransaction[]>([])
-  const [holdingCurrencies, setHoldingCurrencies] = useState<string[]>([])
+  const [trackedCurrencies, setTrackedCurrencies] = useState<string[]>([])
   const exchangeRates = useExchangeRates(
     availableFunds,
-    holdingCurrencies,
+    trackedCurrencies,
     settings.displayCurrency
   )
 
@@ -151,8 +151,19 @@ export default function App() {
   } = usePortfolio(currentPortfolio?.id || null, settings.displayCurrency, exchangeRates)
 
   useEffect(() => {
-    setHoldingCurrencies([...new Set(holdings.map((h) => h.currency))])
-  }, [holdings])
+    const next = [
+      ...new Set([
+        ...holdings.map((h) => h.currency).filter(Boolean),
+        ...fundTransactions
+          .filter((tx) => tx.type === "transfer_in" || tx.type === "transfer_out")
+          .map((tx) => tx.currency)
+          .filter(Boolean),
+      ]),
+    ].sort()
+    setTrackedCurrencies((prev) =>
+      prev.length === next.length && prev.every((c, i) => c === next[i]) ? prev : next
+    )
+  }, [holdings, fundTransactions])
 
   const totalFundsDisplay = availableFunds.reduce((sum, f) => {
     const rate = exchangeRates[f.currency]
@@ -188,12 +199,55 @@ export default function App() {
 
         case "price.updated": {
           const data = event.data as PriceUpdatedData
+          const byHoldingId = new Map(
+            data.holdings.filter((u) => u.holdingId).map((u) => [u.holdingId!, u])
+          )
           setHoldings((prev) =>
             prev.map((h) => {
-              const updated = data.holdings.find((u) => u.symbol === h.symbol)
-              return updated
-                ? { ...h, price: String(updated.price), value: String(updated.value) }
-                : h
+              const findMatch = (holdingId?: string) => {
+                if (holdingId) {
+                  const byId = byHoldingId.get(holdingId)
+                  if (byId) return byId
+                }
+                return data.holdings.find(
+                  (u) =>
+                    u.symbol === h.symbol &&
+                    (!u.market || u.market === h.market) &&
+                    (!u.currency || u.currency === h.currency)
+                )
+              }
+
+              if (h.accounts && h.accounts.length > 0) {
+                let matchedPrice: string | null = null
+                const updatedAccounts = h.accounts.map((acc) => {
+                  const u = findMatch(acc.holdingId)
+                  if (!u) return acc
+                  matchedPrice = String(u.price)
+                  return {
+                    ...acc,
+                    value: toDecimal(acc.shares).times(toDecimal(u.price)).toString(),
+                  }
+                })
+                if (matchedPrice === null) return h
+                const mergedValue = updatedAccounts.reduce(
+                  (sum, acc) => sum.plus(toDecimal(acc.value)),
+                  new Decimal(0)
+                )
+                return {
+                  ...h,
+                  price: matchedPrice,
+                  value: mergedValue.toString(),
+                  accounts: updatedAccounts,
+                }
+              }
+
+              const updated = findMatch(h.id)
+              if (!updated) return h
+              return {
+                ...h,
+                price: String(updated.price),
+                value: toDecimal(h.shares).times(toDecimal(updated.price)).toString(),
+              }
             })
           )
           break
@@ -327,9 +381,11 @@ export default function App() {
 
   useEffect(() => {
     if (!currentPortfolio) return
+    let cancelled = false
     api
       .fetchSettings(currentPortfolio.id)
       .then((s) => {
+        if (cancelled) return
         setSettings({
           driftThreshold:
             s.driftThreshold != null ? Number(s.driftThreshold) : DEFAULT_SETTINGS.driftThreshold,
@@ -373,8 +429,21 @@ export default function App() {
         })
       })
       .catch(console.error)
-    api.fetchAvailableFunds(currentPortfolio.id).then(setAvailableFunds).catch(console.error)
-    api.fetchFundTransactions(currentPortfolio.id).then(setFundTransactions).catch(console.error)
+    api
+      .fetchAvailableFunds(currentPortfolio.id)
+      .then((funds) => {
+        if (!cancelled) setAvailableFunds(funds)
+      })
+      .catch(console.error)
+    api
+      .fetchFundTransactions(currentPortfolio.id)
+      .then((txs) => {
+        if (!cancelled) setFundTransactions(txs)
+      })
+      .catch(console.error)
+    return () => {
+      cancelled = true
+    }
   }, [currentPortfolio])
 
   const handleSaveSettings = useCallback(
@@ -474,7 +543,7 @@ export default function App() {
     setSummaryError("")
     setSummaryLoading(true)
     try {
-      const s = await api.fetchSummary()
+      const s = await api.fetchSummary(settings.displayCurrency)
       setSummary(s)
     } catch (e) {
       console.error("Failed to fetch summary", e)
@@ -482,7 +551,7 @@ export default function App() {
     } finally {
       setSummaryLoading(false)
     }
-  }, [])
+  }, [settings.displayCurrency])
 
   if (setupMode === null) {
     return (
@@ -530,11 +599,12 @@ export default function App() {
   )
   const total = totalAssetsD.plus(totalFundsDisplay)
   const totalAssets = totalAssetsD.toString()
-  const totalFees = holdings.reduce(
-    (sum, h) =>
-      sum.plus((h.lots || []).reduce((ls, l) => ls.plus(toDecimal(l.fee)), new Decimal(0))),
-    new Decimal(0)
-  )
+  const totalFees = holdings.reduce((sum, h) => {
+    const rate = h.currency === settings.displayCurrency ? "1" : exchangeRates[h.currency]
+    if (!rate) return sum
+    const holdingFees = (h.lots || []).reduce((ls, l) => ls.plus(toDecimal(l.fee)), new Decimal(0))
+    return sum.plus(holdingFees.times(rate))
+  }, new Decimal(0))
 
   const byCurrency: Record<string, Decimal> = {}
   for (const tx of fundTransactions) {

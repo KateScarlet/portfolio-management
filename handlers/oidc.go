@@ -261,10 +261,14 @@ func generateState() (string, error) {
 
 func GetWebAuthnConfig(cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
+		rpOrigins := cfg.WebAuthn.RPOrigins
+		if rpOrigins == nil {
+			rpOrigins = []string{}
+		}
 		c.JSON(consts.StatusOK, map[string]any{
 			"enabled":   cfg.WebAuthn.Enabled,
 			"rpid":      cfg.WebAuthn.RPID,
-			"rpOrigins": cfg.WebAuthn.RPOrigins,
+			"rpOrigins": rpOrigins,
 		})
 	}
 }
@@ -297,10 +301,14 @@ func UpdateWebAuthnConfig(cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
+		rpOrigins := cfg.WebAuthn.RPOrigins
+		if rpOrigins == nil {
+			rpOrigins = []string{}
+		}
 		c.JSON(consts.StatusOK, map[string]any{
 			"enabled":   cfg.WebAuthn.Enabled,
 			"rpid":      cfg.WebAuthn.RPID,
-			"rpOrigins": cfg.WebAuthn.RPOrigins,
+			"rpOrigins": rpOrigins,
 		})
 	}
 }

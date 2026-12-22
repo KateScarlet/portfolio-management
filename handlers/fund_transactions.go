@@ -48,15 +48,15 @@ func calcAvailableFundsTotal(ctx context.Context, db *gorm.DB, userID, portfolio
 	return total, nil
 }
 
-func CalcPrincipal(db *gorm.DB, portfolioID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
-	return calcPrincipalByQuery(db.Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}), targetCurrency, router)
+func CalcPrincipal(db *gorm.DB, userID, portfolioID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
+	return calcPrincipalByQuery(db.Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}), userID, targetCurrency, router)
 }
 
 func CalcPrincipalByUser(db *gorm.DB, userID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
-	return calcPrincipalByQuery(db.Where("user_id = ? AND type IN ?", userID, []string{"transfer_in", "transfer_out"}), targetCurrency, router)
+	return calcPrincipalByQuery(db.Where("user_id = ? AND type IN ?", userID, []string{"transfer_in", "transfer_out"}), userID, targetCurrency, router)
 }
 
-func calcPrincipalByQuery(query *gorm.DB, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
+func calcPrincipalByQuery(query *gorm.DB, userID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
 	var txs []models.FundTransaction
 	if err := query.Find(&txs).Error; err != nil {
 		return decimal.Zero, err
@@ -77,7 +77,7 @@ func calcPrincipalByQuery(query *gorm.DB, targetCurrency string, router *markets
 			total = total.Add(amount)
 			continue
 		}
-		rate, err := router.ExchangeRate(uuid.UUID{}, currency+targetCurrency)
+		rate, err := router.ExchangeRate(userID, currency+targetCurrency)
 		if err != nil {
 			return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: %w", currency+targetCurrency, err)
 		}

@@ -29,9 +29,12 @@ type SyncFailedData struct {
 }
 
 type HoldingUpdate struct {
-	Symbol string `json:"symbol"`
-	Price  string `json:"price"`
-	Value  string `json:"value"`
+	HoldingID string `json:"holdingId,omitempty"`
+	Symbol    string `json:"symbol"`
+	Market    string `json:"market,omitempty"`
+	Currency  string `json:"currency,omitempty"`
+	Price     string `json:"price"`
+	Value     string `json:"value"`
 }
 
 type PriceUpdatedData struct {

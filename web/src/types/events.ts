@@ -22,7 +22,10 @@ export interface SyncFailedData {
 }
 
 export interface HoldingUpdate {
+  holdingId?: string
   symbol: string
+  market?: string
+  currency?: string
   price: string
   value: string
 }

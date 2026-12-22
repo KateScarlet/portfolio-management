@@ -39,7 +39,8 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	defer SetBaseDir("")
 
 	cfg := &Config{
-		JWTSecret: "test-secret-123",
+		JWTSecret:    "test-secret-123",
+		CookieSecure: true,
 	}
 	cfg.Database.Type = "postgres"
 	cfg.Database.DSN = "postgres://localhost:5432/test?sslmode=disable"
@@ -59,6 +60,9 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	content := string(data)
 	if !contains(content, "test-secret-123") {
 		t.Error("config file missing jwtSecret")
+	}
+	if !contains(content, "cookiesecure: true") && !contains(content, "cookieSecure: true") {
+		t.Errorf("config file missing cookieSecure: true, got:\n%s", content)
 	}
 	if !contains(content, "postgres") {
 		t.Error("config file missing database type")

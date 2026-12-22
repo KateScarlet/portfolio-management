@@ -970,3 +970,208 @@ func TestListHoldings_WithoutCurrencyParam_OriginalValues(t *testing.T) {
 		t.Errorf("expected original price 100, got %s", holdings[0].Price)
 	}
 }
+
+type fixedRateSource struct {
+	rate decimal.Decimal
+}
+
+func (f fixedRateSource) Name() string               { return "fixed" }
+func (f fixedRateSource) SupportedMarkets() []string { return []string{"EXCHANGE"} }
+func (f fixedRateSource) FetchQuote(symbol, market string) (*marketsource.Quote, error) {
+	return nil, marketsource.ErrNotSupported
+}
+func (f fixedRateSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
+	return f.rate, nil
+}
+
+func TestConvertHoldingsCurrency_ConvertsPrice(t *testing.T) {
+	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{
+		"sina": fixedRateSource{rate: decimal.RequireFromString("7.2")},
+	})
+	hid := uuid.New()
+	holdings := []models.Holding{
+		{
+			ID:             hid,
+			Currency:       "USD",
+			Price:          decimal.NewFromInt(100),
+			Value:          decimal.NewFromInt(1000),
+			Cost:           decimal.NewFromInt(800),
+			CostPrice:      decimal.NewFromInt(80),
+			TotalDividends: decimal.NewFromInt(50),
+		},
+	}
+	lotsMap := map[uuid.UUID][]models.HoldingLot{
+		hid: {{ID: uuid.New(), HoldingID: hid, CostPrice: decimal.NewFromInt(80), Cost: decimal.NewFromInt(800), ValueAdded: decimal.NewFromInt(1000), Fee: decimal.NewFromInt(5)}},
+	}
+
+	if err := convertHoldingsCurrency(holdings, lotsMap, "CNY", router, testUserID); err != nil {
+		t.Fatal(err)
+	}
+	if holdings[0].Currency != "CNY" {
+		t.Fatalf("expected currency CNY, got %s", holdings[0].Currency)
+	}
+	if !holdings[0].Price.Equal(decimal.RequireFromString("720")) {
+		t.Errorf("expected converted price 720, got %s", holdings[0].Price)
+	}
+	if !holdings[0].Value.Equal(decimal.RequireFromString("7200")) {
+		t.Errorf("expected converted value 7200, got %s", holdings[0].Value)
+	}
+}
+
+func TestCreateHolding_RejectsCurrencyMismatch(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	var defaultAccount models.Account
+	if err := db.Where("user_id = ? AND is_default = ?", testUserID, true).First(&defaultAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Currency: "HKD", Amount: decimal.NewFromInt(10000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "stocks", Symbol: "ACME", Name: "Acme", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(100), Value: decimal.NewFromInt(100), Cost: decimal.NewFromInt(100),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings", map[string]any{
+		"assetId":   "stocks",
+		"symbol":    "ACME",
+		"name":      "Acme",
+		"currency":  "HKD",
+		"shares":    "1",
+		"price":     "100",
+		"costPrice": "100",
+		"cost":      "100",
+		"value":     "100",
+		"accountId": defaultAccount.ID.String(),
+	})
+	CreateHolding(db)(context.Background(), c)
+	if c.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 on currency mismatch merge, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+}
+
+func TestUpdateHolding_AtomicValueAndNameAndPriceRecalc(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	var defaultAccount models.Account
+	if err := db.Where("user_id = ? AND is_default = ?", testUserID, true).First(&defaultAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Non-symbol holding: updating value + name together must update BOTH
+	manualHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "cash", Symbol: "", Name: "Old Cash", Currency: "CNY",
+		Value: decimal.NewFromInt(1000), Cost: decimal.NewFromInt(1000),
+	}
+	if err := db.Create(&manualHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.HoldingLot{
+		ID: uuid.New(), HoldingID: manualHolding.ID, Type: "buy",
+		Cost: decimal.NewFromInt(1000), ValueAdded: decimal.NewFromInt(1000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := newUserCtx("PATCH", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+manualHolding.ID.String(), map[string]any{
+		"value": "1500",
+		"name":  "New Cash",
+	})
+	c.Params = append(c.Params, param.Param{Key: "id", Value: manualHolding.ID.String()})
+	UpdateHolding(db)(context.Background(), c)
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+	var updatedManual models.Holding
+	if err := db.First(&updatedManual, "id = ?", manualHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updatedManual.Name != "New Cash" || !updatedManual.Value.Equal(decimal.NewFromInt(1500)) {
+		t.Fatalf("expected Name='New Cash' and Value=1500, got Name=%q Value=%s", updatedManual.Name, updatedManual.Value)
+	}
+
+	// 2. Symbol holding: updating price must recalculate value = shares * price
+	symHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "stocks", Symbol: "AAPL", Name: "Apple", Currency: "USD",
+		Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(100), Value: decimal.NewFromInt(1000),
+	}
+	if err := db.Create(&symHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	c2 := newUserCtx("PATCH", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+symHolding.ID.String(), map[string]any{
+		"price": "125",
+	})
+	c2.Params = append(c2.Params, param.Param{Key: "id", Value: symHolding.ID.String()})
+	UpdateHolding(db)(context.Background(), c2)
+	if c2.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200, got %d: %s", c2.Response.StatusCode(), c2.Response.Body())
+	}
+	var updatedSym models.Holding
+	if err := db.First(&updatedSym, "id = ?", symHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !updatedSym.Value.Equal(decimal.NewFromInt(1250)) {
+		t.Fatalf("expected recalculated Value=1250, got %s", updatedSym.Value)
+	}
+}
+
+func TestUpdateLotAndDeleteLot_RejectNegativeFieldsAndNegativeValue(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	var defaultAccount models.Account
+	if err := db.Where("user_id = ? AND is_default = ?", testUserID, true).First(&defaultAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, Currency: "CNY", Amount: decimal.NewFromInt(10000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	manualHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "cash", Symbol: "", Name: "Manual", Currency: "CNY",
+		Value: decimal.NewFromInt(400), Cost: decimal.NewFromInt(400),
+	}
+	if err := db.Create(&manualHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	buyLot := models.HoldingLot{
+		ID: uuid.New(), HoldingID: manualHolding.ID, Type: "buy",
+		Cost: decimal.NewFromInt(1000), ValueAdded: decimal.NewFromInt(1000),
+	}
+	sellLot := models.HoldingLot{
+		ID: uuid.New(), HoldingID: manualHolding.ID, Type: "sell",
+		Cost: decimal.NewFromInt(600), ValueAdded: decimal.NewFromInt(600),
+	}
+	if err := db.Create(&buyLot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&sellLot).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Negative costPrice rejected
+	cNeg := newUserCtx("PATCH", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+manualHolding.ID.String()+"/lots/"+buyLot.ID.String(), map[string]any{
+		"costPrice": "-5",
+	})
+	cNeg.Params = append(cNeg.Params, param.Param{Key: "hid", Value: manualHolding.ID.String()}, param.Param{Key: "lid", Value: buyLot.ID.String()})
+	UpdateLot(db)(context.Background(), cNeg)
+	if cNeg.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 for negative costPrice, got %d", cNeg.Response.StatusCode())
+	}
+
+	// Deleting buyLot would leave holding.Value = -600 -> rejected
+	cDel := newUserCtx("DELETE", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+manualHolding.ID.String()+"/lots/"+buyLot.ID.String(), nil)
+	cDel.Params = append(cDel.Params, param.Param{Key: "hid", Value: manualHolding.ID.String()}, param.Param{Key: "lid", Value: buyLot.ID.String()})
+	DeleteLot(db)(context.Background(), cDel)
+	if cDel.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 when deleting buy lot causes negative manual holding value, got %d: %s", cDel.Response.StatusCode(), cDel.Response.Body())
+	}
+}

@@ -173,3 +173,62 @@ func TestPriceScheduler_SetNotifier(t *testing.T) {
 		t.Error("expected notifier to be set")
 	}
 }
+
+func TestPriceScheduler_TriggerSyncForPortfolioSync_ReturnsFalseWhenBusy(t *testing.T) {
+	db := setupTestDB(t)
+	s := New(db, setupTestRouter(db))
+	s.Stop()
+
+	userID := uuid.New()
+	portfolioID := uuid.New()
+	key := syncKey(userID, portfolioID)
+
+	s.mu.Lock()
+	s.states[key] = &syncState{syncing: true}
+	s.mu.Unlock()
+
+	status, ok := s.TriggerSyncForPortfolioSync(userID, portfolioID)
+	if ok {
+		t.Fatal("expected ok=false when portfolio is already syncing")
+	}
+	if !status.Syncing {
+		t.Fatal("expected Syncing=true in returned status")
+	}
+}
+
+func TestPriceScheduler_StopPortfolioAndStopUser(t *testing.T) {
+	db := setupTestDB(t)
+	s := New(db, setupTestRouter(db))
+	s.Stop()
+
+	userA := uuid.New()
+	userB := uuid.New()
+	p1 := uuid.New()
+	p2 := uuid.New()
+	p3 := uuid.New()
+
+	s.mu.Lock()
+	s.states[syncKey(userA, p1)] = &syncState{timer: time.AfterFunc(time.Hour, func() {})}
+	s.states[syncKey(userA, p2)] = &syncState{timer: time.AfterFunc(time.Hour, func() {})}
+	s.states[syncKey(userB, p3)] = &syncState{timer: time.AfterFunc(time.Hour, func() {})}
+	s.mu.Unlock()
+
+	s.StopPortfolio(userA, p1)
+	s.mu.RLock()
+	_, p1Exists := s.states[syncKey(userA, p1)]
+	_, p2Exists := s.states[syncKey(userA, p2)]
+	s.mu.RUnlock()
+	if p1Exists || !p2Exists {
+		t.Fatalf("expected only p1 removed, p1=%v p2=%v", p1Exists, p2Exists)
+	}
+
+	s.StopUser(userA)
+	s.mu.RLock()
+	_, p2After := s.states[syncKey(userA, p2)]
+	_, p3After := s.states[syncKey(userB, p3)]
+	s.mu.RUnlock()
+	if p2After || !p3After {
+		t.Fatalf("expected userA states removed and userB kept, p2=%v p3=%v", p2After, p3After)
+	}
+	s.StopUser(userB)
+}

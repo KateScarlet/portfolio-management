@@ -158,6 +158,71 @@ func TestDeleteAccount_ReassignsHoldingsAndProtectsDefault(t *testing.T) {
 	}
 }
 
+func TestDeleteAccount_MergesDuplicateHoldingsIntoDefault(t *testing.T) {
+	db := setupTestDB(t)
+	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_portfolio_symbol_account ON holdings(portfolio_id, symbol, account_id) WHERE symbol != ''").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	defaultAccount := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Default", IsDefault: true}
+	secondary := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Secondary"}
+	if err := db.Create(&[]models.Account{defaultAccount, secondary}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	dstHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		AccountID: defaultAccount.ID, AssetId: "stocks", Symbol: "AAPL.US", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(2), Price: decimal.NewFromInt(150), Value: decimal.NewFromInt(300),
+		Cost: decimal.NewFromInt(200), TotalDividends: decimal.NewFromInt(10),
+	}
+	srcHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		AccountID: secondary.ID, AssetId: "stocks", Symbol: "AAPL.US", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(3), Price: decimal.NewFromInt(150), Value: decimal.NewFromInt(450),
+		Cost: decimal.NewFromInt(360), TotalDividends: decimal.NewFromInt(5),
+	}
+	if err := db.Create(&[]models.Holding{dstHolding, srcHolding}).Error; err != nil {
+		t.Fatal(err)
+	}
+	dstLot := models.HoldingLot{
+		ID: uuid.New(), HoldingID: dstHolding.ID, Date: time.Now().Add(-48 * time.Hour),
+		Shares: decimal.NewFromInt(2), CostPrice: decimal.NewFromInt(105), Cost: decimal.NewFromInt(210), ValueAdded: decimal.NewFromInt(210),
+	}
+	srcLot := models.HoldingLot{
+		ID: uuid.New(), HoldingID: srcHolding.ID, Date: time.Now().Add(-24 * time.Hour),
+		Shares: decimal.NewFromInt(3), CostPrice: decimal.NewFromInt(120), Cost: decimal.NewFromInt(365), ValueAdded: decimal.NewFromInt(365),
+	}
+	if err := db.Create(&[]models.HoldingLot{dstLot, srcLot}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	deleteCtx := newResourceCtx("DELETE", "/api/accounts/"+secondary.ID.String(), nil)
+	deleteCtx.Params = param.Params{{Key: "id", Value: secondary.ID.String()}}
+	DeleteAccount(db)(context.Background(), deleteCtx)
+	if deleteCtx.Response.StatusCode() != 200 {
+		t.Fatalf("delete with duplicate holding: expected 200, got %d: %s", deleteCtx.Response.StatusCode(), deleteCtx.Response.Body())
+	}
+
+	var merged models.Holding
+	if err := db.First(&merged, "id = ?", dstHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !merged.Shares.Equal(decimal.NewFromInt(5)) {
+		t.Fatalf("expected merged shares=5, got %s", merged.Shares)
+	}
+	if !merged.TotalDividends.Equal(decimal.NewFromInt(15)) {
+		t.Fatalf("expected merged dividends=15, got %s", merged.TotalDividends)
+	}
+	mergedLots, err := models.LoadLots(db, dstHolding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mergedLots) != 2 {
+		t.Fatalf("expected 2 merged lots, got %d", len(mergedLots))
+	}
+}
+
 func TestListAllAccountHoldings_FiltersAndAttachesAccountData(t *testing.T) {
 	db := setupTestDB(t)
 	firstAccount := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Broker A", IsDefault: true}

@@ -13,6 +13,8 @@ interface BuyModalProps {
   accountId?: string
 }
 
+const NIL_UUID = "00000000-0000-0000-0000-000000000000"
+
 export default function BuyModal({
   portfolioId,
   holding,
@@ -22,6 +24,8 @@ export default function BuyModal({
   accountId: selectedAccountId,
 }: BuyModalProps) {
   const isSymbolBased = !!holding.symbol
+  const validHoldingAccountId =
+    holding.accountId && holding.accountId !== NIL_UUID ? holding.accountId : ""
 
   const [buyShares, setBuyShares] = useState("")
   const [buyPrice, setBuyPrice] = useState(holding.price ? holding.price.toString() : "")
@@ -29,7 +33,11 @@ export default function BuyModal({
   const [buyFee, setBuyFee] = useState("")
   const [buyDate, setBuyDate] = useState(new Date().toISOString().split("T")[0])
   const [accountId, setAccountId] = useState(
-    selectedAccountId || holding.accountId || accounts.find((a) => a.isDefault)?.id || ""
+    selectedAccountId ||
+      validHoldingAccountId ||
+      accounts.find((a) => a.isDefault)?.id ||
+      accounts[0]?.id ||
+      ""
   )
 
   const [manualPrice, setManualPrice] = useState("")
@@ -39,18 +47,36 @@ export default function BuyModal({
   const [submitting, setSubmitting] = useState(false)
   const { showToast } = useToast()
 
+  const tryDecimal = (value: string): Decimal | null => {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    try {
+      const parsed = new Decimal(trimmed)
+      return parsed.isFinite() ? parsed : null
+    } catch {
+      return null
+    }
+  }
+
   const handleConfirm = async () => {
-    const feeNum = new Decimal(buyFee || "0")
-    const dateMs = new Date(buyDate).toISOString()
+    const feeNum = buyFee.trim() ? tryDecimal(buyFee) : new Decimal(0)
+    if (!feeNum || feeNum.isNegative()) {
+      showToast("请输入有效的手续费", "error")
+      return
+    }
+    const parsedDate = buyDate ? new Date(buyDate) : new Date()
+    const dateMs = Number.isNaN(parsedDate.getTime())
+      ? new Date().toISOString()
+      : parsedDate.toISOString()
 
     if (isSymbolBased) {
-      const sharesNum = new Decimal(buyShares)
-      const priceNum = new Decimal(buyPrice)
-      if (sharesNum.isNegative() || sharesNum.isZero()) {
+      const sharesNum = tryDecimal(buyShares)
+      const priceNum = tryDecimal(buyPrice)
+      if (!sharesNum || sharesNum.isNegative() || sharesNum.isZero()) {
         showToast("请输入有效的买入份额", "error")
         return
       }
-      if (priceNum.isNegative()) {
+      if (!priceNum || priceNum.isNegative()) {
         showToast("请输入有效的买入单价", "error")
         return
       }
@@ -60,17 +86,21 @@ export default function BuyModal({
       if (costCurrency !== targetCurrency) {
         try {
           const fxData = await api.fetchExchangeRate(`${costCurrency}${targetCurrency}`)
-          if (fxData && fxData.rate) {
-            finalCostPrice = priceNum.times(new Decimal(fxData.rate))
+          const rate = fxData?.rate ? tryDecimal(fxData.rate) : null
+          if (!rate || !rate.isPositive()) {
+            showToast(`汇率获取失败 (${costCurrency}/${targetCurrency})，请稍后重试`, "error")
+            return
           }
+          finalCostPrice = priceNum.times(rate)
         } catch {
-          showToast("汇率获取失败，使用原始价格", "info")
+          showToast(`汇率获取失败 (${costCurrency}/${targetCurrency})，请稍后重试`, "error")
+          return
         }
       }
 
       setSubmitting(true)
       try {
-        const holdingPrice = new Decimal(holding.price)
+        const holdingPrice = tryDecimal(String(holding.price ?? "0")) ?? new Decimal(0)
         const result = await api.createHolding(portfolioId, {
           assetId: holding.assetId,
           symbol: holding.symbol,
@@ -94,16 +124,16 @@ export default function BuyModal({
         setSubmitting(false)
       }
     } else {
-      const p = new Decimal(manualPrice)
-      const s = new Decimal(manualShares)
-      if (p.isNegative() || s.isNegative() || s.isZero()) {
+      const p = tryDecimal(manualPrice)
+      const s = tryDecimal(manualShares)
+      if (!p || !s || p.isNegative() || s.isNegative() || s.isZero()) {
         showToast("请输入有效的单价和份额", "error")
         return
       }
       const addedCost = p.times(s)
 
-      const val = new Decimal(manualValue)
-      if (val.isNegative() || val.isZero()) {
+      const val = tryDecimal(manualValue)
+      if (!val || val.isNegative() || val.isZero()) {
         showToast("请输入有效的当前价值", "error")
         return
       }
@@ -118,6 +148,7 @@ export default function BuyModal({
           currency: holding.currency || "CNY",
           shares: s.toString(),
           price: p.toString(),
+          costPrice: p.toString(),
           value: val.toString(),
           cost: addedCost.toString(),
           fee: feeNum.toString(),

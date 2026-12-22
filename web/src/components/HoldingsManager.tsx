@@ -31,14 +31,18 @@ interface HoldingsManagerProps {
   setHoldings: React.Dispatch<React.SetStateAction<MergedHolding[]>>
   total: string
   onAddHolding: (holding: Omit<Holding, "id">) => Promise<void>
-  onUpdateHolding: (id: string, updates: Partial<Holding>) => void
-  onRemoveHolding: (id: string) => void
+  onUpdateHolding: (id: string, updates: Partial<Holding>) => void | Promise<void>
+  onRemoveHolding: (id: string) => void | Promise<void>
   onSaveRecord: () => void
   colorScheme: ColorScheme
   displayCurrency: string
   onRefreshAvailableFunds: () => Promise<void>
   onSyncComplete: (status: { lastSyncAt: string; lastSyncErr?: string; syncing: boolean }) => void
   accounts?: Account[]
+}
+
+function getHoldingIds(h: MergedHolding): string[] {
+  return h.accounts && h.accounts.length > 0 ? h.accounts.map((a) => a.holdingId) : [h.id]
 }
 
 export default function HoldingsManager({
@@ -62,6 +66,7 @@ export default function HoldingsManager({
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [collapsedAccounts, setCollapsedAccounts] = useState<Set<string>>(new Set())
   const [editingValueId, setEditingValueId] = useState<string | null>(null)
+  const [editingValueHoldingId, setEditingValueHoldingId] = useState<string | null>(null)
   const [tempEditValue, setTempEditValue] = useState("")
   const [editingLotId, setEditingLotId] = useState<string | null>(null)
   const [editingLotCost, setEditingLotCost] = useState("")
@@ -70,10 +75,10 @@ export default function HoldingsManager({
   const [editingLotShares, setEditingLotShares] = useState("")
   const [editingLotCostPrice, setEditingLotCostPrice] = useState("")
   const [editingLotDate, setEditingLotDate] = useState("")
-  const [sellingHolding, setSellingHolding] = useState<Holding | null>(null)
-  const [buyingHolding, setBuyingHolding] = useState<Holding | null>(null)
-  const [deletingHolding, setDeletingHolding] = useState<Holding | null>(null)
-  const [dividendHolding, setDividendHolding] = useState<Holding | null>(null)
+  const [sellingHolding, setSellingHolding] = useState<MergedHolding | null>(null)
+  const [buyingHolding, setBuyingHolding] = useState<MergedHolding | null>(null)
+  const [deletingHolding, setDeletingHolding] = useState<MergedHolding | null>(null)
+  const [dividendHolding, setDividendHolding] = useState<MergedHolding | null>(null)
   const [expandedDividends, setExpandedDividends] = useState<Dividend[]>([])
   const [editingDividend, setEditingDividend] = useState<Dividend | null>(null)
   const [deletingDividend, setDeletingDividend] = useState<Dividend | null>(null)
@@ -83,11 +88,21 @@ export default function HoldingsManager({
     lotId: string
   } | null>(null)
 
+  const expandedHolding = holdings.find((item) => item.id === expandedId)
+  const expandedHoldingIdsKey = expandedHolding ? getHoldingIds(expandedHolding).join(",") : ""
+
+  const fetchMergedDividends = useCallback(async (pid: string, ids: string[]) => {
+    const lists = await Promise.all(ids.map((hid) => api.fetchDividends(pid, hid)))
+    return lists
+      .flat()
+      .sort((a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime())
+  }, [])
+
   useEffect(() => {
-    if (!expandedId) return
+    if (!expandedId || !expandedHoldingIdsKey) return
     let cancelled = false
-    api
-      .fetchDividends(portfolioId, expandedId)
+    const ids = expandedHoldingIdsKey.split(",")
+    fetchMergedDividends(portfolioId, ids)
       .then((data) => {
         if (!cancelled) setExpandedDividends(data)
       })
@@ -97,12 +112,16 @@ export default function HoldingsManager({
     return () => {
       cancelled = true
     }
-  }, [expandedId, portfolioId])
+  }, [expandedId, expandedHoldingIdsKey, portfolioId, fetchMergedDividends])
 
   const computeCost = useCallback((costPriceStr: string, sharesStr: string) => {
-    const p = toDecimal(costPriceStr)
-    const s = toDecimal(sharesStr)
-    return p.times(s).toString()
+    try {
+      const p = toDecimal(costPriceStr)
+      const s = toDecimal(sharesStr)
+      return p.times(s).toString()
+    } catch {
+      return "0"
+    }
   }, [])
 
   const syncAllPrices = useCallback(async () => {
@@ -128,13 +147,14 @@ export default function HoldingsManager({
         await api.updateLot(portfolioId, targetHoldingId, lotId, updatedFields)
         const freshHoldings = await api.fetchHoldings(portfolioId)
         setHoldings(freshHoldings)
+        onRefreshAvailableFunds()
       } catch (e) {
         showToast(e instanceof Error ? e.message : "更新交易记录失败", "error")
       }
       setEditingLotId(null)
       setEditingLotDate("")
     },
-    [portfolioId, setHoldings, showToast]
+    [portfolioId, setHoldings, onRefreshAvailableFunds, showToast]
   )
 
   const deleteEditLot = useCallback(
@@ -148,7 +168,7 @@ export default function HoldingsManager({
       }
       setEditingLotId(null)
       setEditingLotDate("")
-      onRefreshAvailableFunds()
+      await onRefreshAvailableFunds()
     },
     [portfolioId, setHoldings, onRefreshAvailableFunds, showToast]
   )
@@ -175,11 +195,12 @@ export default function HoldingsManager({
 
   const handleDividendConfirm = useCallback(
     async (savedDividend: Dividend) => {
-      if (expandedId === savedDividend.holdingId) {
-        setExpandedDividends((current) => [
-          savedDividend,
-          ...current.filter((item) => item.id !== savedDividend.id),
-        ])
+      if (expandedHoldingIdsKey.split(",").includes(savedDividend.holdingId)) {
+        setExpandedDividends((current) =>
+          [savedDividend, ...current.filter((item) => item.id !== savedDividend.id)].sort(
+            (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
+          )
+        )
       }
       try {
         const freshHoldings = await api.fetchHoldings(portfolioId)
@@ -189,7 +210,7 @@ export default function HoldingsManager({
       }
       await onRefreshAvailableFunds()
     },
-    [expandedId, portfolioId, setHoldings, onRefreshAvailableFunds, showToast]
+    [expandedHoldingIdsKey, portfolioId, setHoldings, onRefreshAvailableFunds, showToast]
   )
 
   // Pre-compute lot groups for each holding (for merged view)
@@ -217,6 +238,7 @@ export default function HoldingsManager({
 
   const renderLot = (h: MergedHolding, lot: HoldingLot, holdingId: string) => {
     const isEditing = editingLotId === lot.id
+    const isSell = lot.type === "sell"
     if (isEditing) {
       return (
         <div
@@ -247,7 +269,9 @@ export default function HoldingsManager({
                     value={editingLotCostPrice}
                     onChange={(e) => {
                       setEditingLotCostPrice(e.target.value)
-                      setEditingLotCost(computeCost(e.target.value, editingLotShares))
+                      const nextAmount = computeCost(e.target.value, editingLotShares)
+                      if (isSell) setEditingLotValue(nextAmount)
+                      else setEditingLotCost(nextAmount)
                     }}
                     className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
                   />
@@ -262,7 +286,9 @@ export default function HoldingsManager({
                     value={editingLotShares}
                     onChange={(e) => {
                       setEditingLotShares(e.target.value)
-                      setEditingLotCost(computeCost(editingLotCostPrice, e.target.value))
+                      const nextAmount = computeCost(editingLotCostPrice, e.target.value)
+                      if (isSell) setEditingLotValue(nextAmount)
+                      else setEditingLotCost(nextAmount)
                     }}
                     className="w-20 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
                   />
@@ -272,12 +298,12 @@ export default function HoldingsManager({
             {h.symbol ? (
               <div className="flex flex-col gap-1">
                 <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  成本
+                  {isSell ? "卖出金额" : "成本"}
                 </label>
                 <input
                   type="number"
                   placeholder="0"
-                  value={editingLotCost}
+                  value={isSell ? editingLotValue : editingLotCost}
                   readOnly
                   className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-mono bg-gray-100 text-[#6C757D] cursor-not-allowed"
                 />
@@ -329,8 +355,8 @@ export default function HoldingsManager({
                     date: editingLotDate ? new Date(editingLotDate).toISOString() : lot.date,
                     costPrice: h.symbol ? editingLotCostPrice : undefined,
                     shares: editingLotShares,
-                    cost: editingLotCost,
-                    valueAdded: !h.symbol ? editingLotValue : undefined,
+                    cost: h.symbol && isSell ? undefined : editingLotCost,
+                    valueAdded: !h.symbol || isSell ? editingLotValue : undefined,
                     fee: editingLotFee,
                   })
                 }
@@ -615,6 +641,24 @@ export default function HoldingsManager({
                       >
                         {editingValueId === h.id ? (
                           <div className="flex items-center justify-end gap-2">
+                            {h.accounts && h.accounts.length > 1 && (
+                              <select
+                                value={editingValueHoldingId || h.accounts[0].holdingId}
+                                onChange={(e) => {
+                                  const nextHid = e.target.value
+                                  setEditingValueHoldingId(nextHid)
+                                  const acc = h.accounts.find((a) => a.holdingId === nextHid)
+                                  if (acc) setTempEditValue(acc.value.toString())
+                                }}
+                                className="px-2 py-1 border border-[#E9ECEF] rounded text-xs bg-white focus:outline-none focus:border-[#1A1A1A]"
+                              >
+                                {h.accounts.map((acc) => (
+                                  <option key={acc.holdingId} value={acc.holdingId}>
+                                    {acc.accountName || "未分配"}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                             <input
                               type="number"
                               value={tempEditValue}
@@ -626,8 +670,11 @@ export default function HoldingsManager({
                               onClick={() => {
                                 const val = toDecimal(tempEditValue)
                                 if (!val.isNegative()) {
-                                  onUpdateHolding(h.id, { value: val.toString() })
+                                  void onUpdateHolding(editingValueHoldingId || h.id, {
+                                    value: val.toString(),
+                                  })
                                   setEditingValueId(null)
+                                  setEditingValueHoldingId(null)
                                 }
                               }}
                               className="text-[10px] text-white bg-[#1A1A1A] px-2 py-1 rounded hover:opacity-90"
@@ -635,7 +682,10 @@ export default function HoldingsManager({
                               保存
                             </button>
                             <button
-                              onClick={() => setEditingValueId(null)}
+                              onClick={() => {
+                                setEditingValueId(null)
+                                setEditingValueHoldingId(null)
+                              }}
                               className="text-[10px] text-[#ADB5BD] hover:text-[#1A1A1A]"
                             >
                               取消
@@ -660,7 +710,13 @@ export default function HoldingsManager({
                           <button
                             onClick={() => {
                               setEditingValueId(h.id)
-                              setTempEditValue(h.value.toString())
+                              if (h.accounts && h.accounts.length > 1) {
+                                setEditingValueHoldingId(h.accounts[0].holdingId)
+                                setTempEditValue(h.accounts[0].value.toString())
+                              } else {
+                                setEditingValueHoldingId(h.accounts?.[0]?.holdingId || h.id)
+                                setTempEditValue(h.value.toString())
+                              }
                             }}
                             className="text-[10px] uppercase tracking-wider text-[#1A1A1A] hover:text-blue-600 font-bold transition-colors"
                             title="更新估值"
@@ -750,46 +806,58 @@ export default function HoldingsManager({
                                     <div className="text-xs font-medium text-[#6C757D] mb-2">
                                       分红记录
                                     </div>
-                                    {expandedDividends.map((div) => (
-                                      <div
-                                        key={div.id}
-                                        className="flex justify-between items-center text-xs font-mono pb-2"
-                                      >
-                                        <span className="flex items-center gap-2">
-                                          <span className="text-[9px] bg-yellow-100 text-yellow-600 px-1.5 py-0.5 rounded font-bold">
-                                            {div.type === "reinvest" ? "再投资" : "现金"}
-                                          </span>
-                                          {new Date(div.paymentDate).toLocaleDateString()}
-                                        </span>
-                                        <div className="flex items-center gap-2 text-right">
-                                          <span className="w-24 text-right text-yellow-600">
-                                            +
-                                            {formatCurrencyByCode(
-                                              div.netAmount,
-                                              div.currency || "CNY"
-                                            )}
-                                          </span>
-                                          {div.type === "reinvest" &&
-                                            toDecimal(div.reinvestedShares).isPositive() && (
-                                              <span className="w-20 text-right text-[#6C757D]">
-                                                ×{formatShares(div.reinvestedShares)}
+                                    {expandedDividends.map((div) => {
+                                      const divAccountName =
+                                        h.accounts && h.accounts.length > 1
+                                          ? h.accounts.find((a) => a.holdingId === div.holdingId)
+                                              ?.accountName
+                                          : undefined
+                                      return (
+                                        <div
+                                          key={div.id}
+                                          className="flex justify-between items-center text-xs font-mono pb-2"
+                                        >
+                                          <span className="flex items-center gap-2">
+                                            <span className="text-[9px] bg-yellow-100 text-yellow-600 px-1.5 py-0.5 rounded font-bold">
+                                              {div.type === "reinvest" ? "再投资" : "现金"}
+                                            </span>
+                                            {divAccountName && (
+                                              <span className="text-[10px] bg-gray-100 text-[#6C757D] px-1.5 py-0.5 rounded">
+                                                {divAccountName}
                                               </span>
                                             )}
-                                          <button
-                                            onClick={() => setEditingDividend(div)}
-                                            className="text-[10px] text-[#ADB5BD] hover:text-[#495057] transition-colors"
-                                          >
-                                            编辑
-                                          </button>
-                                          <button
-                                            onClick={() => setDeletingDividend(div)}
-                                            className="text-[10px] text-[#ADB5BD] hover:text-red-500 transition-colors"
-                                          >
-                                            删除
-                                          </button>
+                                            {new Date(div.paymentDate).toLocaleDateString()}
+                                          </span>
+                                          <div className="flex items-center gap-2 text-right">
+                                            <span className="w-24 text-right text-yellow-600">
+                                              +
+                                              {formatCurrencyByCode(
+                                                div.netAmount,
+                                                div.currency || "CNY"
+                                              )}
+                                            </span>
+                                            {div.type === "reinvest" &&
+                                              toDecimal(div.reinvestedShares).isPositive() && (
+                                                <span className="w-20 text-right text-[#6C757D]">
+                                                  ×{formatShares(div.reinvestedShares)}
+                                                </span>
+                                              )}
+                                            <button
+                                              onClick={() => setEditingDividend(div)}
+                                              className="text-[10px] text-[#ADB5BD] hover:text-[#495057] transition-colors"
+                                            >
+                                              编辑
+                                            </button>
+                                            <button
+                                              onClick={() => setDeletingDividend(div)}
+                                              className="text-[10px] text-[#ADB5BD] hover:text-red-500 transition-colors"
+                                            >
+                                              删除
+                                            </button>
+                                          </div>
                                         </div>
-                                      </div>
-                                    ))}
+                                      )
+                                    })}
                                   </div>
                                 )}
                               </div>
@@ -838,10 +906,17 @@ export default function HoldingsManager({
       {deletingHolding && (
         <ConfirmDialog
           title="删除资产"
-          message={`确定删除 ${deletingHolding.name || deletingHolding.symbol || "此资产"}？此操作不可撤销。`}
-          onConfirm={() => {
-            onRemoveHolding(deletingHolding.id)
+          message={
+            deletingHolding.accounts && deletingHolding.accounts.length > 1
+              ? `确定删除 ${deletingHolding.name || deletingHolding.symbol || "此资产"}（包含全部 ${deletingHolding.accounts.length} 个账户的持仓）？此操作不可撤销。`
+              : `确定删除 ${deletingHolding.name || deletingHolding.symbol || "此资产"}？此操作不可撤销。`
+          }
+          onConfirm={async () => {
+            const ids = getHoldingIds(deletingHolding)
             setDeletingHolding(null)
+            for (const hid of ids) {
+              await onRemoveHolding(hid)
+            }
           }}
           onCancel={() => setDeletingHolding(null)}
         />
@@ -858,8 +933,8 @@ export default function HoldingsManager({
               const freshHoldings = await api.fetchHoldings(portfolioId)
               setHoldings(freshHoldings)
               onRefreshAvailableFunds()
-            } catch {
-              // error handled by api layer
+            } catch (e) {
+              showToast(e instanceof Error ? e.message : "删除分红失败", "error")
             }
             setDeletingDividend(null)
           }}
@@ -881,7 +956,7 @@ export default function HoldingsManager({
 
       {editingDividend &&
         (() => {
-          const h = holdings.find((h) => h.id === editingDividend.holdingId)
+          const h = holdings.find((item) => getHoldingIds(item).includes(editingDividend.holdingId))
           if (!h) return null
           return (
             <DividendModal
@@ -890,10 +965,7 @@ export default function HoldingsManager({
               dividend={editingDividend}
               onConfirm={async () => {
                 setEditingDividend(null)
-                const freshDividends = await api.fetchDividends(
-                  portfolioId,
-                  editingDividend.holdingId
-                )
+                const freshDividends = await fetchMergedDividends(portfolioId, getHoldingIds(h))
                 setExpandedDividends(freshDividends)
                 const freshHoldings = await api.fetchHoldings(portfolioId)
                 setHoldings(freshHoldings)

@@ -147,7 +147,7 @@ func CreateRecord(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return
 		}
 
-		principal, err := CalcPrincipal(db, portfolioID, displayCurrency, router)
+		principal, err := CalcPrincipal(db, user.UserID, portfolioID, displayCurrency, router)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

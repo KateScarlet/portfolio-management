@@ -16,7 +16,13 @@ type Channel interface {
 	Name() string
 	// IsEnabled checks if this channel is enabled for the given portfolio.
 	IsEnabled(userID, portfolioID uuid.UUID, db *gorm.DB) bool
-	// ShouldSendSummary checks if a summary should be sent based on the channel's interval setting.
+	// IsPriceAlertEnabled checks if price alerts are enabled for this channel.
+	IsPriceAlertEnabled(settings map[string]string) bool
+	// IsDriftAlertEnabled checks if drift alerts are enabled for this channel.
+	IsDriftAlertEnabled(settings map[string]string) bool
+	// PriceThreshold returns the price change threshold percentage for this channel.
+	PriceThreshold(settings map[string]string) decimal.Decimal
+	// ShouldSendSummary checks if a summary should be sent based on the channel's toggle and interval setting.
 	ShouldSendSummary(userID, portfolioID uuid.UUID, lastTime, now time.Time, db *gorm.DB) bool
 	// SendPriceAlert sends a price volatility alert.
 	SendPriceAlert(userID, portfolioID uuid.UUID, portfolioName string, alerts []PriceAlert, db *gorm.DB) error
@@ -45,11 +51,12 @@ type DriftAlert struct {
 
 // SummaryData contains the data needed to render a portfolio summary.
 type SummaryData struct {
-	Total     string
-	Principal string
-	PnL       string // empty if not applicable
-	Date      string
-	Assets    []SummaryAsset
+	CurrencySymbol string
+	Total          string
+	Principal      string
+	PnL            string // empty if not applicable
+	Date           string
+	Assets         []SummaryAsset
 }
 
 // SummaryAsset is one asset class in the summary.
@@ -71,6 +78,24 @@ type SummaryHolding struct {
 // StateKey creates a composite key from userID and portfolioID for per-portfolio state.
 func StateKey(userID, portfolioID uuid.UUID) string {
 	return userID.String() + ":" + portfolioID.String()
+}
+
+// CurrencySymbol returns the display symbol for a currency code.
+func CurrencySymbol(currency string) string {
+	switch currency {
+	case "CNY", "", "JPY":
+		return "¥"
+	case "USD":
+		return "$"
+	case "HKD":
+		return "HK$"
+	case "EUR":
+		return "€"
+	case "GBP":
+		return "£"
+	default:
+		return currency + " "
+	}
 }
 
 // LoadPortfolioSettings loads all settings for a portfolio.
@@ -95,6 +120,11 @@ func LoadSetting(db *gorm.DB, userID, portfolioID uuid.UUID, key string) string 
 	return s.Value
 }
 
+// IsFeatureEnabled checks a boolean feature toggle setting (defaults to true unless explicitly "false").
+func IsFeatureEnabled(settings map[string]string, key string) bool {
+	return settings[key] != "false"
+}
+
 // ParseThreshold parses a threshold from settings, trying keys in order.
 func ParseThreshold(settings map[string]string, keys ...string) decimal.Decimal {
 	threshold := decimal.NewFromInt(5)
@@ -114,9 +144,12 @@ func IsEnabled(db *gorm.DB, userID, portfolioID uuid.UUID, enabledKey string) bo
 	return LoadSetting(db, userID, portfolioID, enabledKey) == "true"
 }
 
-// ShouldSendSummary checks if a summary should be sent based on the interval setting.
-func ShouldSendSummary(db *gorm.DB, userID, portfolioID uuid.UUID, intervalKey string, lastTime, now time.Time) bool {
+// ShouldSendSummary checks if a summary should be sent based on the toggle and interval setting.
+func ShouldSendSummary(db *gorm.DB, userID, portfolioID uuid.UUID, enabledKey, intervalKey string, lastTime, now time.Time) bool {
 	settings := LoadPortfolioSettings(db, portfolioID)
+	if !IsFeatureEnabled(settings, enabledKey) {
+		return false
+	}
 	interval := settings[intervalKey]
 	if interval == "" {
 		return false

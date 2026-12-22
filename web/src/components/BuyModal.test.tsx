@@ -9,12 +9,14 @@ vi.mock("../api", async () => {
   return {
     ...actual,
     createHolding: vi.fn(),
+    fetchExchangeRate: vi.fn(),
   }
 })
 
+const showToastMock = vi.fn()
 vi.mock("./toast-context", () => ({
   useToast: () => ({
-    showToast: vi.fn(),
+    showToast: showToastMock,
   }),
 }))
 
@@ -34,6 +36,7 @@ const baseHolding: Holding = {
 
 describe("BuyModal", () => {
   it("allows zero buy price for symbol-based holdings", async () => {
+    vi.clearAllMocks()
     vi.mocked(api.createHolding).mockResolvedValue(baseHolding)
 
     render(
@@ -56,6 +59,100 @@ describe("BuyModal", () => {
       expect.objectContaining({
         costPrice: "0",
         cost: "0",
+      })
+    )
+  })
+
+  it("ignores nil UUID accountId and defaults to the default account", async () => {
+    vi.clearAllMocks()
+    vi.mocked(api.createHolding).mockResolvedValue(baseHolding)
+
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={{ ...baseHolding, accountId: "00000000-0000-0000-0000-000000000000" }}
+        accounts={[
+          { id: "acc-1", userId: "u1", name: "Secondary", isDefault: false, createdAt: "" },
+          { id: "acc-default", userId: "u1", name: "Default", isDefault: true, createdAt: "" },
+        ]}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "1" } })
+    fireEvent.change(inputs[1], { target: { value: "10" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+
+    await waitFor(() => expect(api.createHolding).toHaveBeenCalled())
+    expect(api.createHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        accountId: "acc-default",
+      })
+    )
+  })
+
+  it("aborts submission with error toast when FX conversion fails", async () => {
+    vi.clearAllMocks()
+    vi.mocked(api.fetchExchangeRate).mockRejectedValue(new Error("fx down"))
+
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={baseHolding}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "2" } })
+    fireEvent.change(inputs[1], { target: { value: "70" } })
+    const currencySelect = screen.getByDisplayValue("USD")
+    fireEvent.change(currencySelect, { target: { value: "CNY" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+
+    await waitFor(() => expect(api.fetchExchangeRate).toHaveBeenCalledWith("CNYUSD"))
+    expect(api.createHolding).not.toHaveBeenCalled()
+    expect(showToastMock).toHaveBeenCalledWith(expect.stringContaining("汇率获取失败"), "error")
+  })
+
+  it("includes costPrice on manual buy and does not throw on empty fields", async () => {
+    vi.clearAllMocks()
+    const manualHolding: Holding = { ...baseHolding, symbol: "", market: "", currency: "CNY" }
+    vi.mocked(api.createHolding).mockResolvedValue(manualHolding)
+
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={manualHolding}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    // Empty fields show toast without crashing
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+    expect(api.createHolding).not.toHaveBeenCalled()
+    expect(showToastMock).toHaveBeenCalledWith("请输入有效的单价和份额", "error")
+
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "5" } })
+    fireEvent.change(inputs[1], { target: { value: "10" } })
+    fireEvent.change(inputs[2], { target: { value: "55" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+
+    await waitFor(() => expect(api.createHolding).toHaveBeenCalled())
+    expect(api.createHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        price: "5",
+        costPrice: "5",
+        shares: "10",
+        cost: "50",
+        value: "55",
       })
     )
   })

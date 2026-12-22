@@ -4,6 +4,7 @@ import (
 	"context"
 	"uuid"
 
+	"portfolio-management/internal/scheduler"
 	"portfolio-management/middleware"
 	"portfolio-management/models"
 
@@ -114,7 +115,11 @@ func UpdatePortfolio(db *gorm.DB) app.HandlerFunc {
 	}
 }
 
-func DeletePortfolio(db *gorm.DB) app.HandlerFunc {
+func DeletePortfolio(db *gorm.DB, sched ...*scheduler.PriceScheduler) app.HandlerFunc {
+	var priceScheduler *scheduler.PriceScheduler
+	if len(sched) > 0 {
+		priceScheduler = sched[0]
+	}
 	return func(ctx context.Context, c *app.RequestContext) {
 		user := middleware.GetUser(c)
 		if user == nil {
@@ -172,6 +177,10 @@ func DeletePortfolio(db *gorm.DB) app.HandlerFunc {
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
+		}
+
+		if priceScheduler != nil {
+			priceScheduler.StopPortfolio(user.UserID, portfolio.ID)
 		}
 
 		c.JSON(consts.StatusOK, map[string]bool{"success": true})

@@ -109,7 +109,7 @@ export default function PortfolioManager({ portfolios, onClose, onRefresh }: Pro
     try {
       await api.updatePortfolio(id, {
         name,
-        description: editDesc.trim() || undefined,
+        description: editDesc.trim(),
       })
       await onRefresh()
       setEditingId(null)

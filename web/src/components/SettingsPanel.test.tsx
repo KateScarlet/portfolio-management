@@ -255,4 +255,39 @@ describe("SettingsPanel", () => {
     expect(saved.targetBonds).toBeGreaterThan(0)
     expect(saved.targetStocks + saved.targetBonds).toBe(100)
   })
+
+  it("handles null rpOrigins and does not overwrite failed WebAuthn or market source configs", async () => {
+    vi.mocked(api.fetchWebAuthnConfig).mockResolvedValue({
+      enabled: true,
+      rpid: "example.com",
+      rpOrigins: null as unknown as string[],
+    })
+    vi.mocked(api.fetchMarketSources).mockRejectedValue(new Error("failed to load"))
+
+    renderPanel({ role: "admin" })
+    fireEvent.click(screen.getByTitle("设置"))
+    fireEvent.click(screen.getByRole("tab", { name: "系统设置" }))
+    await waitFor(() => expect(screen.getByDisplayValue("example.com")).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("设置保存成功", "success"))
+
+    expect(api.updateWebAuthnConfig).toHaveBeenCalledWith({
+      enabled: true,
+      rpid: "example.com",
+      rpOrigins: [],
+    })
+    expect(api.updateMarketSources).not.toHaveBeenCalled()
+  })
+
+  it("skips updateWebAuthnConfig when fetchWebAuthnConfig fails", async () => {
+    vi.mocked(api.fetchWebAuthnConfig).mockRejectedValue(new Error("network error"))
+
+    renderPanel({ role: "admin" })
+    fireEvent.click(screen.getByTitle("设置"))
+    fireEvent.click(screen.getByRole("button", { name: "保存" }))
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("设置保存成功", "success"))
+    expect(api.updateWebAuthnConfig).not.toHaveBeenCalled()
+  })
 })

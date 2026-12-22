@@ -72,9 +72,9 @@ func normalizeHK(s string) string {
 	if before, ok := strings.CutSuffix(s, ".HK"); ok {
 		s = before
 	}
-	// HK stocks are 4-digit codes; take last 4 chars if longer, pad if shorter
-	if len(s) > 4 {
-		s = s[len(s)-4:]
+	// Strip leading zeros beyond 4 digits (e.g. 00700 -> 0700), but preserve genuine 5-digit HK codes like 80700.
+	for len(s) > 4 && s[0] == '0' {
+		s = s[1:]
 	}
 	for len(s) < 4 {
 		s = "0" + s
@@ -118,9 +118,8 @@ func normalizeCommodityCN(s string) string {
 }
 
 func normalizeCommodityIntl(s string) string {
-	if strings.HasSuffix(s, ".INTL") {
-		return s
-	}
+	s = strings.TrimSuffix(s, ".INTL")
+	s = strings.TrimSuffix(s, "=F")
 	return s + ".INTL"
 }
 
@@ -177,7 +176,11 @@ func normalizeForYahoo(symbol, market string) string {
 		return code + ".SZ"
 	case "COMMODITY_INTL":
 		// GC.INTL -> GC=F
-		return strings.TrimSuffix(symbol, ".INTL") + "=F"
+		base := strings.TrimSuffix(symbol, ".INTL")
+		if strings.HasSuffix(base, "=F") {
+			return base
+		}
+		return base + "=F"
 	default:
 		return symbol
 	}

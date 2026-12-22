@@ -73,7 +73,7 @@ describe("PortfolioManager", () => {
     await waitFor(() =>
       expect(api.updatePortfolio).toHaveBeenCalledWith("portfolio-growth", {
         name: "全球成长",
-        description: undefined,
+        description: "",
       })
     )
 

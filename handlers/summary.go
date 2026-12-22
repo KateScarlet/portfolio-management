@@ -89,7 +89,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				return
 			}
 
-			principal, err := CalcPrincipal(db, p.ID, displayCurrency, router)
+			principal, err := CalcPrincipal(db, user.UserID, p.ID, displayCurrency, router)
 			if err != nil {
 				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return

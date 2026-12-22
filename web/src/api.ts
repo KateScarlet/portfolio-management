@@ -264,8 +264,9 @@ export async function deletePortfolio(id: string): Promise<void> {
   })
 }
 
-export async function fetchSummary(): Promise<PortfolioSummary> {
-  return request<PortfolioSummary>("/api/summary")
+export async function fetchSummary(currency?: string): Promise<PortfolioSummary> {
+  const params = currency ? `?currency=${encodeURIComponent(currency)}` : ""
+  return request<PortfolioSummary>(`/api/summary${params}`)
 }
 
 export async function testTelegramConnection(
@@ -406,8 +407,8 @@ export async function updateWebAuthnConfig(config: WebAuthnConfig): Promise<WebA
 export interface WebAuthnCredentialInfo {
   id: string
   name: string
-  createdAt: number
-  lastUsedAt: number
+  createdAt: string | number
+  lastUsedAt: string | number | null
 }
 
 export async function webAuthnRegisterStart(
@@ -524,37 +525,39 @@ export async function testMarketSourcesStream(
   config: Record<string, string[]>,
   options: SourceTestStreamOptions
 ): Promise<void> {
-  const res = await fetch(BASE + "/api/settings/market-sources/test", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(config),
-  })
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }))
-    throw new Error(err.error || res.statusText)
-  }
-
-  const reader = res.body!.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ""
-
   try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
+    const res = await fetch(BASE + "/api/settings/market-sources/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(config),
+    })
 
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split("\n")
-      buffer = lines.pop() || ""
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }))
+      options.onError(new Error(err.error || res.statusText))
+      return
+    }
 
-      let eventType = ""
-      for (const line of lines) {
-        if (line.startsWith("event: ")) {
-          eventType = line.slice(7).trim()
-        } else if (line.startsWith("data: ")) {
-          const data = line.slice(6)
+    if (!res.body) {
+      options.onError(new Error("响应流不可用"))
+      return
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+    let eventType = ""
+
+    const processLines = (lines: string[]) => {
+      for (const rawLine of lines) {
+        const line = rawLine.replace(/\r$/, "")
+        if (line === "") {
+          eventType = ""
+        } else if (line.startsWith("event:")) {
+          eventType = line.slice(6).trim()
+        } else if (line.startsWith("data:")) {
+          const data = line.slice(5).trim()
           try {
             const parsed = JSON.parse(data)
             if (eventType === "source-test-result") {
@@ -567,6 +570,21 @@ export async function testMarketSourcesStream(
           }
         }
       }
+    }
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split("\n")
+      buffer = lines.pop() || ""
+      processLines(lines)
+    }
+
+    buffer += decoder.decode()
+    if (buffer.length > 0) {
+      processLines(buffer.split("\n"))
     }
   } catch (err) {
     options.onError(err instanceof Error ? err : new Error(String(err)))

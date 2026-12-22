@@ -104,13 +104,28 @@ export default function SettingsPanel({
     clientSecret: "",
     redirectURL: "",
   })
-  const [webauthnDraft, setWebauthnDraft] = useState<{
+  const [webauthnDraft, setWebauthnDraftState] = useState<{
     enabled: boolean
     rpid: string
     rpOrigins: string
   }>({ enabled: false, rpid: "", rpOrigins: "" })
+  const webauthnLoadedRef = useRef(false)
+  const webauthnDraftRef = useRef(webauthnDraft)
+  const setWebauthnDraft = useCallback(
+    (next: { enabled: boolean; rpid: string; rpOrigins: string }) => {
+      webauthnDraftRef.current = next
+      setWebauthnDraftState(next)
+    },
+    []
+  )
   const [marketSources, setMarketSources] = useState<MarketSourceConfig | null>(null)
-  const [marketSourceDraft, setMarketSourceDraft] = useState<Record<string, string[]>>({})
+  const [marketSourceDraft, setMarketSourceDraftState] = useState<Record<string, string[]>>({})
+  const marketSourcesLoadedRef = useRef(false)
+  const marketSourceDraftRef = useRef(marketSourceDraft)
+  const setMarketSourceDraft = useCallback((next: Record<string, string[]>) => {
+    marketSourceDraftRef.current = next
+    setMarketSourceDraftState(next)
+  }, [])
   const [dragState, setDragState] = useState<{ market: string; src: string } | null>(null)
   const [dropTarget, setDropTarget] = useState<{ market: string; src: string } | null>(null)
   const [testingSources, setTestingSources] = useState(false)
@@ -126,6 +141,10 @@ export default function SettingsPanel({
     setDraft(settings)
     setActiveScope("portfolio")
     setActiveSection("invest")
+    setOidcConfig(null)
+    webauthnLoadedRef.current = false
+    marketSourcesLoadedRef.current = false
+    setMarketSources(null)
     setIsOpen(true)
     if (userRole === "admin") {
       api
@@ -138,10 +157,11 @@ export default function SettingsPanel({
       api
         .fetchWebAuthnConfig()
         .then((config) => {
+          webauthnLoadedRef.current = true
           setWebauthnDraft({
-            enabled: config.enabled,
-            rpid: config.rpid,
-            rpOrigins: config.rpOrigins.join(", "),
+            enabled: Boolean(config.enabled),
+            rpid: config.rpid || "",
+            rpOrigins: (config.rpOrigins ?? []).join(", "),
           })
         })
         .catch(() => {})
@@ -149,6 +169,7 @@ export default function SettingsPanel({
     api
       .fetchMarketSources()
       .then((ms) => {
+        marketSourcesLoadedRef.current = true
         setMarketSources(ms)
         setMarketSourceDraft(ms.config ?? {})
       })
@@ -165,17 +186,22 @@ export default function SettingsPanel({
           setOidcConfig(result)
           setOidcDraft(result)
         }
-        const origins = webauthnDraft.rpOrigins
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean)
-        await api.updateWebAuthnConfig({
-          enabled: webauthnDraft.enabled,
-          rpid: webauthnDraft.rpid,
-          rpOrigins: origins,
-        })
+        if (webauthnLoadedRef.current) {
+          const currentWebAuthn = webauthnDraftRef.current
+          const origins = currentWebAuthn.rpOrigins
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+          await api.updateWebAuthnConfig({
+            enabled: currentWebAuthn.enabled,
+            rpid: currentWebAuthn.rpid,
+            rpOrigins: origins,
+          })
+        }
       }
-      await api.updateMarketSources(marketSourceDraft)
+      if (marketSourcesLoadedRef.current) {
+        await api.updateMarketSources(marketSourceDraftRef.current)
+      }
       setIsOpen(false)
       setTestResult(null)
       showToast("设置保存成功", "success")
@@ -519,17 +545,23 @@ export default function SettingsPanel({
                           <label className="text-sm font-medium text-[#1A1A1A]">行情源配置</label>
                           <button
                             onClick={() => {
+                              const totalToTest = Object.values(marketSourceDraft).reduce(
+                                (sum, list) => sum + list.length,
+                                0
+                              )
                               setTestingSources(true)
                               setSourceTestResults({})
                               setSourceTestResultsOrder([])
-                              setTestProgress(null)
-                              api.testMarketSourcesStream(marketSourceDraft, {
+                              setTestProgress({ tested: 0, total: totalToTest, success: 0 })
+                              void api.testMarketSourcesStream(marketSourceDraft, {
                                 onResult: (key, _source, _market, result) => {
                                   setSourceTestResults((prev) => ({ ...prev, [key]: result }))
                                   setSourceTestResultsOrder((prev) => [...prev, key])
-                                  setTestProgress((prev) =>
-                                    prev ? { ...prev, tested: prev.tested + 1 } : null
-                                  )
+                                  setTestProgress((prev) => ({
+                                    tested: (prev?.tested ?? 0) + 1,
+                                    total: prev?.total ?? totalToTest,
+                                    success: (prev?.success ?? 0) + (result.success ? 1 : 0),
+                                  }))
                                 },
                                 onComplete: (summary: SourceTestComplete) => {
                                   setTestProgress({
@@ -1391,9 +1423,20 @@ function PasskeyManager() {
               <div>
                 <span className="text-sm text-[#1A1A1A]">{cred.name || "未命名"}</span>
                 <span className="text-xs text-[#6C757D] ml-2">
-                  {cred.lastUsedAt
-                    ? `上次使用: ${new Date(cred.lastUsedAt * 1000).toLocaleDateString()}`
-                    : "未使用"}
+                  {(() => {
+                    const raw = cred.lastUsedAt
+                    if (!raw) return "未使用"
+                    const date =
+                      typeof raw === "number"
+                        ? raw > 0
+                          ? new Date(raw > 1e12 ? raw : raw * 1000)
+                          : null
+                        : new Date(raw)
+                    if (!date || Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1970) {
+                      return "未使用"
+                    }
+                    return `上次使用: ${date.toLocaleDateString()}`
+                  })()}
                 </span>
               </div>
               <button

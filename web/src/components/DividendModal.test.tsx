@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test"
-import type { Dividend, Holding } from "../types"
+import type { Dividend, Holding, MergedHolding } from "../types"
 import * as api from "../api"
 import DividendModal from "./DividendModal"
 
@@ -97,5 +97,52 @@ describe("DividendModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认" }))
     expect(showToast).toHaveBeenCalledWith("请输入大于 0 的分红总额", "error")
     expect(api.recordDividend).not.toHaveBeenCalled()
+  })
+
+  it("allows selecting the target account for a multi-account merged holding", async () => {
+    const merged: MergedHolding = {
+      ...holding,
+      accounts: [
+        {
+          holdingId: "holding-1",
+          accountId: "account-1",
+          accountName: "Account A",
+          shares: "4",
+          cost: "80",
+          value: "80",
+        },
+        {
+          holdingId: "holding-2",
+          accountId: "account-2",
+          accountName: "Account B",
+          shares: "6",
+          cost: "120",
+          value: "120",
+        },
+      ],
+    }
+    vi.mocked(api.recordDividend).mockResolvedValue({ ...dividendResult(), holdingId: "holding-2" })
+
+    render(
+      <DividendModal
+        portfolioId="portfolio-1"
+        holding={merged}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.change(screen.getByLabelText("账户"), { target: { value: "holding-2" } })
+    fireEvent.change(screen.getByLabelText("分红总额"), { target: { value: "50" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认" }))
+
+    await waitFor(() => expect(api.recordDividend).toHaveBeenCalled())
+    expect(api.recordDividend).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        holdingId: "holding-2",
+        grossAmount: "50",
+      })
+    )
   })
 })

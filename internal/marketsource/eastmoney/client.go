@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -60,6 +59,14 @@ func parseF43(raw jsontext.Value) (int, bool) {
 	return n, true
 }
 
+// scaleEastmoneyPrice converts integer f43 with decimal places f59 into a decimal without float overflow or divide-by-zero.
+func scaleEastmoneyPrice(f43, f59 int) (decimal.Decimal, error) {
+	if f59 < 0 || f59 > 12 {
+		return decimal.Zero, fmt.Errorf("invalid eastmoney f59 precision: %d", f59)
+	}
+	return decimal.New(int64(f43), int32(-f59)), nil
+}
+
 func Init() {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
@@ -83,6 +90,7 @@ func Init() {
 type searchResponse struct {
 	QuotationCodeTable struct {
 		Data []struct {
+			Code    string `json:"Code"`
 			QuoteID string `json:"QuoteID"`
 			JYS     string `json:"JYS"`
 		} `json:"Data"`
@@ -96,6 +104,17 @@ func isUSQuoteID(quoteID string) bool {
 	return prefix == "105" || prefix == "106" || prefix == "107"
 }
 
+func matchUSQuoteID(quoteID, code, ticker string) bool {
+	if quoteID == "" || !isUSQuoteID(quoteID) {
+		return false
+	}
+	_, quoteCode, ok := strings.Cut(quoteID, ".")
+	if ok && strings.EqualFold(quoteCode, ticker) {
+		return true
+	}
+	return code != "" && strings.EqualFold(code, ticker)
+}
+
 // resolveUSSecid queries the search API to get the correct secid for US stocks.
 // Different US exchanges use different market IDs: 105=NASDAQ, 106=NYSE, 107=AMEX.
 func resolveUSSecid(ticker string) (string, error) {
@@ -103,17 +122,19 @@ func resolveUSSecid(ticker string) (string, error) {
 		return "", fmt.Errorf("eastmoney client not initialized")
 	}
 
+	upperTicker := strings.ToUpper(strings.TrimSpace(ticker))
+
 	// Check cache first
-	if secid, ok := usSecidCache.Load(ticker); ok {
+	if secid, ok := usSecidCache.Load(upperTicker); ok {
 		return secid.(string), nil
 	}
 
 	var resp searchResponse
 	r, err := httpClient.R().
-		SetQueryParam("input", ticker).
+		SetQueryParam("input", upperTicker).
 		SetQueryParam("type", "14").
 		SetQueryParam("token", "D43BF722C8E33BDC906FB84D85E326E8").
-		SetQueryParam("count", "5").
+		SetQueryParam("count", "20").
 		SetResult(&resp).
 		Get("https://searchapi.eastmoney.com/api/suggest/get")
 	if err != nil {
@@ -123,17 +144,17 @@ func resolveUSSecid(ticker string) (string, error) {
 		return "", fmt.Errorf("eastmoney search returned status %d", r.StatusCode())
 	}
 
-	// Find the matching US stock entry
+	// Find the exact matching US stock entry
 	for _, item := range resp.QuotationCodeTable.Data {
-		if item.QuoteID != "" && isUSQuoteID(item.QuoteID) {
+		if matchUSQuoteID(item.QuoteID, item.Code, upperTicker) {
 			secid := item.QuoteID
-			usSecidCache.Store(ticker, secid)
+			usSecidCache.Store(upperTicker, secid)
 			return secid, nil
 		}
 	}
 
-	// Fallback to default 105 prefix if search fails
-	return "105." + ticker, nil
+	// Fallback to default 105 prefix if search has no exact match (not cached)
+	return "105." + upperTicker, nil
 }
 
 type Client struct{}
@@ -192,9 +213,12 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 	if !ok {
 		return decimal.Zero, fmt.Errorf("non-numeric f43 for forex %s", pair)
 	}
-	price := decimal.NewFromInt(int64(f43)).Div(decimal.NewFromInt(int64(math.Pow(10, float64(resp.Data.F59)))))
-	if price.IsZero() {
-		return decimal.Zero, fmt.Errorf("zero exchange rate for %s", pair)
+	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("invalid price precision for forex %s: %w", pair, err)
+	}
+	if !price.IsPositive() {
+		return decimal.Zero, fmt.Errorf("non-positive exchange rate for %s", pair)
 	}
 
 	slog.Info("eastmoney forex rate fetched from API", "pair", pair, "rate", price)
@@ -239,7 +263,10 @@ func fetchCommodityQuote(symbol string) (*marketsource.Quote, error) {
 	if !ok {
 		return nil, fmt.Errorf("non-numeric f43 for commodity %s", symbol)
 	}
-	price := decimal.NewFromInt(int64(f43)).Div(decimal.NewFromInt(int64(math.Pow(10, float64(resp.Data.F59)))))
+	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
+	if err != nil {
+		return nil, fmt.Errorf("invalid price precision for commodity %s: %w", symbol, err)
+	}
 	unit := symbolUnit[lower]
 
 	slog.Info("eastmoney price fetched from API", "symbol", symbol, "price", price)
@@ -282,7 +309,10 @@ func fetchAShareQuote(symbol string) (*marketsource.Quote, error) {
 	if !ok {
 		return nil, fmt.Errorf("non-numeric f43 for A-share %s", symbol)
 	}
-	price := decimal.NewFromInt(int64(f43)).Div(decimal.NewFromInt(int64(math.Pow(10, float64(resp.Data.F59)))))
+	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
+	if err != nil {
+		return nil, fmt.Errorf("invalid price precision for A-share %s: %w", symbol, err)
+	}
 
 	slog.Info("eastmoney A-share price fetched from API", "symbol", symbol, "price", price)
 	return &marketsource.Quote{
@@ -327,7 +357,10 @@ func fetchUSStockQuote(symbol string) (*marketsource.Quote, error) {
 	if !ok {
 		return nil, fmt.Errorf("non-numeric f43 for US stock %s", symbol)
 	}
-	price := decimal.NewFromInt(int64(f43)).Div(decimal.NewFromInt(int64(math.Pow(10, float64(resp.Data.F59)))))
+	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
+	if err != nil {
+		return nil, fmt.Errorf("invalid price precision for US stock %s: %w", symbol, err)
+	}
 
 	slog.Info("eastmoney US stock price fetched from API", "symbol", symbol, "price", price)
 	return &marketsource.Quote{
@@ -368,7 +401,10 @@ func fetchHKStockQuote(symbol string) (*marketsource.Quote, error) {
 	if !ok {
 		return nil, fmt.Errorf("non-numeric f43 for HK stock %s", symbol)
 	}
-	price := decimal.NewFromInt(int64(f43)).Div(decimal.NewFromInt(int64(math.Pow(10, float64(resp.Data.F59)))))
+	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
+	if err != nil {
+		return nil, fmt.Errorf("invalid price precision for HK stock %s: %w", symbol, err)
+	}
 
 	slog.Info("eastmoney HK stock price fetched from API", "symbol", symbol, "price", price)
 	return &marketsource.Quote{

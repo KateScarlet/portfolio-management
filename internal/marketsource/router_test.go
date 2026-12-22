@@ -318,3 +318,60 @@ func (n *notSupportedSource) FetchExchangeRate(pair string) (decimal.Decimal, er
 	n.exchangeCalls.Add(1)
 	return decimal.Zero, ErrNotSupported
 }
+
+type zeroRateSource struct {
+	name          string
+	markets       []string
+	exchangeCalls atomic.Int32
+}
+
+func (z *zeroRateSource) Name() string               { return z.name }
+func (z *zeroRateSource) SupportedMarkets() []string { return z.markets }
+func (z *zeroRateSource) FetchQuote(string, string) (*Quote, error) {
+	return nil, ErrNotSupported
+}
+func (z *zeroRateSource) FetchExchangeRate(string) (decimal.Decimal, error) {
+	z.exchangeCalls.Add(1)
+	return decimal.Zero, nil
+}
+
+func TestExchangeRate_RejectsNonPositiveWithoutCaching(t *testing.T) {
+	src := &zeroRateSource{name: "sina", markets: []string{"EXCHANGE"}}
+	r := NewRouter(nil, map[string]MarketSource{"sina": src})
+
+	for range 2 {
+		rate, err := r.ExchangeRate(uuid.UUID{}, "USDCNY")
+		if err == nil {
+			t.Fatalf("expected error for zero exchange rate, got %s", rate)
+		}
+	}
+	if src.exchangeCalls.Load() != 2 {
+		t.Fatalf("expected non-positive rate not to be cached, got %d calls", src.exchangeCalls.Load())
+	}
+}
+
+func TestRouter_PerUserCachesAndClearUserCaches(t *testing.T) {
+	src := &mockSource{name: "sina", markets: []string{"US", "EXCHANGE"}}
+	r := NewRouter(nil, map[string]MarketSource{"sina": src})
+	userA := uuid.New()
+	userB := uuid.New()
+
+	_, _ = r.FetchQuote(userA, "AAPL", "US")
+	_, _ = r.FetchQuote(userB, "AAPL", "US")
+	_, _ = r.ExchangeRate(userA, "USDCNY")
+	_, _ = r.ExchangeRate(userB, "USDCNY")
+
+	if src.quoteCalls.Load() != 2 || src.exchangeCalls.Load() != 2 {
+		t.Fatalf("expected per-user cache entries, got quotes=%d rates=%d", src.quoteCalls.Load(), src.exchangeCalls.Load())
+	}
+
+	r.ClearUserCaches(userA)
+	_, _ = r.FetchQuote(userA, "AAPL", "US")
+	_, _ = r.FetchQuote(userB, "AAPL", "US")
+	_, _ = r.ExchangeRate(userA, "USDCNY")
+	_, _ = r.ExchangeRate(userB, "USDCNY")
+
+	if src.quoteCalls.Load() != 3 || src.exchangeCalls.Load() != 3 {
+		t.Fatalf("expected only userA caches cleared, got quotes=%d rates=%d", src.quoteCalls.Load(), src.exchangeCalls.Load())
+	}
+}

@@ -55,7 +55,7 @@ func NewRouter(db *gorm.DB, sources map[string]MarketSource) *Router {
 }
 
 func (r *Router) FetchQuote(userID uuid.UUID, symbol, market string) (*Quote, error) {
-	cacheKey := symbol + ":" + market
+	cacheKey := userID.String() + ":" + symbol + ":" + market
 	if item := r.quoteCache.Get(cacheKey); item != nil {
 		q := item.Value()
 		slog.Info("price fetched from cache", "source", "cache", "symbol", symbol, "market", market)
@@ -98,7 +98,8 @@ func (r *Router) FetchQuote(userID uuid.UUID, symbol, market string) (*Quote, er
 }
 
 func (r *Router) ExchangeRate(userID uuid.UUID, pair string) (decimal.Decimal, error) {
-	if item := r.rateCache.Get(pair); item != nil {
+	cacheKey := userID.String() + ":" + pair
+	if item := r.rateCache.Get(cacheKey); item != nil {
 		slog.Info("exchange rate fetched from cache", "source", "cache", "pair", pair)
 		return item.Value(), nil
 	}
@@ -121,8 +122,15 @@ func (r *Router) ExchangeRate(userID uuid.UUID, pair string) (decimal.Decimal, e
 			lastErr = err
 			continue
 		}
+		if !rate.IsPositive() {
+			err := fmt.Errorf("invalid non-positive exchange rate for %s", pair)
+			slog.Warn("source returned invalid exchange rate, trying next",
+				"source", name, "pair", pair, "error", err)
+			lastErr = err
+			continue
+		}
 		slog.Info("exchange rate fetched", "source", name, "pair", pair)
-		r.rateCache.Set(pair, rate, r.cacheTTL)
+		r.rateCache.Set(cacheKey, rate, r.cacheTTL)
 		return rate, nil
 	}
 
@@ -136,6 +144,22 @@ func (r *Router) ClearAllCaches() {
 	r.quoteCache.DeleteAll()
 	r.rateCache.DeleteAll()
 	r.userCache.DeleteAll()
+}
+
+// ClearUserCaches clears cached quotes, exchange rates, and source config for a single user.
+func (r *Router) ClearUserCaches(userID uuid.UUID) {
+	prefix := userID.String() + ":"
+	r.userCache.Delete(userID.String())
+	for _, k := range r.quoteCache.Keys() {
+		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
+			r.quoteCache.Delete(k)
+		}
+	}
+	for _, k := range r.rateCache.Keys() {
+		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
+			r.rateCache.Delete(k)
+		}
+	}
 }
 
 // TestSource tests a specific source directly, bypassing fallback chain and cache.
@@ -224,8 +248,7 @@ func (r *Router) UpdateUserConfig(userID uuid.UUID, config map[string][]string) 
 		return result.Error
 	}
 	slog.Info("market source config saved", "userId", userID, "config", string(data))
-	r.userCache.Delete(userID.String())
-	r.quoteCache.DeleteAll()
+	r.ClearUserCaches(userID)
 	return nil
 }
 

@@ -27,11 +27,14 @@ type webauthnRegisterSession struct {
 	CredName    string
 }
 
-func saveSession(database *gorm.DB, id string, data any) {
+func saveSession(database *gorm.DB, id string, data any) error {
 	jsonData, err := json.Marshal(data)
 	if err != nil {
 		slog.Error("failed to marshal webauthn session", "error", err)
-		return
+		return err
+	}
+	if err := database.Where("expires_at < ?", time.Now()).Delete(&models.WebAuthnSession{}).Error; err != nil {
+		slog.Warn("failed to cleanup expired webauthn sessions", "error", err)
 	}
 	slog.Info("saving webauthn session", "id", id, "data_len", len(jsonData))
 	session := models.WebAuthnSession{
@@ -41,6 +44,7 @@ func saveSession(database *gorm.DB, id string, data any) {
 	}
 	result := database.Where("id = ?", id).Assign(session).FirstOrCreate(&session)
 	slog.Info("session saved", "id", id, "rows_affected", result.RowsAffected, "error", result.Error)
+	return result.Error
 }
 
 func loadSession(database *gorm.DB, id string) any {
@@ -218,10 +222,13 @@ func WebAuthnRegisterStart(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		saveSession(gormDB, sessionID, &webauthnRegisterSession{
+		if err := saveSession(gormDB, sessionID, &webauthnRegisterSession{
 			SessionData: sessionData,
 			CredName:    reqBody.Name,
-		})
+		}); err != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "保存注册会话失败"})
+			return
+		}
 
 		setAuthCookie(c, "webauthn_session", sessionID, 300, cfg)
 
@@ -365,7 +372,10 @@ func WebAuthnLoginStart(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "生成会话ID失败"})
 			return
 		}
-		saveSession(gormDB, sessionID, sessionData)
+		if err := saveSession(gormDB, sessionID, sessionData); err != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "保存登录会话失败"})
+			return
+		}
 		setAuthCookie(c, "webauthn_session", sessionID, 300, cfg)
 
 		authOptions := assertion.Response

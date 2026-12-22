@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"html"
 	"log/slog"
 	"strings"
 	"time"
@@ -48,11 +49,13 @@ func TestTelegramMessage(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 		switch body.Type {
 		case "connection", "":
 			botName := client.BotName()
-			msg := fmt.Sprintf("✅ <b>连接测试成功</b>\n\nBot: %s\n<i>— 这是一条测试消息</i>", botName)
+			msg := fmt.Sprintf("✅ <b>连接测试成功</b>\n\nBot: %s\n<i>— 这是一条测试消息</i>", html.EscapeString(botName))
 			if err := client.SendMessage(msg); err != nil {
 				c.JSON(consts.StatusOK, map[string]any{"success": false, "error": err.Error()})
 				return
 			}
+			c.JSON(consts.StatusOK, map[string]any{"success": true, "botName": botName})
+			return
 
 		case "price":
 			user := middleware.GetUser(c)
@@ -91,13 +94,13 @@ func TestTelegramMessage(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 
 			title := "⚠️ <b>价格波动提醒</b>"
 			if portfolio.Name != "" {
-				title += " — <i>" + portfolio.Name + "</i>"
+				title += " — <i>" + html.EscapeString(portfolio.Name) + "</i>"
 			}
 			lines := []string{title, ""}
 			for i := range holdings {
 				h := &holdings[i]
 				lines = append(lines, fmt.Sprintf("<b>%s</b> (%s)\n当前价: %s %s",
-					h.Name, h.Symbol, h.Currency, h.Price.StringFixed(2)))
+					html.EscapeString(h.Name), html.EscapeString(h.Symbol), html.EscapeString(h.Currency), h.Price.StringFixed(2)))
 			}
 			lines = append(lines, "", "<i>— 这是一条测试消息</i>")
 
@@ -207,7 +210,7 @@ func TestTelegramMessage(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			assetNames := map[string]string{"stocks": "股票", "bonds": "债券", "cash": "现金", "commodities": "商品"}
 			title := "⚠️ <b>配比偏离提醒</b>"
 			if portfolio.Name != "" {
-				title += " — <i>" + portfolio.Name + "</i>"
+				title += " — <i>" + html.EscapeString(portfolio.Name) + "</i>"
 			}
 			lines := []string{title, "", "当前资产配置:"}
 			for _, id := range []string{"stocks", "bonds", "cash", "commodities"} {
@@ -300,7 +303,7 @@ func TestTelegramMessage(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 				total = total.Add(amt)
 			}
 
-			principal, err := CalcPrincipal(db, portfolioID, displayCurrency, router)
+			principal, err := CalcPrincipal(db, user.UserID, portfolioID, displayCurrency, router)
 			if err != nil {
 				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "计算累计投入失败: " + err.Error()})
 				return
@@ -312,15 +315,15 @@ func TestTelegramMessage(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			currencySymbols := map[string]string{
 				"CNY": "¥", "USD": "$", "HKD": "HK$", "EUR": "€", "JPY": "¥", "GBP": "£",
 			}
-			symbol := currencySymbols[displayCurrency]
+			symbol := html.EscapeString(currencySymbols[displayCurrency])
 			if symbol == "" {
-				symbol = displayCurrency + " "
+				symbol = html.EscapeString(displayCurrency) + " "
 			}
 
 			now := time.Now()
 			summaryTitle := "📊 <b>投资组合摘要</b>"
 			if portfolio.Name != "" {
-				summaryTitle += " — " + portfolio.Name
+				summaryTitle += " — " + html.EscapeString(portfolio.Name)
 			}
 			summaryTitle += " — " + now.Format("2006-01-02")
 			lines := []string{

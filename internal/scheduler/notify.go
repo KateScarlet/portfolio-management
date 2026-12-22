@@ -43,6 +43,45 @@ func NewNotifier(db *gorm.DB, router *marketsource.Router) *Notifier {
 	return n
 }
 
+func (n *Notifier) CleanupPortfolio(userID, portfolioID uuid.UUID) {
+	key := notifications.StateKey(userID, portfolioID)
+	prefix := key + ":"
+	n.mu.Lock()
+	delete(n.prevPrices, key)
+	for k := range n.lastDriftAlert {
+		if k == key || strings.HasPrefix(k, prefix) {
+			delete(n.lastDriftAlert, k)
+		}
+	}
+	for k := range n.lastSummaryTime {
+		if k == key || strings.HasPrefix(k, prefix) {
+			delete(n.lastSummaryTime, k)
+		}
+	}
+	n.mu.Unlock()
+}
+
+func (n *Notifier) CleanupUser(userID uuid.UUID) {
+	prefix := userID.String() + ":"
+	n.mu.Lock()
+	for k := range n.prevPrices {
+		if strings.HasPrefix(k, prefix) {
+			delete(n.prevPrices, k)
+		}
+	}
+	for k := range n.lastDriftAlert {
+		if strings.HasPrefix(k, prefix) {
+			delete(n.lastDriftAlert, k)
+		}
+	}
+	for k := range n.lastSummaryTime {
+		if strings.HasPrefix(k, prefix) {
+			delete(n.lastSummaryTime, k)
+		}
+	}
+	n.mu.Unlock()
+}
+
 func (n *Notifier) loadPortfolioName(portfolioID uuid.UUID) string {
 	var portfolio models.Portfolio
 	if err := n.db.Where("id = ?", portfolioID).First(&portfolio).Error; err != nil {
@@ -71,7 +110,11 @@ func (n *Notifier) NotifyAfterSync(userID, portfolioID uuid.UUID, holdings []mod
 
 func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName string, channels []notifications.Channel, holdings []models.Holding, syncedPrices map[string]decimal.Decimal) {
 	settings := notifications.LoadPortfolioSettings(n.db, portfolioID)
-	threshold := notifications.ParseThreshold(settings, "telegramPriceThreshold", "barkPriceThreshold")
+
+	type priceDelta struct {
+		changePct decimal.Decimal
+		alert     notifications.PriceAlert
+	}
 
 	key := notifications.StateKey(userID, portfolioID)
 	n.mu.Lock()
@@ -80,7 +123,7 @@ func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName 
 	}
 	oldPrices := n.prevPrices[key]
 
-	var alerts []notifications.PriceAlert
+	var deltas []priceDelta
 	for symbol, newPrice := range syncedPrices {
 		oldPrice, ok := oldPrices[symbol]
 		if !ok || oldPrice.IsZero() {
@@ -88,23 +131,24 @@ func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName 
 		}
 
 		changePct := newPrice.Sub(oldPrice).Div(oldPrice).Mul(decimal.NewFromInt(100))
-		if changePct.GreaterThan(threshold) || changePct.LessThan(threshold.Neg()) {
-			for i := range holdings {
-				h := &holdings[i]
-				if h.Symbol == symbol {
-					arrow := "📈"
-					if changePct.IsNegative() {
-						arrow = "📉"
-					}
-					alerts = append(alerts, notifications.PriceAlert{
+		for i := range holdings {
+			h := &holdings[i]
+			if h.Symbol == symbol {
+				arrow := "📈"
+				if changePct.IsNegative() {
+					arrow = "📉"
+				}
+				deltas = append(deltas, priceDelta{
+					changePct: changePct,
+					alert: notifications.PriceAlert{
 						Arrow:     arrow,
 						Name:      h.Name,
 						Symbol:    h.Symbol,
 						Price:     newPrice.StringFixed(2),
 						ChangePct: changePct.StringFixed(1),
-					})
-					break
-				}
+					},
+				})
+				break
 			}
 		}
 	}
@@ -112,12 +156,25 @@ func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName 
 	maps.Copy(oldPrices, syncedPrices)
 	n.mu.Unlock()
 
-	if len(alerts) == 0 {
+	if len(deltas) == 0 {
 		return
 	}
 
 	for _, ch := range channels {
-		if err := ch.SendPriceAlert(userID, portfolioID, portfolioName, alerts, n.db); err != nil {
+		if !ch.IsPriceAlertEnabled(settings) {
+			continue
+		}
+		threshold := ch.PriceThreshold(settings)
+		var chAlerts []notifications.PriceAlert
+		for _, d := range deltas {
+			if d.changePct.GreaterThan(threshold) || d.changePct.LessThan(threshold.Neg()) {
+				chAlerts = append(chAlerts, d.alert)
+			}
+		}
+		if len(chAlerts) == 0 {
+			continue
+		}
+		if err := ch.SendPriceAlert(userID, portfolioID, portfolioName, chAlerts, n.db); err != nil {
 			slog.Error("failed to send price alert", "channel", ch.Name(), "userId", userID, "portfolioId", portfolioID, "error", err)
 		}
 	}
@@ -126,15 +183,31 @@ func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName 
 func (n *Notifier) checkDriftAlert(userID, portfolioID uuid.UUID, portfolioName string, channels []notifications.Channel) {
 	settings := notifications.LoadPortfolioSettings(n.db, portfolioID)
 
+	now := time.Now()
 	key := notifications.StateKey(userID, portfolioID)
+
 	n.mu.RLock()
-	lastAlert, exists := n.lastDriftAlert[key]
+	var eligibleChannels []notifications.Channel
+	for _, ch := range channels {
+		if !ch.IsDriftAlertEnabled(settings) {
+			continue
+		}
+		chKey := key + ":" + ch.Name()
+		if lastAlert, exists := n.lastDriftAlert[chKey]; exists && now.Sub(lastAlert) < 24*time.Hour {
+			continue
+		}
+		eligibleChannels = append(eligibleChannels, ch)
+	}
 	n.mu.RUnlock()
 
-	if exists && time.Since(lastAlert) < 24*time.Hour {
+	if len(eligibleChannels) == 0 {
 		return
 	}
 
+	displayCurrency := settings["displayCurrency"]
+	if displayCurrency == "" {
+		displayCurrency = "CNY"
+	}
 	driftThreshold := notifications.ParseThreshold(settings, "driftThreshold")
 
 	var holdings []models.Holding
@@ -144,12 +217,14 @@ func (n *Notifier) checkDriftAlert(userID, portfolioID uuid.UUID, portfolioName 
 
 	for i := range holdings {
 		h := &holdings[i]
-		if h.Currency != "" && h.Currency != "CNY" {
-			pair := h.Currency + "CNY"
+		if h.Currency != "" && h.Currency != displayCurrency && !h.Value.IsZero() {
+			pair := h.Currency + displayCurrency
 			rate, err := n.router.ExchangeRate(userID, pair)
-			if err == nil {
-				h.Value = h.Value.Mul(rate)
+			if err != nil {
+				slog.Error("failed to fetch exchange rate for drift alert, aborting", "pair", pair, "error", err)
+				return
 			}
+			h.Value = h.Value.Mul(rate)
 		}
 	}
 
@@ -169,15 +244,18 @@ func (n *Notifier) checkDriftAlert(userID, portfolioID uuid.UUID, portfolioName 
 	var funds []models.AvailableFund
 	if err := n.db.Where("user_id = ? AND portfolio_id = ?", userID, portfolioID).Find(&funds).Error; err != nil {
 		slog.Error("failed to load available funds for drift alert", "userId", userID, "portfolioId", portfolioID, "error", err)
+		return
 	}
 	for _, f := range funds {
 		amt := f.Amount
-		if f.Currency != "" && f.Currency != "CNY" {
-			pair := f.Currency + "CNY"
+		if f.Currency != "" && f.Currency != displayCurrency && !amt.IsZero() {
+			pair := f.Currency + displayCurrency
 			rate, err := n.router.ExchangeRate(userID, pair)
-			if err == nil {
-				amt = amt.Mul(rate)
+			if err != nil {
+				slog.Error("failed to fetch exchange rate for drift alert fund, aborting", "pair", pair, "error", err)
+				return
 			}
+			amt = amt.Mul(rate)
 		}
 		total = total.Add(amt)
 	}
@@ -235,18 +313,21 @@ func (n *Notifier) checkDriftAlert(userID, portfolioID uuid.UUID, portfolioName 
 		return
 	}
 
-	sent := false
-	for _, ch := range channels {
+	var sentKeys []string
+	for _, ch := range eligibleChannels {
 		if err := ch.SendDriftAlert(userID, portfolioID, portfolioName, alerts, n.db); err != nil {
 			slog.Error("failed to send drift alert", "channel", ch.Name(), "userId", userID, "portfolioId", portfolioID, "error", err)
 		} else {
-			sent = true
+			sentKeys = append(sentKeys, key+":"+ch.Name())
 		}
 	}
 
-	if sent {
+	if len(sentKeys) > 0 {
+		sentAt := time.Now()
 		n.mu.Lock()
-		n.lastDriftAlert[key] = time.Now()
+		for _, chKey := range sentKeys {
+			n.lastDriftAlert[chKey] = sentAt
+		}
 		n.mu.Unlock()
 	}
 }
@@ -255,12 +336,12 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 	now := time.Now()
 	key := notifications.StateKey(userID, portfolioID)
 
-	n.mu.RLock()
-	lastTime := n.lastSummaryTime[key]
-	n.mu.RUnlock()
-
 	var shouldSendChannels []notifications.Channel
 	for _, ch := range channels {
+		chKey := key + ":" + ch.Name()
+		n.mu.RLock()
+		lastTime := n.lastSummaryTime[chKey]
+		n.mu.RUnlock()
 		if ch.ShouldSendSummary(userID, portfolioID, lastTime, now, n.db) {
 			shouldSendChannels = append(shouldSendChannels, ch)
 		}
@@ -269,14 +350,22 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 		return
 	}
 
-	for i := range holdings {
-		h := &holdings[i]
-		if h.Currency != "" && h.Currency != "CNY" {
-			pair := h.Currency + "CNY"
+	settings := notifications.LoadPortfolioSettings(n.db, portfolioID)
+	displayCurrency := settings["displayCurrency"]
+	if displayCurrency == "" {
+		displayCurrency = "CNY"
+	}
+
+	convertedHoldings := make([]models.Holding, len(holdings))
+	copy(convertedHoldings, holdings)
+	for i := range convertedHoldings {
+		h := &convertedHoldings[i]
+		if h.Currency != "" && h.Currency != displayCurrency && (!h.Value.IsZero() || !h.Cost.IsZero()) {
+			pair := h.Currency + displayCurrency
 			rate, err := n.router.ExchangeRate(userID, pair)
 			if err != nil {
-				slog.Error("failed to fetch exchange rate for summary", "pair", pair, "error", err)
-				continue
+				slog.Error("failed to fetch exchange rate for summary, aborting", "pair", pair, "error", err)
+				return
 			}
 			h.Value = h.Value.Mul(rate)
 			h.Cost = h.Cost.Mul(rate)
@@ -290,8 +379,8 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 		"commodities": decimal.Zero,
 	}
 	total := decimal.Zero
-	for i := range holdings {
-		h := &holdings[i]
+	for i := range convertedHoldings {
+		h := &convertedHoldings[i]
 		assets[h.AssetId] = assets[h.AssetId].Add(h.Value)
 		total = total.Add(h.Value)
 	}
@@ -299,15 +388,18 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 	var funds []models.AvailableFund
 	if err := n.db.Where("user_id = ? AND portfolio_id = ?", userID, portfolioID).Find(&funds).Error; err != nil {
 		slog.Error("failed to load available funds for summary", "userId", userID, "portfolioId", portfolioID, "error", err)
+		return
 	}
 	for _, f := range funds {
 		amt := f.Amount
-		if f.Currency != "" && f.Currency != "CNY" {
-			pair := f.Currency + "CNY"
+		if f.Currency != "" && f.Currency != displayCurrency && !amt.IsZero() {
+			pair := f.Currency + displayCurrency
 			rate, err := n.router.ExchangeRate(userID, pair)
-			if err == nil {
-				amt = amt.Mul(rate)
+			if err != nil {
+				slog.Error("failed to fetch exchange rate for summary fund, aborting", "pair", pair, "error", err)
+				return
 			}
+			amt = amt.Mul(rate)
 		}
 		total = total.Add(amt)
 	}
@@ -315,6 +407,7 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 	var txs []models.FundTransaction
 	if err := n.db.Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}).Find(&txs).Error; err != nil {
 		slog.Error("failed to load fund transactions for summary", "portfolioId", portfolioID, "error", err)
+		return
 	}
 	byCurrency := make(map[string]decimal.Decimal)
 	for i := range txs {
@@ -326,14 +419,16 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 	}
 	principal := decimal.Zero
 	for currency, amount := range byCurrency {
-		if currency == "CNY" || amount.IsZero() {
+		if currency == displayCurrency || amount.IsZero() {
 			principal = principal.Add(amount)
 			continue
 		}
-		rate, err := n.router.ExchangeRate(userID, currency+"CNY")
-		if err == nil {
-			principal = principal.Add(amount.Mul(rate))
+		rate, err := n.router.ExchangeRate(userID, currency+displayCurrency)
+		if err != nil {
+			slog.Error("failed to fetch exchange rate for summary principal, aborting", "pair", currency+displayCurrency, "error", err)
+			return
 		}
+		principal = principal.Add(amount.Mul(rate))
 	}
 
 	assetNames := map[string]string{
@@ -345,8 +440,8 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 
 	// Group holdings by asset class
 	holdingsByAsset := make(map[string][]models.Holding)
-	for i := range holdings {
-		h := &holdings[i]
+	for i := range convertedHoldings {
+		h := &convertedHoldings[i]
 		holdingsByAsset[h.AssetId] = append(holdingsByAsset[h.AssetId], *h)
 	}
 
@@ -386,28 +481,31 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 	}
 
 	data := notifications.SummaryData{
-		Total:     total.StringFixed(2),
-		Principal: principal.StringFixed(2),
-		Date:      now.Format("2006-01-02"),
-		Assets:    summaryAssets,
+		CurrencySymbol: notifications.CurrencySymbol(displayCurrency),
+		Total:          total.StringFixed(2),
+		Principal:      principal.StringFixed(2),
+		Date:           now.Format("2006-01-02"),
+		Assets:         summaryAssets,
 	}
 	if principal.IsPositive() {
 		pnl := total.Sub(principal).Div(principal).Mul(decimal.NewFromInt(100))
 		data.PnL = pnl.StringFixed(2)
 	}
 
-	sent := false
+	var sentKeys []string
 	for _, ch := range shouldSendChannels {
 		if err := ch.SendSummary(userID, portfolioID, portfolioName, data, n.db); err != nil {
 			slog.Error("failed to send summary", "channel", ch.Name(), "userId", userID, "portfolioId", portfolioID, "error", err)
 		} else {
-			sent = true
+			sentKeys = append(sentKeys, key+":"+ch.Name())
 		}
 	}
 
-	if sent {
+	if len(sentKeys) > 0 {
 		n.mu.Lock()
-		n.lastSummaryTime[key] = now
+		for _, chKey := range sentKeys {
+			n.lastSummaryTime[chKey] = now
+		}
 		n.mu.Unlock()
 	}
 }

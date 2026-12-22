@@ -200,6 +200,7 @@ func SaveConfig(cfg *Config) error {
 
 	v := viper.New()
 	v.Set("jwtSecret", cfg.JWTSecret)
+	v.Set("cookieSecure", cfg.CookieSecure)
 	v.Set("database.type", cfg.Database.Type)
 	v.Set("database.dsn", cfg.Database.DSN)
 	v.Set("oidc.enabled", cfg.OIDC.Enabled)

@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"portfolio-management/db"
+	"portfolio-management/internal/scheduler"
 	"portfolio-management/middleware"
 	"portfolio-management/models"
 
@@ -189,7 +190,11 @@ func ListUsers(db *gorm.DB) app.HandlerFunc {
 	}
 }
 
-func DeleteUser(db *gorm.DB) app.HandlerFunc {
+func DeleteUser(db *gorm.DB, sched ...*scheduler.PriceScheduler) app.HandlerFunc {
+	var priceScheduler *scheduler.PriceScheduler
+	if len(sched) > 0 {
+		priceScheduler = sched[0]
+	}
 	return func(ctx context.Context, c *app.RequestContext) {
 		idStr := c.Param("id")
 		id, err := uuid.Parse(idStr)
@@ -251,6 +256,10 @@ func DeleteUser(db *gorm.DB) app.HandlerFunc {
 				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			}
 			return
+		}
+
+		if priceScheduler != nil {
+			priceScheduler.StopUser(id)
 		}
 
 		c.JSON(consts.StatusOK, map[string]bool{"success": true})

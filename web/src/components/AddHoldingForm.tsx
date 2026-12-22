@@ -62,36 +62,43 @@ export default function AddHoldingForm({
       }
 
       setIsFetching(true)
+      let data: Awaited<ReturnType<typeof api.fetchPrice>>
       try {
-        const data = await api.fetchPrice(symbol, market)
-        if (data && data.price) {
-          const authoritativeSymbol = data.symbol || symbol.toUpperCase()
-          const targetCurrency =
-            market === "US" || market === "CRYPTO" || market === "COMMODITY_INTL"
-              ? "USD"
-              : market === "HK"
-                ? "HKD"
-                : "CNY"
-
-          await onAddHolding({
-            assetId,
-            symbol: authoritativeSymbol,
-            name: name.trim() || data.name || authoritativeSymbol,
-            market,
-            currency: targetCurrency,
-            shares: "0",
-            price: String(data.price),
-            value: "0",
-            accountId: selectedAccountId,
-          })
-        } else {
-          showToast("价格获取失败，请尝试手动录入", "error")
-          setIsFetching(false)
-          return
-        }
+        data = await api.fetchPrice(symbol, market)
       } catch {
         showToast("价格获取失败，请尝试手动录入", "error")
         setIsFetching(false)
+        return
+      }
+
+      if (!data || !data.price) {
+        showToast("价格获取失败，请尝试手动录入", "error")
+        setIsFetching(false)
+        return
+      }
+
+      const authoritativeSymbol = data.symbol || symbol.toUpperCase()
+      const targetCurrency =
+        market === "US" || market === "CRYPTO" || market === "COMMODITY_INTL"
+          ? "USD"
+          : market === "HK"
+            ? "HKD"
+            : "CNY"
+
+      try {
+        await onAddHolding({
+          assetId,
+          symbol: authoritativeSymbol,
+          name: name.trim() || data.name || authoritativeSymbol,
+          market,
+          currency: targetCurrency,
+          shares: "0",
+          price: String(data.price),
+          value: "0",
+          accountId: selectedAccountId,
+        })
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : "添加持仓失败", "error")
         return
       } finally {
         setIsFetching(false)

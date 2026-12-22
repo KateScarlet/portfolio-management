@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import Decimal from "decimal.js"
-import { Dividend, Holding } from "../types"
+import { Dividend, Holding, MergedHolding, MergedHoldingAccount } from "../types"
 import * as api from "../api"
 import { useToast } from "./toast-context"
 
@@ -34,6 +34,11 @@ export default function DividendModal({
   onConfirm,
   onClose,
 }: DividendModalProps) {
+  const mergedAccounts: MergedHoldingAccount[] =
+    ("accounts" in holding ? (holding as MergedHolding).accounts : null) || []
+  const [selectedHoldingId, setSelectedHoldingId] = useState(
+    dividend?.holdingId || (mergedAccounts.length > 0 ? mergedAccounts[0].holdingId : holding.id)
+  )
   const [grossAmount, setGrossAmount] = useState(dividend?.grossAmount ?? "")
   const [taxAmount, setTaxAmount] = useState(dividend?.taxAmount ?? "0")
   const [type, setType] = useState<"cash" | "reinvest">(dividend?.type ?? "cash")
@@ -90,7 +95,7 @@ export default function DividendModal({
         savedDividend = await api.updateDividend(portfolioId, dividend.id, payload)
       } else {
         savedDividend = await api.recordDividend(portfolioId, {
-          holdingId: holding.id,
+          holdingId: selectedHoldingId,
           ...payload,
         })
       }
@@ -115,6 +120,22 @@ export default function DividendModal({
         </div>
 
         <div className="space-y-4">
+          {!dividend && mergedAccounts.length > 1 && (
+            <label className="flex flex-col gap-2 text-xs font-bold text-[#6C757D]">
+              账户
+              <select
+                value={selectedHoldingId}
+                onChange={(event) => setSelectedHoldingId(event.target.value)}
+                className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-normal bg-white"
+              >
+                {mergedAccounts.map((acc) => (
+                  <option key={acc.holdingId} value={acc.holdingId}>
+                    {acc.accountName || "未分配"} ({acc.shares}股)
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="flex flex-col gap-2 text-xs font-bold text-[#6C757D]">
             分红总额
             <input

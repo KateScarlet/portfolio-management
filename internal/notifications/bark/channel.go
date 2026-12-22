@@ -10,6 +10,7 @@ import (
 
 	"portfolio-management/internal/notifications"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -40,8 +41,20 @@ func (c *Channel) IsEnabled(userID, portfolioID uuid.UUID, db *gorm.DB) bool {
 	return notifications.IsEnabled(db, userID, portfolioID, "barkEnabled")
 }
 
+func (c *Channel) IsPriceAlertEnabled(settings map[string]string) bool {
+	return notifications.IsFeatureEnabled(settings, "barkPriceAlert")
+}
+
+func (c *Channel) IsDriftAlertEnabled(settings map[string]string) bool {
+	return notifications.IsFeatureEnabled(settings, "barkDriftAlert")
+}
+
+func (c *Channel) PriceThreshold(settings map[string]string) decimal.Decimal {
+	return notifications.ParseThreshold(settings, "barkPriceThreshold")
+}
+
 func (c *Channel) ShouldSendSummary(userID, portfolioID uuid.UUID, lastTime, now time.Time, db *gorm.DB) bool {
-	return notifications.ShouldSendSummary(db, userID, portfolioID, "barkSummaryInterval", lastTime, now)
+	return notifications.ShouldSendSummary(db, userID, portfolioID, "barkSummary", "barkSummaryInterval", lastTime, now)
 }
 
 func (c *Channel) getClient(userID, portfolioID uuid.UUID) (*Client, error) {
@@ -155,11 +168,16 @@ func (c *Channel) SendSummary(userID, portfolioID uuid.UUID, portfolioName strin
 		return nil
 	}
 
+	sym := data.CurrencySymbol
+	if sym == "" {
+		sym = "¥"
+	}
+
 	lines := []string{
 		fmt.Sprintf("📊 投资组合摘要 — %s — %s", portfolioName, data.Date),
 		"",
-		fmt.Sprintf("总资产: ¥%s", data.Total),
-		fmt.Sprintf("累计投入: ¥%s", data.Principal),
+		fmt.Sprintf("总资产: %s%s", sym, data.Total),
+		fmt.Sprintf("累计投入: %s%s", sym, data.Principal),
 	}
 	if data.PnL != "" {
 		lines = append(lines, fmt.Sprintf("累计收益: %s%%", data.PnL))
@@ -167,9 +185,9 @@ func (c *Channel) SendSummary(userID, portfolioID uuid.UUID, portfolioName strin
 	lines = append(lines, "")
 
 	for _, a := range data.Assets {
-		lines = append(lines, fmt.Sprintf("%s  %s%%  ¥%s", a.Name, a.Pct, a.Value))
+		lines = append(lines, fmt.Sprintf("%s  %s%%  %s%s", a.Name, a.Pct, sym, a.Value))
 		for _, h := range a.Holdings {
-			line := fmt.Sprintf("  · %s  %s%%  ¥%s", h.Name, h.Pct, h.Value)
+			line := fmt.Sprintf("  · %s  %s%%  %s%s", h.Name, h.Pct, sym, h.Value)
 			if h.PnL != "" {
 				line += fmt.Sprintf("  %s%%", h.PnL)
 			}

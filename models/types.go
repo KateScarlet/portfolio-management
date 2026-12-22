@@ -39,7 +39,12 @@ func (a *AssetMapColumn) Scan(value any) error {
 	default:
 		return fmt.Errorf("AssetMapColumn.Scan: expected []byte or string, got %T", value)
 	}
-	return json.Unmarshal(bytes, a)
+	var parsed AssetMapColumn
+	if err := json.Unmarshal(bytes, &parsed); err != nil {
+		return err
+	}
+	*a = parsed
+	return nil
 }
 
 func (a AssetMapColumn) Value() (driver.Value, error) {
@@ -116,7 +121,12 @@ func (h *HoldingSnapshotColumn) Scan(value any) error {
 	default:
 		return fmt.Errorf("HoldingSnapshotColumn.Scan: expected []byte or string, got %T", value)
 	}
-	return json.Unmarshal(bytes, h)
+	var parsed HoldingSnapshotColumn
+	if err := json.Unmarshal(bytes, &parsed); err != nil {
+		return err
+	}
+	*h = parsed
+	return nil
 }
 
 func (h HoldingSnapshotColumn) Value() (driver.Value, error) {

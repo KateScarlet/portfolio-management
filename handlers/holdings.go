@@ -39,6 +39,7 @@ func convertHoldingsCurrency(holdings []models.Holding, lotsMap map[uuid.UUID][]
 		if err != nil {
 			return fmt.Errorf("获取 %s 汇率失败: %w", pair, err)
 		}
+		h.Price = h.Price.Mul(rate)
 		h.Value = h.Value.Mul(rate)
 		h.Cost = h.Cost.Mul(rate)
 		h.CostPrice = h.CostPrice.Mul(rate)
@@ -166,6 +167,7 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 						ID:          h.ID,
 						UserID:      h.UserID,
 						PortfolioID: h.PortfolioID,
+						AccountID:   h.AccountID,
 						AssetId:     h.AssetId,
 						Symbol:      h.Symbol,
 						Name:        h.Name,
@@ -326,6 +328,26 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				if isRegisterOnly {
 					return &httpError{status: consts.StatusBadRequest, msg: "该资产已存在"}
 				}
+				inputCurrency := input.Currency
+				if inputCurrency == "" {
+					inputCurrency = "CNY"
+				}
+				existingCurrency := existing.Currency
+				if existingCurrency == "" {
+					existingCurrency = "CNY"
+				}
+				if inputCurrency != existingCurrency {
+					return &httpError{
+						status: consts.StatusBadRequest,
+						msg:    fmt.Sprintf("该资产已存在且计价币种为 %s，不能使用 %s 合并", existingCurrency, inputCurrency),
+					}
+				}
+				if existing.Symbol != "" && input.Market != "" && existing.Market != "" && input.Market != existing.Market {
+					return &httpError{
+						status: consts.StatusBadRequest,
+						msg:    fmt.Sprintf("该资产已存在且所属市场为 %s，不能与 %s 合并", existing.Market, input.Market),
+					}
+				}
 				// Load existing lots, append new lot, replace all
 				existingLots, err := models.LoadLots(tx, existing.ID)
 				if err != nil {
@@ -401,7 +423,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 			if !isRegisterOnly {
 				addedCost := input.Cost.Add(input.Fee)
 				if addedCost.IsPositive() {
-					holdingCurrency := input.Currency
+					holdingCurrency := result.Currency
 					if holdingCurrency == "" {
 						holdingCurrency = "CNY"
 					}
@@ -442,6 +464,17 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 	}
 }
 
+func parseDecimalAny(v any) (decimal.Decimal, error) {
+	switch val := v.(type) {
+	case string:
+		return decimal.NewFromString(val)
+	case float64:
+		return decimal.NewFromFloat(val), nil
+	default:
+		return decimal.NewFromString(fmt.Sprint(v))
+	}
+}
+
 func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		user := middleware.GetUser(c)
@@ -467,13 +500,11 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		id := c.Param("id")
-		var holding models.Holding
-		if err := db.Where("portfolio_id = ?", portfolioID).First(&holding, "id = ?", id).Error; err != nil {
+		holdingID, err := uuid.Parse(c.Param("id"))
+		if err != nil {
 			c.JSON(consts.StatusNotFound, map[string]string{"error": "持仓不存在"})
 			return
 		}
-
 		var updates map[string]any
 		if err := c.BindJSON(&updates); err != nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -481,6 +512,10 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 		}
 		if _, ok := updates["lots"]; ok {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不能批量替换交易记录，请使用交易记录专用接口"})
+			return
+		}
+		if _, ok := updates["assetId"]; ok {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不能修改 assetId"})
 			return
 		}
 
@@ -495,13 +530,8 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			}
 		}
 
-		if _, ok := updates["assetId"]; ok {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不能修改 assetId"})
-			return
-		}
-
-		if _, ok := safeUpdates["value"]; ok && holding.Symbol != "" {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不能直接更新股票类持仓的价值"})
+		if len(safeUpdates) == 0 {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "没有可更新的字段"})
 			return
 		}
 
@@ -516,69 +546,111 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			safeUpdates["accountId"] = accountID
 		}
 
-		if newValue, ok := safeUpdates["value"]; ok && holding.Symbol == "" {
-			var newVal decimal.Decimal
-			var parseErr error
-			switch v := newValue.(type) {
-			case string:
-				newVal, parseErr = decimal.NewFromString(v)
-			case float64:
-				newVal = decimal.NewFromFloat(v)
-			default:
-				newVal, parseErr = decimal.NewFromString(fmt.Sprint(newValue))
+		var hasNewPrice bool
+		var newPrice decimal.Decimal
+		if priceRaw, ok := safeUpdates["price"]; ok {
+			parsed, parseErr := parseDecimalAny(priceRaw)
+			if parseErr != nil || parsed.IsNegative() {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的价格格式"})
+				return
 			}
-			if parseErr != nil {
+			hasNewPrice = true
+			newPrice = parsed
+			safeUpdates["price"] = newPrice
+		}
+
+		var hasNewValue bool
+		var newVal decimal.Decimal
+		if valueRaw, ok := safeUpdates["value"]; ok {
+			parsed, parseErr := parseDecimalAny(valueRaw)
+			if parseErr != nil || parsed.IsNegative() {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的数值格式"})
 				return
 			}
-			oldVal := holding.Value
-			lots, err := models.LoadLots(db, holding.ID)
-			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-				return
-			}
-			if !newVal.Equal(oldVal) && len(lots) > 0 {
-				diff := newVal.Sub(oldVal)
-				lastBuyIdx := -1
-				for i, lot := range slices.Backward(lots) {
-					if lot.Type != "sell" {
-						lastBuyIdx = i
-						break
-					}
-				}
-				if lastBuyIdx < 0 {
-					c.JSON(consts.StatusBadRequest, map[string]string{"error": "没有买入记录，无法更新价值"})
-					return
-				}
-				err := db.Transaction(func(tx *gorm.DB) error {
-					lots[lastBuyIdx].ValueAdded = lots[lastBuyIdx].ValueAdded.Add(diff)
-					models.RecalcFromLots(&holding, lots)
-					if err := tx.Save(&holding).Error; err != nil {
-						return err
-					}
-					return models.ReplaceLots(tx, holding.ID, lots)
-				})
-				if err != nil {
-					c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-					return
-				}
-				c.JSON(consts.StatusOK, HoldingResponse{Holding: holding, Lots: lots})
-				return
-			}
+			hasNewValue = true
+			newVal = parsed
+			safeUpdates["value"] = newVal
 		}
 
-		if len(safeUpdates) == 0 {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "没有可更新的字段"})
-			return
-		}
-
+		var holding models.Holding
+		var lots []models.HoldingLot
 		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).
+				First(&holding, "id = ?", holdingID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return &httpError{status: consts.StatusNotFound, msg: "持仓不存在"}
+				}
+				return err
+			}
+
+			if hasNewValue && holding.Symbol != "" {
+				return &httpError{status: consts.StatusBadRequest, msg: "不能直接更新股票类持仓的价值"}
+			}
+
 			if targetAccountID != uuid.Nil() {
 				if err := validateAccountOwnership(tx, user.UserID, targetAccountID); err != nil {
 					return err
 				}
 			}
-			return tx.Model(&holding).Updates(safeUpdates).Error
+
+			effectiveSymbol := holding.Symbol
+			if symRaw, ok := safeUpdates["symbol"]; ok {
+				effectiveSymbol = fmt.Sprint(symRaw)
+			}
+			if hasNewPrice && effectiveSymbol != "" {
+				safeUpdates["value"] = holding.Shares.Mul(newPrice)
+			}
+
+			if hasNewValue && holding.Symbol == "" {
+				loadedLots, err := models.LoadLots(tx, holding.ID)
+				if err != nil {
+					return err
+				}
+				if !newVal.Equal(holding.Value) && len(loadedLots) > 0 {
+					diff := newVal.Sub(holding.Value)
+					lastBuyIdx := -1
+					for i, lot := range slices.Backward(loadedLots) {
+						if lot.Type != "sell" {
+							lastBuyIdx = i
+							break
+						}
+					}
+					if lastBuyIdx < 0 {
+						return &httpError{status: consts.StatusBadRequest, msg: "没有买入记录，无法更新价值"}
+					}
+					loadedLots[lastBuyIdx].ValueAdded = loadedLots[lastBuyIdx].ValueAdded.Add(diff)
+					models.RecalcFromLots(&holding, loadedLots)
+					if err := tx.Model(&holding).Updates(map[string]any{
+						"shares":     holding.Shares,
+						"value":      holding.Value,
+						"cost":       holding.Cost,
+						"cost_price": holding.CostPrice,
+					}).Error; err != nil {
+						return err
+					}
+					if err := models.ReplaceLots(tx, holding.ID, loadedLots); err != nil {
+						return err
+					}
+					delete(safeUpdates, "value")
+				}
+			}
+
+			if len(safeUpdates) > 0 {
+				if err := tx.Model(&holding).Updates(safeUpdates).Error; err != nil {
+					return err
+				}
+			}
+
+			if err := tx.Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).First(&holding, "id = ?", holdingID).Error; err != nil {
+				return err
+			}
+			loadedLots, err := models.LoadLots(tx, holding.ID)
+			if err != nil {
+				return err
+			}
+			lots = loadedLots
+			return nil
 		})
 		if err != nil {
 			if he, ok := errors.AsType[*httpError](err); ok {
@@ -589,15 +661,6 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		if err := db.Where("portfolio_id = ?", portfolioID).First(&holding, "id = ?", id).Error; err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		lots, err := models.LoadLots(db, holding.ID)
-		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
 		c.JSON(consts.StatusOK, HoldingResponse{Holding: holding, Lots: lots})
 	}
 }
@@ -764,8 +827,16 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "交易记录股数不能为负数"})
 			return
 		}
+		if input.CostPrice != nil && input.CostPrice.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "交易记录单价不能为负数"})
+			return
+		}
 		if input.Cost != nil && input.Cost.IsNegative() {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "交易记录成本不能为负数"})
+			return
+		}
+		if input.ValueAdded != nil && input.ValueAdded.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "交易记录市值变动不能为负数"})
 			return
 		}
 		if input.Fee != nil && input.Fee.IsNegative() {
@@ -802,7 +873,9 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 		var remainingLots []models.HoldingLot
 		err = db.Transaction(func(tx *gorm.DB) error {
 			// 持仓必须同时属于当前用户和 URL 中的组合，不能只信任持仓 UUID。
-			if err := tx.Where("id = ? AND portfolio_id = ? AND user_id = ?", holdingID, portfolioID, user.UserID).First(&holding).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ? AND portfolio_id = ? AND user_id = ?", holdingID, portfolioID, user.UserID).
+				First(&holding).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return &httpError{status: consts.StatusNotFound, msg: "持仓不存在"}
 				}
@@ -906,6 +979,9 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 			if holding.Shares.IsNegative() {
 				return &httpError{status: consts.StatusBadRequest, msg: "修改交易记录会导致持仓份额为负数"}
 			}
+			if holding.Symbol == "" && holding.Value.IsNegative() {
+				return &httpError{status: consts.StatusBadRequest, msg: "修改交易记录会导致持仓市值为负数"}
+			}
 			return tx.Save(&holding).Error
 		})
 		if err != nil {
@@ -960,7 +1036,9 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 		var remainingLots []models.HoldingLot
 		err = db.Transaction(func(tx *gorm.DB) error {
 			// 持仓必须同时属于当前用户和 URL 中的组合，不能只信任持仓 UUID。
-			if err := tx.Where("id = ? AND portfolio_id = ? AND user_id = ?", holdingID, portfolioID, user.UserID).First(&holding).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ? AND portfolio_id = ? AND user_id = ?", holdingID, portfolioID, user.UserID).
+				First(&holding).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return &httpError{status: consts.StatusNotFound, msg: "持仓不存在"}
 				}
@@ -1035,6 +1113,9 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 			models.RecalcFromLots(&holding, remainingLots)
 			if holding.Shares.IsNegative() {
 				return &httpError{status: consts.StatusBadRequest, msg: "删除交易记录会导致持仓份额为负数"}
+			}
+			if holding.Symbol == "" && holding.Value.IsNegative() {
+				return &httpError{status: consts.StatusBadRequest, msg: "删除交易记录会导致持仓市值为负数"}
 			}
 			return tx.Save(&holding).Error
 		})

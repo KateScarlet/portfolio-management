@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"uuid"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func ListAccounts(db *gorm.DB) app.HandlerFunc {
@@ -152,16 +154,86 @@ func DeleteAccount(db *gorm.DB) app.HandlerFunc {
 			if err != nil {
 				return fmt.Errorf("未找到默认账户")
 			}
-			if _, err := gorm.G[map[string]any](tx).Table("holdings").Where("user_id = ? AND account_id = ?", user.UserID, id).Updates(ctx, map[string]any{"account_id": defaultAccount.ID}); err != nil {
+
+			var sourceHoldings []models.Holding
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND account_id = ?", user.UserID, account.ID).
+				Find(&sourceHoldings).Error; err != nil {
 				return err
 			}
-			if _, err := gorm.G[models.Account](tx).Where("id = ?", id).Delete(ctx); err != nil {
+
+			for i := range sourceHoldings {
+				src := &sourceHoldings[i]
+				var dst models.Holding
+				var lookup *gorm.DB
+				if src.Symbol != "" {
+					lookup = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+						Where("portfolio_id = ? AND symbol = ? AND account_id = ? AND symbol != ''", src.PortfolioID, src.Symbol, defaultAccount.ID).
+						First(&dst)
+				} else {
+					lookup = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+						Where("portfolio_id = ? AND name = ? AND asset_id = ? AND account_id = ? AND symbol = ''", src.PortfolioID, src.Name, src.AssetId, defaultAccount.ID).
+						First(&dst)
+				}
+
+				if errors.Is(lookup.Error, gorm.ErrRecordNotFound) {
+					if err := tx.Model(src).Update("account_id", defaultAccount.ID).Error; err != nil {
+						return err
+					}
+					continue
+				}
+				if lookup.Error != nil {
+					return lookup.Error
+				}
+
+				if dst.Currency != src.Currency || dst.Market != src.Market {
+					return &httpError{
+						status: consts.StatusConflict,
+						msg:    "默认账户中存在同名但不同币种或市场的持仓，无法自动合并，请先手动处理",
+					}
+				}
+
+				if err := tx.Model(&models.HoldingLot{}).Where("holding_id = ?", src.ID).Update("holding_id", dst.ID).Error; err != nil {
+					return err
+				}
+				if err := tx.Model(&models.Dividend{}).Where("holding_id = ?", src.ID).Update("holding_id", dst.ID).Error; err != nil {
+					return err
+				}
+				if err := tx.Model(&models.FundTransaction{}).Where("holding_id = ?", src.ID).Update("holding_id", dst.ID).Error; err != nil {
+					return err
+				}
+
+				dst.TotalDividends = dst.TotalDividends.Add(src.TotalDividends)
+				if dst.Price.IsZero() && src.Price.IsPositive() {
+					dst.Price = src.Price
+				}
+				if !src.Date.IsZero() && (dst.Date.IsZero() || src.Date.Before(dst.Date)) {
+					dst.Date = src.Date
+				}
+				mergedLots, err := models.LoadLots(tx, dst.ID)
+				if err != nil {
+					return err
+				}
+				models.RecalcFromLots(&dst, mergedLots)
+				if err := tx.Save(&dst).Error; err != nil {
+					return err
+				}
+				if err := tx.Delete(src).Error; err != nil {
+					return err
+				}
+			}
+
+			if _, err := gorm.G[models.Account](tx).Where("id = ?", account.ID).Delete(ctx); err != nil {
 				return err
 			}
 			return nil
 		})
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			if he, ok := errors.AsType[*httpError](err); ok {
+				c.JSON(he.status, map[string]string{"error": he.msg})
+			} else {
+				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			}
 			return
 		}
 
