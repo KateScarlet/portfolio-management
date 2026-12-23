@@ -603,7 +603,9 @@ func (s *PriceScheduler) batchUpdateHoldingPrices(portfolioID uuid.UUID, updates
 			b.WriteString(", ")
 		}
 		b.WriteString("(CAST(? AS uuid), CAST(? AS numeric))")
-		args = append(args, u.holding.ID, u.price)
+		// Pass UUID as string so GORM's Exec/VALUES placeholder expansion
+		// does not treat uuid.UUID ([16]byte) as a 16-element array.
+		args = append(args, u.holding.ID.String(), u.price)
 	}
 	b.WriteString(") AS v(id, price) WHERE h.id = v.id AND h.portfolio_id = ?")
 	args = append(args, portfolioID)
