@@ -13,7 +13,7 @@ interface ConfirmDialogProps {
 export default function ConfirmDialog({ title, message, onConfirm, onCancel }: ConfirmDialogProps) {
   const titleId = useId()
   return (
-    <Modal onClose={onCancel} titleId={titleId} maxWidthClass="max-w-sm">
+    <Modal onClose={onCancel} titleId={titleId} maxWidthClass="max-w-sm" zIndexClass="z-55">
       <ModalHeader
         title={title}
         titleId={titleId}

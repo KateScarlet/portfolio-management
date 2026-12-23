@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import { X } from "lucide-react"
 import { cn } from "../../utils"
 import { BTN_ICON } from "./styles"
@@ -13,6 +14,7 @@ interface ModalProps {
   backdropAlign?: "center" | "responsive"
   escapeEnabled?: boolean
   lockScroll?: boolean
+  zIndexClass?: string
 }
 
 export function Modal({
@@ -25,6 +27,7 @@ export function Modal({
   backdropAlign = "center",
   escapeEnabled = true,
   lockScroll = false,
+  zIndexClass = "z-50",
 }: ModalProps) {
   useEffect(() => {
     if (!escapeEnabled) return
@@ -44,10 +47,11 @@ export function Modal({
     }
   }, [lockScroll])
 
-  return (
+  const content = (
     <div
       className={cn(
-        "fixed inset-0 z-50 flex justify-center bg-[#0F172A]/40 backdrop-blur-[3px] animate-backdrop-in",
+        "fixed inset-0 flex justify-center bg-[#0F172A]/40 backdrop-blur-[3px] animate-backdrop-in",
+        zIndexClass,
         backdropAlign === "responsive" ? "items-end p-0 sm:items-center sm:p-4" : "items-center p-4"
       )}
       onMouseDown={(event) => {
@@ -71,6 +75,8 @@ export function Modal({
       </section>
     </div>
   )
+
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content
 }
 
 interface ModalHeaderProps {

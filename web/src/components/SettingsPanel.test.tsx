@@ -167,10 +167,10 @@ describe("SettingsPanel", () => {
   ] as const)(
     "allows %s target allocation to be dragged to zero and saved",
     async (assetName, handleIndex, deltaX, zeroKey, adjacentKey) => {
-      const { container, onSave } = renderPanel()
+      const { baseElement, onSave } = renderPanel()
       fireEvent.click(screen.getByTitle("设置"))
 
-      const handles = container.querySelectorAll<HTMLElement>(".cursor-col-resize")
+      const handles = baseElement.querySelectorAll<HTMLElement>(".cursor-col-resize")
       const handle = handles[handleIndex]
       const bar = handle.parentElement?.parentElement
       expect(handle).toBeDefined()
@@ -212,7 +212,7 @@ describe("SettingsPanel", () => {
   )
 
   it("allows recovering from 100% allocation by dragging back", async () => {
-    const { container, onSave } = renderPanel({
+    const { baseElement, onSave } = renderPanel({
       settings: {
         ...DEFAULT_SETTINGS,
         targetStocks: 100,
@@ -223,7 +223,7 @@ describe("SettingsPanel", () => {
     })
     fireEvent.click(screen.getByTitle("设置"))
 
-    const handles = container.querySelectorAll<HTMLElement>(".cursor-col-resize")
+    const handles = baseElement.querySelectorAll<HTMLElement>(".cursor-col-resize")
     const handle0 = handles[0]
     const bar = handle0.parentElement?.parentElement
     expect(handle0).toBeDefined()
@@ -289,5 +289,14 @@ describe("SettingsPanel", () => {
 
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("设置保存成功", "success"))
     expect(api.updateWebAuthnConfig).not.toHaveBeenCalled()
+  })
+
+  it("portals the settings dialog to document.body so header backdrop filters cannot clip it", () => {
+    const { container } = renderPanel()
+    fireEvent.click(screen.getByTitle("设置"))
+
+    const dialog = screen.getByRole("dialog", { name: "设置" })
+    expect(container.contains(dialog)).toBe(false)
+    expect(dialog.parentElement?.parentElement).toBe(document.body)
   })
 })
