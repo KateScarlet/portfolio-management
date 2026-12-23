@@ -303,26 +303,35 @@ func TestMarketSources(router *marketsource.Router) app.HandlerFunc {
 
 		w := sse.NewWriter(c)
 
-		resultsCh := make(chan sourceTestResult, len(jobs))
-		sem := make(chan struct{}, maxConcurrentTest)
-		var wg sync.WaitGroup
+		workCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
 
+		resultsCh := make(chan sourceTestResult, len(jobs))
+		jobsCh := make(chan sourceTestJob, len(jobs))
 		for _, job := range jobs {
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(j sourceTestJob) {
-				defer func() {
-					<-sem
-					wg.Done()
-				}()
-				result := testSingleSource(router, j.Market, j.Source)
-				resultsCh <- sourceTestResult{
-					Key:    j.Source + "-" + j.Market,
-					Source: j.Source,
-					Market: j.Market,
-					Result: result,
+			jobsCh <- job
+		}
+		close(jobsCh)
+
+		workerCount := min(maxConcurrentTest, len(jobs))
+		var wg sync.WaitGroup
+		wg.Add(workerCount)
+		for range workerCount {
+			go func() {
+				defer wg.Done()
+				for j := range jobsCh {
+					if workCtx.Err() != nil {
+						return
+					}
+					result := testSingleSource(router, j.Market, j.Source)
+					resultsCh <- sourceTestResult{
+						Key:    j.Source + "-" + j.Market,
+						Source: j.Source,
+						Market: j.Market,
+						Result: result,
+					}
 				}
-			}(job)
+			}()
 		}
 
 		go func() {
@@ -334,7 +343,9 @@ func TestMarketSources(router *marketsource.Router) app.HandlerFunc {
 		failCount := 0
 		for r := range resultsCh {
 			data, _ := json.Marshal(r)
-			_ = w.WriteEvent("", "source-test-result", data)
+			if err := w.WriteEvent("", "source-test-result", data); err != nil {
+				return
+			}
 			if r.Result["success"] == true {
 				successCount++
 			} else {

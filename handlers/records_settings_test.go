@@ -835,6 +835,107 @@ func TestMarketSources_EmptyJobsSendsCompleteSSE(t *testing.T) {
 	}
 }
 
+type stubMarketSource struct {
+	name    string
+	release <-chan struct{}
+}
+
+func (s *stubMarketSource) Name() string               { return s.name }
+func (s *stubMarketSource) SupportedMarkets() []string { return []string{"US"} }
+func (s *stubMarketSource) FetchQuote(symbol, market string) (*marketsource.Quote, error) {
+	if s.release != nil {
+		<-s.release
+	}
+	return &marketsource.Quote{
+		Symbol:   symbol,
+		Name:     s.name,
+		Price:    decimal.NewFromInt(100),
+		Currency: "USD",
+	}, nil
+}
+func (s *stubMarketSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
+	return decimal.NewFromFloat(7.2), nil
+}
+
+type streamingMockSSEWriter struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	flushed chan string
+}
+
+func (m *streamingMockSSEWriter) Write(p []byte) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.buf.Write(p)
+}
+
+func (m *streamingMockSSEWriter) Flush() error {
+	m.mu.Lock()
+	snapshot := m.buf.String()
+	m.mu.Unlock()
+	select {
+	case m.flushed <- snapshot:
+	default:
+	}
+	return nil
+}
+
+func (m *streamingMockSSEWriter) Finalize() error { return nil }
+
+func TestMarketSources_StreamsResultsBeforeAllJobsComplete(t *testing.T) {
+	releaseCh := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSlow := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+	defer releaseSlow()
+
+	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{
+		"fast": &stubMarketSource{name: "fast"},
+		"slow": &stubMarketSource{name: "slow", release: releaseCh},
+	})
+
+	// 7 jobs (> maxConcurrentTest=5): 1 fast + 6 slow.
+	// Fast job must stream immediately before slow jobs are released.
+	c := newUserCtx("POST", "/api/settings/market-sources/test", map[string][]string{
+		"US": {"fast", "slow", "slow", "slow", "slow", "slow", "slow"},
+	})
+	w := &streamingMockSSEWriter{flushed: make(chan string, 16)}
+	c.Response.HijackWriter(w)
+
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		TestMarketSources(router)(context.Background(), c)
+	}()
+
+	select {
+	case chunk := <-w.flushed:
+		if !strings.Contains(chunk, "event: source-test-result") || !strings.Contains(chunk, `"key":"fast-US"`) {
+			t.Fatalf("expected fast-US SSE event streamed immediately, got %q", chunk)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for fast-US SSE event while slow jobs are still running")
+	}
+
+	releaseSlow()
+
+	select {
+	case <-doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for TestMarketSources to complete")
+	}
+
+	w.mu.Lock()
+	body := w.buf.String()
+	w.mu.Unlock()
+
+	if got := strings.Count(body, "event: source-test-result"); got != 7 {
+		t.Fatalf("expected 7 source-test-result events, got %d: %q", got, body)
+	}
+	if !strings.Contains(body, "event: source-test-complete") || !strings.Contains(body, `"total":7`) || !strings.Contains(body, `"success":7`) {
+		t.Fatalf("expected source-test-complete with total:7 and success:7, got %q", body)
+	}
+}
+
 func TestUpdateSetting_ValidatesSnapshotSettings(t *testing.T) {
 	db := setupTestDB(t)
 	s := scheduler.New(db, testRouter())
