@@ -2,16 +2,17 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"strconv"
-	"time"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
+	"portfolio-management/internal/scheduler"
+	"portfolio-management/internal/snapshot"
 	"portfolio-management/models"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
-	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -61,104 +62,44 @@ func CreateRecord(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return
 		}
 
-		holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", portfolioID).Find(ctx)
-		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-
 		displayCurrency := c.Query("currency")
 		if displayCurrency == "" {
 			displayCurrency = "CNY"
 		}
 
-		// Snapshot holdings in their original currencies
-		snapshotHoldings := make(models.HoldingSnapshotColumn, 0, len(holdings))
-		for i := range holdings {
-			if holdings[i].Value.IsPositive() {
-				snapshotHoldings = append(snapshotHoldings, models.HoldingSnapshot{
-					AssetId:   holdings[i].AssetId,
-					Symbol:    holdings[i].Symbol,
-					Name:      holdings[i].Name,
-					Currency:  holdings[i].Currency,
-					Shares:    holdings[i].Shares,
-					Price:     holdings[i].Price,
-					CostPrice: holdings[i].CostPrice,
-					Value:     holdings[i].Value,
-					Cost:      holdings[i].Cost,
-				})
+		record, err := snapshot.Create(ctx, db, router, snapshot.CreateInput{
+			UserID:          user.UserID,
+			PortfolioID:     portfolioID,
+			DisplayCurrency: displayCurrency,
+			Source:          snapshot.SourceManual,
+		})
+		if err != nil {
+			if errors.Is(err, snapshot.ErrEmptyPortfolio) {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
 			}
-		}
-
-		// Load lots for currency conversion
-		holdingIDs := make([]uuid.UUID, len(holdings))
-		for i := range holdings {
-			holdingIDs[i] = holdings[i].ID
-		}
-		lotsMap, err := models.LoadLotsByHoldingIDs(db, holdingIDs)
-		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-
-		// Deep copy lots for summary computation (convertHoldingsCurrency mutates in-place)
-		convertedLotsMap := make(map[uuid.UUID][]models.HoldingLot, len(lotsMap))
-		for k, lots := range lotsMap {
-			cp := make([]models.HoldingLot, len(lots))
-			copy(cp, lots)
-			convertedLotsMap[k] = cp
-		}
-
-		convertedHoldings := make([]models.Holding, len(holdings))
-		copy(convertedHoldings, holdings)
-		if err := convertHoldingsCurrency(convertedHoldings, convertedLotsMap, displayCurrency, router, user.UserID); err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-
-		assets := models.AssetMapColumn{"stocks": decimal.Zero, "bonds": decimal.Zero, "cash": decimal.Zero, "commodities": decimal.Zero}
-		total := decimal.Zero
-		for i := range convertedHoldings {
-			assets[convertedHoldings[i].AssetId] = assets[convertedHoldings[i].AssetId].Add(convertedHoldings[i].Value)
-			total = total.Add(convertedHoldings[i].Value)
-		}
-
-		fundsTotal, err := calcAvailableFundsTotal(ctx, db, user.UserID, portfolioID, displayCurrency, router)
-		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		total = total.Add(fundsTotal)
-
-		if total.IsZero() {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "没有数据可记录"})
-			return
-		}
-
-		principal, err := CalcPrincipal(db, user.UserID, portfolioID, displayCurrency, router)
-		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-
-		record := models.PortfolioRecord{
-			ID:          uuid.New(),
-			UserID:      user.UserID,
-			PortfolioID: portfolioID,
-			Timestamp:   time.Now(),
-			Assets:      assets,
-			Holdings:    snapshotHoldings,
-			Total:       total,
-			Principal:   principal,
-			Currency:    displayCurrency,
-		}
-
-		if err := gorm.G[models.PortfolioRecord](db).Create(ctx, &record); err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 
 		c.JSON(consts.StatusCreated, record)
+	}
+}
+
+func GetSnapshotStatus(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
+			return
+		}
+		if s == nil {
+			c.JSON(consts.StatusOK, scheduler.SnapshotStatus{
+				Enabled:   false,
+				Frequency: snapshot.FrequencyOff,
+			})
+			return
+		}
+		c.JSON(consts.StatusOK, s.GetSnapshotStatus(user.UserID, portfolioID))
 	}
 }
 

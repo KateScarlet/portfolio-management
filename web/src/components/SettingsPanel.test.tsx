@@ -9,6 +9,7 @@ vi.mock("../api", () => ({
   fetchMarketSources: vi.fn(),
   updateMarketSources: vi.fn(),
   testMarketSourcesStream: vi.fn(),
+  fetchSnapshotStatus: vi.fn(),
   fetchOIDCConfig: vi.fn(),
   updateOIDCConfig: vi.fn(),
   fetchWebAuthnConfig: vi.fn(),
@@ -56,6 +57,11 @@ describe("SettingsPanel", () => {
       available: {},
       config: {},
       sourceNames: {},
+    })
+    vi.mocked(api.fetchSnapshotStatus).mockResolvedValue({
+      enabled: false,
+      frequency: "off",
+      running: false,
     })
     vi.mocked(api.updateMarketSources).mockResolvedValue({ status: "ok" })
     vi.mocked(api.webAuthnListCredentials).mockResolvedValue([])
@@ -310,5 +316,52 @@ describe("SettingsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }))
     expect(document.body.style.overflow).toBe("auto")
     document.body.style.overflow = ""
+  })
+
+  it("configures scheduled auto snapshots and displays schedule status", async () => {
+    vi.mocked(api.fetchSnapshotStatus).mockResolvedValue({
+      enabled: true,
+      frequency: "daily",
+      nextRunAt: "2026-06-15T13:00:00Z",
+      lastRunAt: "2026-06-14T13:00:00Z",
+      running: false,
+    })
+
+    const { onSave } = renderPanel()
+    fireEvent.click(screen.getByTitle("设置"))
+    fireEvent.click(screen.getByRole("button", { name: "快照" }))
+
+    await waitFor(() => expect(screen.getByText("已启用")).toBeInTheDocument())
+    expect(screen.getByText("调度状态")).toBeInTheDocument()
+
+    // Switch to weekly and select Wednesday
+    fireEvent.click(screen.getByRole("button", { name: "每周" }))
+    expect(screen.getByText("执行星期")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "周三" }))
+
+    // Switch to monthly and pick day 15
+    fireEvent.click(screen.getByRole("button", { name: "每月" }))
+    fireEvent.change(screen.getByLabelText("执行日期"), { target: { value: "15" } })
+
+    // Switch time preset & disable syncBefore
+    fireEvent.click(screen.getByRole("button", { name: "16:30 港股收盘" }))
+    const syncSwitch = screen.getByRole("switch", { name: "快照前自动同步行情" })
+    expect(syncSwitch).toHaveAttribute("aria-checked", "true")
+    fireEvent.click(syncSwitch)
+    expect(syncSwitch).toHaveAttribute("aria-checked", "false")
+
+    expect(screen.getByText(/保存设置后生效/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("设置保存成功", "success"))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        snapshotFrequency: "monthly",
+        snapshotWeekday: 3,
+        snapshotDayOfMonth: 15,
+        snapshotTime: "16:30",
+        snapshotSyncBefore: false,
+      })
+    )
   })
 })

@@ -340,8 +340,20 @@ func TestMigrate_IdempotentAndForeignKeys(t *testing.T) {
 	if err := gormDB.Raw("SELECT version FROM schema_migrations ORDER BY version").Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
-		t.Fatalf("expected versions [1 2 3], got %v", versions)
+	if len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
+		t.Fatalf("expected versions [1 2 3 4], got %v", versions)
+	}
+
+	var colDefault string
+	if err := gormDB.Raw(
+		`SELECT column_default FROM information_schema.columns
+		 WHERE table_schema = ? AND table_name = 'portfolio_records' AND column_name = 'source'`,
+		schema,
+	).Scan(&colDefault).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !contains(colDefault, "manual") {
+		t.Fatalf("expected portfolio_records.source default to contain 'manual', got %q", colDefault)
 	}
 
 	// Verify the previously broken WebAuthn indexes actually exist in this schema.

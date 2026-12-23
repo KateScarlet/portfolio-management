@@ -148,6 +148,7 @@ type PortfolioRecord struct {
 	Total       decimal.Decimal       `gorm:"type:decimal;default:0;comment:组合总资产" json:"total"`
 	Principal   decimal.Decimal       `gorm:"type:decimal;default:0;comment:投入本金(买入成本+买入手续费)" json:"principal"`
 	Currency    string                `gorm:"size:10;default:'CNY';comment:快照计价货币" json:"currency"`
+	Source      string                `gorm:"size:20;not null;default:'manual';comment:快照来源(manual/auto)" json:"source,omitempty"`
 }
 
 type Setting struct {

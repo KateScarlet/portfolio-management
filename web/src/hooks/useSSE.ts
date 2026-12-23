@@ -50,6 +50,8 @@ export function useSSE({ onEvent, enabled = true }: UseSSEOptions) {
     es.addEventListener("sync.completed", parseAndDispatch)
     es.addEventListener("sync.failed", parseAndDispatch)
     es.addEventListener("price.updated", parseAndDispatch)
+    es.addEventListener("snapshot.created", parseAndDispatch)
+    es.addEventListener("snapshot.failed", parseAndDispatch)
 
     es.onerror = () => {
       setConnected(false)

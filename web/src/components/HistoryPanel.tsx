@@ -15,6 +15,7 @@ import ConfirmDialog from "./ConfirmDialog"
 import { useToast } from "./toast-context"
 import {
   ACTION_PILL_DANGER,
+  BADGE_CURRENCY,
   BADGE_NEUTRAL,
   CARD_CLASS,
   CARD_HEADER_CLASS,
@@ -97,6 +98,7 @@ export default function HistoryPanel({
                           <span className="font-mono">
                             {format(new Date(record.timestamp), "MM/dd, HH:mm")}
                           </span>
+                          {record.source === "auto" && <span className={BADGE_CURRENCY}>自动</span>}
                         </span>
                       </td>
                       <td className="px-6 py-3.5 font-mono text-sm font-semibold text-[#14161A]">
@@ -242,6 +244,9 @@ export default function HistoryPanel({
                     <span className="font-mono">
                       {format(new Date(record.timestamp), "MM/dd, HH:mm")}
                     </span>
+                    {record.source === "auto" && (
+                      <span className={cn(BADGE_CURRENCY, "shrink-0")}>自动</span>
+                    )}
                   </span>
                   <button
                     type="button"

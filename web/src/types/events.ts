@@ -1,3 +1,5 @@
+import type { PortfolioRecord } from "../types"
+
 export interface SSEEvent {
   type: string
   portfolioId: string
@@ -33,4 +35,14 @@ export interface HoldingUpdate {
 export interface PriceUpdatedData {
   portfolioId: string
   holdings: HoldingUpdate[]
+}
+
+export interface SnapshotCreatedData {
+  record: PortfolioRecord
+  nextRunAt?: string
+}
+
+export interface SnapshotFailedData {
+  error: string
+  nextRunAt?: string
 }

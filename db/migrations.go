@@ -105,6 +105,16 @@ var schemaMigrations = []migration{
 			return nil
 		},
 	},
+	{
+		version: 4,
+		name:    "004_record_source",
+		up: func(tx *gorm.DB) error {
+			if err := tx.Exec(`ALTER TABLE portfolio_records ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'manual'`).Error; err != nil {
+				return fmt.Errorf("add portfolio_records.source: %w", err)
+			}
+			return nil
+		},
+	},
 }
 
 // Migrate applies all pending versioned schema migrations transactionally.

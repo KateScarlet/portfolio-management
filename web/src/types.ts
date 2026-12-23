@@ -148,6 +148,9 @@ export interface HoldingSnapshot {
   cost: string
 }
 
+export type SnapshotFrequency = "off" | "daily" | "weekly" | "monthly"
+export type SnapshotSource = "manual" | "auto"
+
 export interface PortfolioRecord {
   id: string
   timestamp: string | number
@@ -156,6 +159,16 @@ export interface PortfolioRecord {
   total: string
   principal: string
   currency?: string
+  source?: SnapshotSource
+}
+
+export interface SnapshotStatus {
+  enabled: boolean
+  frequency: SnapshotFrequency
+  nextRunAt?: string
+  lastRunAt?: string
+  lastError?: string
+  running: boolean
 }
 
 export type ColorScheme = "green-up" | "red-up"
@@ -165,6 +178,13 @@ export interface Settings {
   syncInterval: number // 同步间隔（分钟），0 = 关闭
   colorScheme: ColorScheme // 红涨绿跌 or 绿涨红跌
   displayCurrency: string // 显示币种，如 "CNY"、"USD"
+  // Scheduled auto snapshots
+  snapshotFrequency: SnapshotFrequency
+  snapshotTime: string // "HH:MM"
+  snapshotWeekday: number // 0 (周日) - 6 (周六)
+  snapshotDayOfMonth: number // 1 - 31（31 表示月末）
+  snapshotTimezone: string // IANA 时区
+  snapshotSyncBefore: boolean // 快照前是否先同步行情
   // Target allocation
   targetStocks: number
   targetBonds: number
@@ -195,6 +215,12 @@ export const DEFAULT_SETTINGS: Settings = {
   syncInterval: 30,
   colorScheme: "green-up",
   displayCurrency: "CNY",
+  snapshotFrequency: "off",
+  snapshotTime: "21:00",
+  snapshotWeekday: 5,
+  snapshotDayOfMonth: 31,
+  snapshotTimezone: "Asia/Shanghai",
+  snapshotSyncBefore: true,
   targetStocks: 25,
   targetBonds: 25,
   targetCash: 25,

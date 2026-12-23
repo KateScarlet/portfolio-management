@@ -17,8 +17,15 @@ import {
   ColorScheme,
   Holding,
   AvailableFund,
+  SnapshotFrequency,
 } from "./types"
-import type { SSEEvent, SyncCompletedData, SyncFailedData, PriceUpdatedData } from "./types/events"
+import type {
+  SSEEvent,
+  SyncCompletedData,
+  SyncFailedData,
+  PriceUpdatedData,
+  SnapshotCreatedData,
+} from "./types/events"
 import * as api from "./api"
 import { toDecimal } from "./utils"
 import Dashboard from "./components/Dashboard"
@@ -160,6 +167,7 @@ export default function App() {
     updateHolding,
     removeHolding,
     saveRecord,
+    prependRecord,
     deleteRecord,
     refetchHoldings,
   } = usePortfolio(currentPortfolio?.id || null, settings.displayCurrency)
@@ -306,9 +314,17 @@ export default function App() {
           )
           break
         }
+
+        case "snapshot.created": {
+          const data = event.data as SnapshotCreatedData
+          if (data?.record) {
+            prependRecord(data.record)
+          }
+          break
+        }
       }
     },
-    [currentPortfolio?.id, setHoldings]
+    [currentPortfolio?.id, setHoldings, prependRecord]
   )
 
   useSSE({
@@ -440,12 +456,35 @@ export default function App() {
       .fetchSettings(currentPortfolio.id)
       .then((s) => {
         if (cancelled) return
+        const parsedFrequency: SnapshotFrequency =
+          s.snapshotFrequency === "daily" ||
+          s.snapshotFrequency === "weekly" ||
+          s.snapshotFrequency === "monthly" ||
+          s.snapshotFrequency === "off"
+            ? s.snapshotFrequency
+            : DEFAULT_SETTINGS.snapshotFrequency
+        const parsedWeekday =
+          s.snapshotWeekday != null ? Number(s.snapshotWeekday) : DEFAULT_SETTINGS.snapshotWeekday
+        const parsedDayOfMonth =
+          s.snapshotDayOfMonth != null
+            ? Number(s.snapshotDayOfMonth)
+            : DEFAULT_SETTINGS.snapshotDayOfMonth
         setSettings({
           driftThreshold:
             s.driftThreshold != null ? Number(s.driftThreshold) : DEFAULT_SETTINGS.driftThreshold,
           syncInterval:
             s.syncInterval != null ? Number(s.syncInterval) : DEFAULT_SETTINGS.syncInterval,
           colorScheme: (s.colorScheme as ColorScheme) || DEFAULT_SETTINGS.colorScheme,
+          snapshotFrequency: parsedFrequency,
+          snapshotTime: s.snapshotTime || DEFAULT_SETTINGS.snapshotTime,
+          snapshotWeekday: Number.isFinite(parsedWeekday)
+            ? parsedWeekday
+            : DEFAULT_SETTINGS.snapshotWeekday,
+          snapshotDayOfMonth: Number.isFinite(parsedDayOfMonth)
+            ? parsedDayOfMonth
+            : DEFAULT_SETTINGS.snapshotDayOfMonth,
+          snapshotTimezone: s.snapshotTimezone || DEFAULT_SETTINGS.snapshotTimezone,
+          snapshotSyncBefore: s.snapshotSyncBefore !== "false",
           targetStocks:
             s.targetStocks != null ? Number(s.targetStocks) : DEFAULT_SETTINGS.targetStocks,
           targetBonds: s.targetBonds != null ? Number(s.targetBonds) : DEFAULT_SETTINGS.targetBonds,
@@ -508,6 +547,12 @@ export default function App() {
           driftThreshold: String(newSettings.driftThreshold),
           syncInterval: String(newSettings.syncInterval),
           colorScheme: newSettings.colorScheme,
+          snapshotFrequency: newSettings.snapshotFrequency,
+          snapshotTime: newSettings.snapshotTime,
+          snapshotWeekday: String(newSettings.snapshotWeekday),
+          snapshotDayOfMonth: String(newSettings.snapshotDayOfMonth),
+          snapshotTimezone: newSettings.snapshotTimezone,
+          snapshotSyncBefore: String(newSettings.snapshotSyncBefore),
           targetStocks: String(newSettings.targetStocks),
           targetBonds: String(newSettings.targetBonds),
           targetCash: String(newSettings.targetCash),
@@ -876,7 +921,16 @@ export default function App() {
                 displayCurrency={settings.displayCurrency}
                 colorScheme={settings.colorScheme}
                 onSaveRecord={saveRecord}
-                refreshToken={`${history.length}:${total.toString()}:${principal.toString()}`}
+                refreshToken={`${history.length}:${history[0]?.id ?? ""}:${total.toString()}:${principal.toString()}`}
+                autoSnapshotLabel={
+                  settings.snapshotFrequency === "off"
+                    ? undefined
+                    : settings.snapshotFrequency === "daily"
+                      ? `每日 ${settings.snapshotTime}`
+                      : settings.snapshotFrequency === "weekly"
+                        ? `每周${["日", "一", "二", "三", "四", "五", "六"][settings.snapshotWeekday] ?? "五"} ${settings.snapshotTime}`
+                        : `每月${settings.snapshotDayOfMonth >= 31 ? "月末" : `${settings.snapshotDayOfMonth}日`} ${settings.snapshotTime}`
+                }
               />
               <HoldingsManager
                 portfolioId={currentPortfolio.id}

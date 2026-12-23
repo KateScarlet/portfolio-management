@@ -12,6 +12,7 @@ import (
 
 	"portfolio-management/internal/marketsource"
 	"portfolio-management/internal/scheduler"
+	"portfolio-management/internal/snapshot"
 	"portfolio-management/middleware"
 	"portfolio-management/models"
 
@@ -71,6 +72,11 @@ func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "syncInterval 必须在 0 到 10080 分钟之间（7天）"})
 				return
 			}
+		} else if snapshot.IsSnapshotSettingKey(key) {
+			if err := snapshot.ValidateSetting(key, body.Value); err != nil {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 
 		err := upsertSetting(db, ctx, key, body.Value, user.UserID, portfolioID)
@@ -79,8 +85,12 @@ func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 			return
 		}
 
-		if key == "syncInterval" {
-			s.UpdateSchedule(user.UserID, portfolioID)
+		if s != nil {
+			if key == "syncInterval" {
+				s.UpdateSchedule(user.UserID, portfolioID)
+			} else if snapshot.IsSnapshotSettingKey(key) {
+				s.UpdateSnapshotSchedule(user.UserID, portfolioID)
+			}
 		}
 
 		c.JSON(consts.StatusOK, map[string]string{"key": key, "value": body.Value})
@@ -145,12 +155,20 @@ func BatchUpdateSettings(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFu
 			return
 		}
 
+		snapshotChanged := false
 		for key, value := range body {
 			if key == "syncInterval" || key == "driftThreshold" {
 				if value == "" {
 					c.JSON(consts.StatusBadRequest, map[string]string{"error": key + " 的 value 不能为空"})
 					return
 				}
+			}
+			if snapshot.IsSnapshotSettingKey(key) {
+				if err := snapshot.ValidateSetting(key, value); err != nil {
+					c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+				snapshotChanged = true
 			}
 		}
 
@@ -179,8 +197,13 @@ func BatchUpdateSettings(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFu
 			return
 		}
 
-		if _, ok := body["syncInterval"]; ok {
-			s.UpdateSchedule(user.UserID, portfolioID)
+		if s != nil {
+			if _, ok := body["syncInterval"]; ok {
+				s.UpdateSchedule(user.UserID, portfolioID)
+			}
+			if snapshotChanged {
+				s.UpdateSnapshotSchedule(user.UserID, portfolioID)
+			}
 		}
 
 		c.JSON(consts.StatusOK, body)

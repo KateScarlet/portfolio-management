@@ -13,6 +13,8 @@ import (
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
+	"portfolio-management/internal/scheduler"
+	"portfolio-management/internal/snapshot"
 	"portfolio-management/middleware"
 	"portfolio-management/models"
 
@@ -143,6 +145,9 @@ func TestCreateRecord_FromHoldings(t *testing.T) {
 	}
 	if record.Currency != "CNY" {
 		t.Errorf("expected default record currency CNY, got %q", record.Currency)
+	}
+	if record.Source != snapshot.SourceManual {
+		t.Errorf("expected record source %q, got %q", snapshot.SourceManual, record.Source)
 	}
 }
 
@@ -832,5 +837,88 @@ func TestMarketSources_EmptyJobsSendsCompleteSSE(t *testing.T) {
 	body := w.buf.String()
 	if !strings.Contains(body, "event: source-test-complete") || !strings.Contains(body, `"total":0`) {
 		t.Fatalf("expected SSE source-test-complete with total:0, got %q", body)
+	}
+}
+
+func TestUpdateSetting_ValidatesSnapshotSettings(t *testing.T) {
+	db := setupTestDB(t)
+	s := scheduler.New(db, testRouter())
+	defer s.Stop()
+
+	invalidCases := []struct {
+		key   string
+		value string
+	}{
+		{snapshot.KeyFrequency, "hourly"},
+		{snapshot.KeyTime, "25:00"},
+		{snapshot.KeyTime, "9:00"},
+		{snapshot.KeyWeekday, "7"},
+		{snapshot.KeyDayOfMonth, "32"},
+		{snapshot.KeyTimezone, "Mars/Olympus"},
+		{snapshot.KeySyncBefore, "yes"},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("invalid_"+tc.key+"_"+tc.value, func(t *testing.T) {
+			c := newResourceCtx("PUT", "/api/settings/"+tc.key, map[string]string{"value": tc.value})
+			c.Params = append(c.Params, param.Param{Key: "key", Value: tc.key})
+			UpdateSetting(db, s)(context.Background(), c)
+			bodyStr := string(c.Response.Body())
+			if c.Response.StatusCode() != 400 || strings.Contains(bodyStr, "value 不能为空") {
+				t.Fatalf("expected 400 validation error for %s=%q, got %d: %s", tc.key, tc.value, c.Response.StatusCode(), bodyStr)
+			}
+		})
+	}
+
+	c := newResourceCtx("PUT", "/api/settings/"+snapshot.KeyFrequency, map[string]string{"value": "daily"})
+	c.Params = append(c.Params, param.Param{Key: "key", Value: snapshot.KeyFrequency})
+	UpdateSetting(db, s)(context.Background(), c)
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 for valid snapshotFrequency=daily, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+
+	status := s.GetSnapshotStatus(testUserID, testPortfolioID)
+	if !status.Enabled || status.Frequency != snapshot.FrequencyDaily || status.NextRunAt == nil {
+		t.Fatalf("expected scheduled daily snapshot status, got %+v", status)
+	}
+}
+
+func TestBatchUpdateSettings_ValidatesAndSchedulesSnapshots(t *testing.T) {
+	db := setupTestDB(t)
+	s := scheduler.New(db, testRouter())
+	defer s.Stop()
+
+	badCtx := newResourceCtx("PUT", "/api/settings", map[string]string{
+		snapshot.KeyFrequency: "weekly",
+		snapshot.KeyTime:      "99:00",
+	})
+	BatchUpdateSettings(db, s)(context.Background(), badCtx)
+	if badCtx.Response.StatusCode() != 400 || strings.Contains(string(badCtx.Response.Body()), "value 不能为空") {
+		t.Fatalf("expected 400 validation error for invalid batch snapshotTime, got %d: %s", badCtx.Response.StatusCode(), badCtx.Response.Body())
+	}
+
+	goodCtx := newResourceCtx("PUT", "/api/settings", map[string]string{
+		snapshot.KeyFrequency:  "monthly",
+		snapshot.KeyTime:       "16:30",
+		snapshot.KeyDayOfMonth: "31",
+		snapshot.KeyTimezone:   "Asia/Shanghai",
+		snapshot.KeySyncBefore: "true",
+	})
+	BatchUpdateSettings(db, s)(context.Background(), goodCtx)
+	if goodCtx.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 for valid batch snapshot settings, got %d: %s", goodCtx.Response.StatusCode(), goodCtx.Response.Body())
+	}
+
+	statusCtx := newUserCtx("GET", "/api/snapshot/status", nil)
+	GetSnapshotStatus(db, s)(context.Background(), statusCtx)
+	if statusCtx.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 from GetSnapshotStatus, got %d: %s", statusCtx.Response.StatusCode(), statusCtx.Response.Body())
+	}
+	var status scheduler.SnapshotStatus
+	if err := json.Unmarshal(statusCtx.Response.Body(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if !status.Enabled || status.Frequency != snapshot.FrequencyMonthly || status.NextRunAt == nil {
+		t.Fatalf("expected enabled monthly snapshot status with nextRunAt, got %+v", status)
 	}
 }

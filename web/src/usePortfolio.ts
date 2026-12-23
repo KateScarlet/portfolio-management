@@ -95,16 +95,23 @@ export function usePortfolio(
     [portfolioId, refetchHoldings]
   )
 
+  const prependRecord = useCallback((record: PortfolioRecord) => {
+    setHistory((prev) => {
+      if (prev.some((r) => r.id === record.id)) return prev
+      return [record, ...prev]
+    })
+  }, [])
+
   const saveRecord = useCallback(async () => {
     if (!portfolioId) return
     try {
       const result = await api.createRecord(portfolioId, displayCurrency)
-      setHistory((prev) => [result, ...prev])
+      prependRecord(result)
     } catch (e) {
       console.error("Failed to save record", e)
       throw e
     }
-  }, [portfolioId, displayCurrency])
+  }, [portfolioId, displayCurrency, prependRecord])
 
   const deleteRecord = useCallback(
     async (id: string) => {
@@ -131,6 +138,7 @@ export function usePortfolio(
     updateHolding,
     removeHolding,
     saveRecord,
+    prependRecord,
     deleteRecord,
   }
 }

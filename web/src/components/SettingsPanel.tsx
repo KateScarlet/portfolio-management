@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useId } from "react"
 import { Settings as SettingsIcon } from "lucide-react"
-import { Settings, MarketSourceConfig } from "../types"
+import { Settings, MarketSourceConfig, SnapshotStatus } from "../types"
 import * as api from "../api"
 import { cn } from "../utils"
 import { useToast } from "./toast-context"
@@ -15,6 +15,7 @@ import {
 } from "./settings/constants"
 import InvestSection from "./settings/InvestSection"
 import { DisplaySection, SyncSection } from "./settings/SyncDisplaySections"
+import SnapshotSection from "./settings/SnapshotSection"
 import NotifySection from "./settings/NotifySection"
 import MarketSourcesSection from "./settings/MarketSourcesSection"
 import PasskeyManager from "./settings/PasskeyManager"
@@ -61,6 +62,7 @@ export default function SettingsPanel({
   }, [])
 
   const [marketSources, setMarketSources] = useState<MarketSourceConfig | null>(null)
+  const [snapshotStatus, setSnapshotStatus] = useState<SnapshotStatus | null>(null)
   const [marketSourceDraft, setMarketSourceDraftState] = useState<Record<string, string[]>>({})
   const marketSourcesLoadedRef = useRef(false)
   const marketSourceDraftRef = useRef(marketSourceDraft)
@@ -78,10 +80,15 @@ export default function SettingsPanel({
     setActiveScope("portfolio")
     setActiveSection("invest")
     setOidcConfig(null)
+    setSnapshotStatus(null)
     webauthnLoadedRef.current = false
     marketSourcesLoadedRef.current = false
     setMarketSources(null)
     setIsOpen(true)
+    api
+      .fetchSnapshotStatus(portfolioId)
+      .then((st) => setSnapshotStatus(st))
+      .catch(() => setSnapshotStatus(null))
     if (userRole === "admin") {
       api
         .fetchOIDCConfig()
@@ -270,6 +277,14 @@ export default function SettingsPanel({
             <div className="scrollbar-thin flex-1 overflow-y-auto px-4 py-4 sm:px-6">
               {activeSection === "invest" && <InvestSection draft={draft} onChange={patchDraft} />}
               {activeSection === "sync" && <SyncSection draft={draft} onChange={patchDraft} />}
+              {activeSection === "snapshot" && (
+                <SnapshotSection
+                  draft={draft}
+                  savedSettings={settings}
+                  onChange={patchDraft}
+                  status={snapshotStatus}
+                />
+              )}
               {activeSection === "sources" && (
                 <MarketSourcesSection
                   marketSources={marketSources}

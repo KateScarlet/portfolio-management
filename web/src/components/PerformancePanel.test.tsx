@@ -243,7 +243,9 @@ describe("PerformancePanel", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText("记录至少 2 个不同日期的快照后即可绘制历史净值曲线")
+        screen.getByText(
+          "记录至少 2 个不同日期的快照后即可绘制历史净值曲线，也可在设置中开启定时自动快照"
+        )
       ).toBeInTheDocument()
     )
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(8)
@@ -306,5 +308,21 @@ describe("PerformancePanel", () => {
     expect(
       screen.queryByText("采用 Modified Dietz 链式法消除外部资金进出影响，反映组合真实投资能力")
     ).not.toBeInTheDocument()
+  })
+
+  it("renders autoSnapshotLabel badge when provided", async () => {
+    render(
+      <PerformancePanel
+        portfolioId="p1"
+        displayCurrency="CNY"
+        colorScheme="green-up"
+        onSaveRecord={vi.fn()}
+        refreshToken="3:121000:100000"
+        autoSnapshotLabel="每日 21:00"
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("+21.00%")).toBeInTheDocument())
+    expect(screen.getByText("自动快照 · 每日 21:00")).toBeInTheDocument()
   })
 })

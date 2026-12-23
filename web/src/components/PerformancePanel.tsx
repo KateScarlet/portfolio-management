@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { AlertCircle, Camera, LoaderCircle, RefreshCw, TrendingUp } from "lucide-react"
+import { AlertCircle, Camera, Clock, LoaderCircle, RefreshCw, TrendingUp } from "lucide-react"
 import { AnalyticsRange, ColorScheme, PortfolioAnalytics } from "../types"
 import * as api from "../api"
 import { cn } from "../utils"
@@ -21,6 +21,7 @@ interface PerformancePanelProps {
   colorScheme: ColorScheme
   onSaveRecord: () => void | Promise<void>
   refreshToken: string
+  autoSnapshotLabel?: string
 }
 
 const MODE_OPTIONS: { value: ChartMode; label: string }[] = [
@@ -44,6 +45,7 @@ export default function PerformancePanel({
   colorScheme,
   onSaveRecord,
   refreshToken,
+  autoSnapshotLabel,
 }: PerformancePanelProps) {
   const { showToast } = useToast()
   const [range, setRange] = useState<AnalyticsRange>("ALL")
@@ -113,6 +115,12 @@ export default function PerformancePanel({
           </div>
           <h3 className={SECTION_TITLE_CLASS}>净值曲线与收益分析</h3>
           {analytics && <span className={BADGE_NEUTRAL}>{analytics.pointCount} 个数据点</span>}
+          {autoSnapshotLabel && (
+            <span className={cn(BADGE_NEUTRAL, "gap-1")}>
+              <Clock className="h-3 w-3" />
+              自动快照 · {autoSnapshotLabel}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => void handleSaveSnapshot()}
@@ -232,7 +240,7 @@ export default function PerformancePanel({
                 </div>
                 <p className="text-sm font-medium text-[#14161A]">暂无足够的历史快照</p>
                 <p className="mt-1 max-w-md text-xs text-[#767E8F]">
-                  记录至少 2 个不同日期的快照后即可绘制历史净值曲线
+                  记录至少 2 个不同日期的快照后即可绘制历史净值曲线，也可在设置中开启定时自动快照
                 </p>
                 <button
                   type="button"

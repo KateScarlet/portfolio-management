@@ -1,12 +1,18 @@
 package scheduler
 
-import "time"
+import (
+	"time"
+
+	"portfolio-management/models"
+)
 
 const (
-	EventSyncStarted   = "sync.started"
-	EventSyncCompleted = "sync.completed"
-	EventSyncFailed    = "sync.failed"
-	EventPriceUpdated  = "price.updated"
+	EventSyncStarted     = "sync.started"
+	EventSyncCompleted   = "sync.completed"
+	EventSyncFailed      = "sync.failed"
+	EventPriceUpdated    = "price.updated"
+	EventSnapshotCreated = "snapshot.created"
+	EventSnapshotFailed  = "snapshot.failed"
 )
 
 type Event struct {
@@ -39,4 +45,14 @@ type HoldingUpdate struct {
 
 type PriceUpdatedData struct {
 	Holdings []HoldingUpdate `json:"holdings"`
+}
+
+type SnapshotCreatedData struct {
+	Record    models.PortfolioRecord `json:"record"`
+	NextRunAt *time.Time             `json:"nextRunAt,omitempty"`
+}
+
+type SnapshotFailedData struct {
+	Error     string     `json:"error"`
+	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
 }

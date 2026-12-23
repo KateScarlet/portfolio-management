@@ -64,7 +64,15 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
 	})
 
-	if err := db.AutoMigrate(&models.Portfolio{}, &models.Holding{}, &models.Setting{}, &models.User{}); err != nil {
+	if err := db.AutoMigrate(
+		&models.Portfolio{},
+		&models.Holding{},
+		&models.Setting{},
+		&models.User{},
+		&models.PortfolioRecord{},
+		&models.AvailableFund{},
+		&models.FundTransaction{},
+	); err != nil {
 		t.Fatal(err)
 	}
 	return db

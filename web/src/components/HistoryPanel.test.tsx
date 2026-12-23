@@ -99,4 +99,37 @@ describe("HistoryPanel responsive layouts", () => {
     expect(container.querySelector("table")).not.toBeNull()
     expect(screen.getByRole("columnheader", { name: "累计盈亏" })).toBeInTheDocument()
   })
+
+  it("shows the auto badge only for auto snapshots on desktop and mobile", () => {
+    const historyWithAuto: PortfolioRecord[] = [
+      { ...SAMPLE_HISTORY[0], id: "rec-auto", source: "auto" },
+      { ...SAMPLE_HISTORY[0], id: "rec-manual", source: "manual" },
+    ]
+
+    mockMatchMedia(false)
+    const { rerender } = render(
+      <ToastContext.Provider value={{ showToast }}>
+        <HistoryPanel
+          history={historyWithAuto}
+          onDeleteRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+        />
+      </ToastContext.Provider>
+    )
+    expect(screen.getAllByText("自动")).toHaveLength(1)
+
+    mockMatchMedia(true)
+    rerender(
+      <ToastContext.Provider value={{ showToast }}>
+        <HistoryPanel
+          history={historyWithAuto}
+          onDeleteRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+        />
+      </ToastContext.Provider>
+    )
+    expect(screen.getAllByText("自动")).toHaveLength(1)
+  })
 })

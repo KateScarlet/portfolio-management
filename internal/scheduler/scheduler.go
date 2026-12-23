@@ -22,14 +22,16 @@ type SyncStatus struct {
 }
 
 type PriceScheduler struct {
-	db       *gorm.DB
-	router   *marketsource.Router
-	mu       sync.RWMutex
-	states   map[string]*syncState
-	notifier *Notifier
-	eventBus *EventBus
-	stopCh   chan struct{}
-	stopped  bool
+	db             *gorm.DB
+	router         *marketsource.Router
+	mu             sync.RWMutex
+	states         map[string]*syncState
+	snapshotStates map[string]*snapshotState
+	nowFunc        func() time.Time
+	notifier       *Notifier
+	eventBus       *EventBus
+	stopCh         chan struct{}
+	stopped        bool
 }
 
 type syncState struct {
@@ -37,6 +39,7 @@ type syncState struct {
 	lastSyncAt      time.Time
 	lastSyncErr     string
 	syncing         bool
+	syncDone        chan struct{}
 	timer           *time.Timer
 	scheduleVersion uint64
 	mu              sync.Mutex
@@ -60,12 +63,22 @@ func WithEventBus(eb *EventBus) Option {
 	}
 }
 
+func WithClock(fn func() time.Time) Option {
+	return func(s *PriceScheduler) {
+		if fn != nil {
+			s.nowFunc = fn
+		}
+	}
+}
+
 func New(db *gorm.DB, router *marketsource.Router, opts ...Option) *PriceScheduler {
 	s := &PriceScheduler{
-		db:     db,
-		router: router,
-		states: make(map[string]*syncState),
-		stopCh: make(chan struct{}),
+		db:             db,
+		router:         router,
+		states:         make(map[string]*syncState),
+		snapshotStates: make(map[string]*snapshotState),
+		nowFunc:        time.Now,
+		stopCh:         make(chan struct{}),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -102,8 +115,19 @@ func (s *PriceScheduler) Stop() {
 			state.timer.Stop()
 			state.timer = nil
 		}
+		state.scheduleVersion++
 		state.mu.Unlock()
 		delete(s.states, key)
+	}
+	for key, st := range s.snapshotStates {
+		st.mu.Lock()
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.scheduleVersion++
+		st.mu.Unlock()
+		delete(s.snapshotStates, key)
 	}
 	s.mu.Unlock()
 	slog.Info("scheduler stopped")
@@ -118,6 +142,7 @@ func (s *PriceScheduler) loadAndScheduleAll() {
 
 	for _, p := range portfolios {
 		s.schedulePortfolio(p.UserID, p.ID)
+		s.scheduleSnapshotPortfolio(p.UserID, p.ID)
 	}
 }
 
@@ -201,6 +226,7 @@ func (s *PriceScheduler) stopSchedule(userID, portfolioID uuid.UUID) {
 // StopPortfolio stops scheduled syncs and cleans up state for a deleted portfolio.
 func (s *PriceScheduler) StopPortfolio(userID, portfolioID uuid.UUID) {
 	s.stopSchedule(userID, portfolioID)
+	s.stopSnapshotSchedule(userID, portfolioID)
 	if n := s.getNotifier(); n != nil {
 		n.CleanupPortfolio(userID, portfolioID)
 	}
@@ -222,6 +248,19 @@ func (s *PriceScheduler) StopUser(userID uuid.UUID) {
 			state.mu.Unlock()
 			delete(s.states, key)
 			stoppedCount++
+		}
+	}
+	for key, st := range s.snapshotStates {
+		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
+			st.mu.Lock()
+			if st.timer != nil {
+				st.timer.Stop()
+				st.timer = nil
+			}
+			st.scheduleVersion++
+			st.nextRunAt = time.Time{}
+			st.mu.Unlock()
+			delete(s.snapshotStates, key)
 		}
 	}
 	n := s.notifier
@@ -278,6 +317,7 @@ func (s *PriceScheduler) syncPortfolio(userID, portfolioID uuid.UUID, state *syn
 		return
 	}
 	state.syncing = true
+	state.syncDone = make(chan struct{})
 	state.mu.Unlock()
 
 	s.runSyncPortfolio(userID, portfolioID, state)
@@ -289,6 +329,10 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 	defer func() {
 		state.mu.Lock()
 		state.syncing = false
+		if state.syncDone != nil {
+			close(state.syncDone)
+			state.syncDone = nil
+		}
 		state.mu.Unlock()
 	}()
 
@@ -433,6 +477,7 @@ func (s *PriceScheduler) TriggerSyncForPortfolio(userID, portfolioID uuid.UUID) 
 		return false
 	}
 	state.syncing = true
+	state.syncDone = make(chan struct{})
 	state.mu.Unlock()
 	s.mu.Unlock()
 
@@ -461,6 +506,7 @@ func (s *PriceScheduler) TriggerSyncForPortfolioSync(userID, portfolioID uuid.UU
 		return status, false
 	}
 	state.syncing = true
+	state.syncDone = make(chan struct{})
 	state.mu.Unlock()
 	s.mu.Unlock()
 

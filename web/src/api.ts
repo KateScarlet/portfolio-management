@@ -14,6 +14,7 @@ import {
   Portfolio,
   PortfolioRecord,
   PortfolioSummary,
+  SnapshotStatus,
   SourceTestComplete,
   SourceTestResult,
   SyncStatus,
@@ -126,6 +127,10 @@ export async function deleteRecord(pid: string, id: string): Promise<void> {
   await request<{ success: boolean }>(`/api/portfolios/${pid}/records/${id}`, {
     method: "DELETE",
   })
+}
+
+export async function fetchSnapshotStatus(pid: string): Promise<SnapshotStatus> {
+  return request<SnapshotStatus>(`/api/portfolios/${pid}/snapshot/status`)
 }
 
 export async function fetchPortfolioAnalytics(
