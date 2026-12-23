@@ -1,5 +1,8 @@
 import { useState, useEffect } from "react"
+import { AlertCircle, Globe, KeyRound, LoaderCircle } from "lucide-react"
 import * as api from "../api"
+import { cn } from "../utils"
+import { BTN_PRIMARY, BTN_SECONDARY, CARD_CLASS, INPUT_CLASS, LABEL_CLASS } from "./ui/styles"
 
 interface LoginPageProps {
   onLogin: () => void
@@ -62,59 +65,74 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   const showDivider = oidcEnabled || webauthnEnabled
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm">
-        <div className="px-6 pt-6 pb-4">
-          <div className="flex items-center gap-3 mb-4">
-            <img src="/logo.svg" alt="投资组合管理" className="w-8 h-8 shrink-0" />
-            <h1 className="text-lg font-semibold text-[#1A1A1A]">投资组合管理</h1>
+    <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.9),_transparent_65%)] p-4">
+      <div className={cn(CARD_CLASS, "w-full max-w-[400px] p-7 sm:p-8")}>
+        <div className="mb-6">
+          <div className="mb-3 flex items-center gap-3">
+            <img src="/logo.svg" alt="投资组合管理" className="h-9 w-9 shrink-0" />
+            <div>
+              <h1 className="text-lg font-semibold tracking-tight text-[#14161A]">投资组合管理</h1>
+              <p className="text-xs text-[#767E8F]">请登录以继续管理资产</p>
+            </div>
           </div>
-          <p className="text-sm text-[#6C757D]">请登录以继续</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="px-6 pb-6 space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-[#6C757D] mb-1">用户名</label>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="login-username" className={LABEL_CLASS}>
+              用户名
+            </label>
             <input
+              id="login-username"
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               autoFocus
-              className="w-full px-3 py-2 text-sm border border-[#E9ECEF] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A1A1A] focus:border-transparent"
+              autoComplete="username"
+              placeholder="请输入用户名"
+              className={INPUT_CLASS}
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[#6C757D] mb-1">密码</label>
+          <div className="space-y-1.5">
+            <label htmlFor="login-password" className={LABEL_CLASS}>
+              密码
+            </label>
             <input
+              id="login-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-[#E9ECEF] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A1A1A] focus:border-transparent"
+              autoComplete="current-password"
+              placeholder="请输入密码"
+              className={INPUT_CLASS}
             />
           </div>
 
-          {error && <p className="text-xs text-red-500">{error}</p>}
+          {error && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full px-4 py-2 text-sm bg-[#1A1A1A] text-white rounded-lg hover:bg-[#333] transition-colors disabled:opacity-50"
-          >
+          <button type="submit" disabled={loading} className={cn(BTN_PRIMARY, "h-10 w-full")}>
+            {loading && <LoaderCircle className="h-4 w-4 animate-spin" />}
             {loading ? "登录中..." : "登录"}
           </button>
 
           {showDivider && (
-            <>
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-[#E9ECEF]"></div>
-                </div>
-                <div className="relative flex justify-center text-xs">
-                  <span className="bg-white px-2 text-[#6C757D]">或</span>
-                </div>
+            <div className="relative py-1">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-[#EEF0F4]" />
               </div>
-            </>
+              <div className="relative flex justify-center text-[11px]">
+                <span className="bg-white px-2.5 text-[#9AA2B1]">或使用其他方式</span>
+              </div>
+            </div>
           )}
 
           {webauthnEnabled && window.PublicKeyCredential !== undefined && (
@@ -122,17 +140,16 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
               type="button"
               onClick={handlePasskeyLogin}
               disabled={loading}
-              className="w-full px-4 py-2 text-sm border border-[#E9ECEF] text-[#1A1A1A] rounded-lg hover:bg-[#F8F9FA] transition-colors disabled:opacity-50"
+              className={cn(BTN_SECONDARY, "h-10 w-full")}
             >
+              <KeyRound className="h-4 w-4" />
               Passkey 登录
             </button>
           )}
 
           {oidcEnabled && (
-            <a
-              href="/api/auth/oidc"
-              className="w-full px-4 py-2 text-sm border border-[#E9ECEF] text-[#1A1A1A] rounded-lg hover:bg-[#F8F9FA] transition-colors text-center block"
-            >
+            <a href="/api/auth/oidc" className={cn(BTN_SECONDARY, "h-10 w-full")}>
+              <Globe className="h-4 w-4" />
               SSO 登录
             </a>
           )}

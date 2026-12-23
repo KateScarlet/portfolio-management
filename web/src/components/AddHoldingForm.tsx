@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { LoaderCircle } from "lucide-react"
 import {
   AssetId,
   ASSET_DEFINITIONS,
@@ -7,7 +8,9 @@ import {
   CRYPTO_SYMBOLS,
 } from "../types"
 import * as api from "../api"
+import { cn } from "../utils"
 import { useToast } from "./toast-context"
+import { BTN_PRIMARY, INPUT_CLASS, LABEL_CLASS } from "./ui/styles"
 
 interface AddHoldingFormProps {
   onAddHolding: (holding: Omit<import("../types").Holding, "id">) => Promise<void>
@@ -109,38 +112,51 @@ export default function AddHoldingForm({
   }
 
   return (
-    <div className="p-6 bg-[#F8F9FA] border-b border-[#E9ECEF] flex flex-col gap-4">
-      <h4 className="text-sm font-medium text-[#1A1A1A]">添加新资产</h4>
-      <div className="flex gap-4 mb-2">
-        <label className="flex items-center gap-2 text-sm text-[#495057]">
-          <input
-            type="radio"
-            checked={!isManual}
-            onChange={() => setIsManual(false)}
-            className="text-[#1A1A1A] focus:ring-[#1A1A1A]"
-          />
-          自动获取价格
-        </label>
-        <label className="flex items-center gap-2 text-sm text-[#495057]">
-          <input
-            type="radio"
-            checked={isManual}
-            onChange={() => setIsManual(true)}
-            className="text-[#1A1A1A] focus:ring-[#1A1A1A]"
-          />
-          手动录入
-        </label>
+    <div className="flex flex-col gap-4 border-b border-[#EEF0F4] bg-[#FAFBFD] px-6 py-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h4 className="text-sm font-semibold text-[#14161A]">添加新资产</h4>
+        <div className="inline-flex items-center rounded-xl bg-[#EFF1F5] p-0.5">
+          <label
+            className={cn(
+              "cursor-pointer rounded-[10px] px-3 py-1 text-xs font-medium transition-all",
+              !isManual
+                ? "bg-white text-[#14161A] shadow-xs"
+                : "text-[#5A6272] hover:text-[#14161A]"
+            )}
+          >
+            <input
+              type="radio"
+              checked={!isManual}
+              onChange={() => setIsManual(false)}
+              className="sr-only"
+            />
+            自动获取价格
+          </label>
+          <label
+            className={cn(
+              "cursor-pointer rounded-[10px] px-3 py-1 text-xs font-medium transition-all",
+              isManual ? "bg-white text-[#14161A] shadow-xs" : "text-[#5A6272] hover:text-[#14161A]"
+            )}
+          >
+            <input
+              type="radio"
+              checked={isManual}
+              onChange={() => setIsManual(true)}
+              className="sr-only"
+            />
+            手动录入
+          </label>
+        </div>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-4">
+
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
         {!accountId && (
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-              账户
-            </label>
+          <div className="flex flex-col gap-1.5">
+            <label className={LABEL_CLASS}>账户</label>
             <select
               value={selectedAccountId}
               onChange={(e) => setSelectedAccountId(e.target.value)}
-              className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+              className={INPUT_CLASS}
             >
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -151,14 +167,12 @@ export default function AddHoldingForm({
             </select>
           </div>
         )}
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-            分类
-          </label>
+        <div className="flex flex-col gap-1.5">
+          <label className={LABEL_CLASS}>分类</label>
           <select
             value={assetId}
             onChange={(e) => setAssetId(e.target.value as AssetId)}
-            className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+            className={INPUT_CLASS}
           >
             {Object.keys(ASSET_DEFINITIONS).map((key) => (
               <option key={key} value={key}>
@@ -170,10 +184,8 @@ export default function AddHoldingForm({
 
         {!isManual ? (
           <>
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                市场
-              </label>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>市场</label>
               <select
                 value={market}
                 onChange={(e) => {
@@ -188,7 +200,7 @@ export default function AddHoldingForm({
                   setMarket(m)
                   setSymbol("")
                 }}
-                className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+                className={INPUT_CLASS}
               >
                 <option value="US">美股</option>
                 <option value="CN">A股</option>
@@ -199,8 +211,8 @@ export default function AddHoldingForm({
                 <option value="CRYPTO">加密货币</option>
               </select>
             </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>
                 {market === "COMMODITY_CN" || market === "COMMODITY_INTL"
                   ? "商品"
                   : market === "CRYPTO"
@@ -211,7 +223,7 @@ export default function AddHoldingForm({
                 <select
                   value={symbol}
                   onChange={(e) => setSymbol(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
+                  className={cn(INPUT_CLASS, "font-mono")}
                 >
                   <option value="">选择商品...</option>
                   {COMMODITY_CN_SYMBOLS.map((c) => (
@@ -224,7 +236,7 @@ export default function AddHoldingForm({
                 <select
                   value={symbol}
                   onChange={(e) => setSymbol(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
+                  className={cn(INPUT_CLASS, "font-mono")}
                 >
                   <option value="">选择商品...</option>
                   {COMMODITY_INTL_SYMBOLS.map((c) => (
@@ -237,7 +249,7 @@ export default function AddHoldingForm({
                 <select
                   value={symbol}
                   onChange={(e) => setSymbol(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
+                  className={cn(INPUT_CLASS, "font-mono")}
                 >
                   <option value="">选择币种...</option>
                   {CRYPTO_SYMBOLS.map((c) => (
@@ -260,28 +272,24 @@ export default function AddHoldingForm({
                   }
                   value={symbol}
                   onChange={(e) => setSymbol(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
+                  className={cn(INPUT_CLASS, "font-mono")}
                 />
               )}
             </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                名称 (选填)
-              </label>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>名称 (选填)</label>
               <input
                 type="text"
                 placeholder="如: 沪深300"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+                className={INPUT_CLASS}
               />
             </div>
           </>
         ) : (
-          <div className="flex flex-col gap-1 md:col-span-2">
-            <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-              名称
-            </label>
+          <div className="flex flex-col gap-1.5 md:col-span-2">
+            <label className={LABEL_CLASS}>名称</label>
             <input
               type="text"
               placeholder={
@@ -293,20 +301,18 @@ export default function AddHoldingForm({
               }
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+              className={INPUT_CLASS}
             />
           </div>
         )}
 
         {isManual && (
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-              币种
-            </label>
+          <div className="flex flex-col gap-1.5">
+            <label className={LABEL_CLASS}>币种</label>
             <select
               value={currency}
               onChange={(e) => setCurrency(e.target.value)}
-              className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+              className={INPUT_CLASS}
             >
               <option value="CNY">CNY (人民币)</option>
               <option value="USD">USD (美元)</option>
@@ -318,12 +324,14 @@ export default function AddHoldingForm({
           </div>
         )}
 
-        <div className="flex flex-col justify-end gap-2">
+        <div className="flex flex-col justify-end">
           <button
+            type="button"
             onClick={handleAdd}
             disabled={isFetching}
-            className="w-full bg-[#1A1A1A] text-white py-2 rounded-lg text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
+            className={cn(BTN_PRIMARY, "h-10 w-full")}
           >
+            {isFetching && <LoaderCircle className="h-4 w-4 animate-spin" />}
             {isFetching ? "获取中..." : "确认添加"}
           </button>
         </div>

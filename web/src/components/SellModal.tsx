@@ -1,6 +1,8 @@
-import { useState } from "react"
+import { useId, useState } from "react"
+import { TrendingDown } from "lucide-react"
 import { Account, Holding, MergedHolding, MergedHoldingAccount } from "../types"
 import {
+  cn,
   formatCurrencyByCode,
   localDateInputToISOString,
   toDecimal,
@@ -8,6 +10,8 @@ import {
 } from "../utils"
 import * as api from "../api"
 import { useToast } from "./toast-context"
+import { Modal, ModalFooter, ModalHeader } from "./ui/Modal"
+import { BTN_DANGER, BTN_GHOST, INPUT_CLASS, LABEL_CLASS } from "./ui/styles"
 
 interface SellModalProps {
   portfolioId: string
@@ -56,6 +60,7 @@ export default function SellModal({
   )
   const [sellFee, setSellFee] = useState("")
   const [sellDate, setSellDate] = useState(() => toLocalDateInputValue())
+  const titleId = useId()
   const [submitting, setSubmitting] = useState(false)
 
   const { showToast } = useToast()
@@ -179,117 +184,109 @@ export default function SellModal({
   }
 
   return (
-    <div className="fixed inset-0 bg-[#1A1A1A]/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl flex flex-col gap-6">
-        <div>
-          <h3 className="text-lg font-bold text-[#1A1A1A]">卖出资产</h3>
-          <p className="text-sm text-[#6C757D] mt-1">{holding.name || holding.symbol}</p>
-        </div>
+    <Modal
+      onClose={onClose}
+      closeDisabled={submitting}
+      titleId={titleId}
+      maxWidthClass="max-w-md"
+      backdropAlign="responsive"
+    >
+      <ModalHeader
+        title="卖出资产"
+        subtitle={holding.name || holding.symbol}
+        titleId={titleId}
+        icon={<TrendingDown className="h-5 w-5" />}
+        iconClassName="bg-red-50 text-red-600"
+        onClose={onClose}
+        closeDisabled={submitting}
+      />
 
-        <div className="space-y-4">
-          {mergedAccounts.length > 1 && (
-            <div className="flex flex-col gap-2">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                账户
-              </label>
-              <select
-                value={accountId}
-                onChange={(e) => handleAccountChange(e.target.value)}
-                className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
-              >
-                {mergedAccounts.map((a) => (
-                  <option key={a.accountId} value={a.accountId}>
-                    {Boolean(holding.symbol) && toDecimal(a.shares).isPositive()
-                      ? `${a.accountName} (${a.shares}股)`
-                      : `${a.accountName} (${formatCurrencyByCode(a.value, holdingCurrency)})`}
-                  </option>
-                ))}
-              </select>
+      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
+        {mergedAccounts.length > 1 && (
+          <div className="flex flex-col gap-1.5">
+            <label className={LABEL_CLASS}>账户</label>
+            <select
+              value={accountId}
+              onChange={(e) => handleAccountChange(e.target.value)}
+              className={INPUT_CLASS}
+            >
+              {mergedAccounts.map((a) => (
+                <option key={a.accountId} value={a.accountId}>
+                  {Boolean(holding.symbol) && toDecimal(a.shares).isPositive()
+                    ? `${a.accountName} (${a.shares}股)`
+                    : `${a.accountName} (${formatCurrencyByCode(a.value, holdingCurrency)})`}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {isShareBased ? (
+          <>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>卖出份额 (最多: {maxShares})</label>
+              <input
+                type="number"
+                value={sellShares}
+                onChange={(e) => setSellShares(e.target.value)}
+                className={cn(INPUT_CLASS, "font-mono")}
+              />
             </div>
-          )}
-
-          {isShareBased ? (
-            <>
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  卖出份额 (最多: {maxShares})
-                </label>
-                <input
-                  type="number"
-                  value={sellShares}
-                  onChange={(e) => setSellShares(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  卖出单价 (参考: {holding.price || 0})
-                </label>
-                <input
-                  type="number"
-                  value={sellPrice}
-                  onChange={(e) => setSellPrice(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
-                />
-              </div>
-            </>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                卖出金额 (最多: {formatCurrencyByCode(maxValue, holdingCurrency)})
-              </label>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>卖出单价 (参考: {holding.price || 0})</label>
               <input
                 type="number"
                 value={sellPrice}
                 onChange={(e) => setSellPrice(e.target.value)}
-                className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
-                placeholder="输入要卖出的总价值"
+                className={cn(INPUT_CLASS, "font-mono")}
               />
             </div>
-          )}
-        </div>
+          </>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <label className={LABEL_CLASS}>
+              卖出金额 (最多: {formatCurrencyByCode(maxValue, holdingCurrency)})
+            </label>
+            <input
+              type="number"
+              value={sellPrice}
+              onChange={(e) => setSellPrice(e.target.value)}
+              className={cn(INPUT_CLASS, "font-mono")}
+              placeholder="输入要卖出的总价值"
+            />
+          </div>
+        )}
 
-        <div className="flex flex-col gap-2">
-          <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-            日期
-          </label>
+        <div className="flex flex-col gap-1.5">
+          <label className={LABEL_CLASS}>日期</label>
           <input
             type="date"
             value={sellDate}
             onChange={(e) => setSellDate(e.target.value)}
-            className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+            className={INPUT_CLASS}
           />
         </div>
 
-        <div className="flex flex-col gap-2">
-          <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-            手续费 (选填)
-          </label>
+        <div className="flex flex-col gap-1.5">
+          <label className={LABEL_CLASS}>手续费 (选填)</label>
           <input
             type="number"
             value={sellFee}
             onChange={(e) => setSellFee(e.target.value)}
-            className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+            className={cn(INPUT_CLASS, "font-mono")}
             placeholder="0"
           />
         </div>
-
-        <div className="flex gap-3 justify-end pt-2 border-t border-[#F1F3F5]">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-[#6C757D] hover:bg-[#F8F9FA] rounded-xl transition-colors"
-          >
-            取消
-          </button>
-          <button
-            onClick={confirmSell}
-            disabled={submitting}
-            className="px-4 py-2 text-sm font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-xl transition-colors shadow-sm disabled:opacity-50"
-          >
-            {submitting ? "提交中..." : "确认卖出"}
-          </button>
-        </div>
       </div>
-    </div>
+
+      <ModalFooter>
+        <button type="button" onClick={onClose} disabled={submitting} className={BTN_GHOST}>
+          取消
+        </button>
+        <button type="button" onClick={confirmSell} disabled={submitting} className={BTN_DANGER}>
+          {submitting ? "提交中..." : "确认卖出"}
+        </button>
+      </ModalFooter>
+    </Modal>
   )
 }

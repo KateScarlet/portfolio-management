@@ -78,7 +78,10 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
 
   return (
     <div>
-      <div ref={barRef} className="relative flex h-10 rounded-lg overflow-hidden select-none">
+      <div
+        ref={barRef}
+        className="relative flex h-10 overflow-hidden rounded-xl select-none ring-1 ring-inset ring-black/5"
+      >
         {ASSET_ORDER.map((id, i) => {
           const def = ASSET_DEFINITIONS[id]
           const pct = currentPcts[i]
@@ -90,7 +93,7 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
             >
               {pct >= 10 && (
                 <span
-                  className={`text-[11px] font-medium leading-none whitespace-nowrap ${id === "cash" ? "text-[#495057]" : "text-white"}`}
+                  className={`font-mono text-[11px] font-medium leading-none whitespace-nowrap ${id === "cash" ? "text-[#4B5262]" : "text-white"}`}
                 >
                   {def.name} {pct}%
                 </span>
@@ -109,7 +112,7 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
                     >
                       <div
                         className={`w-0.5 h-5 rounded-full transition-colors ${
-                          dragIdx === i ? "bg-white" : "bg-white/50"
+                          dragIdx === i ? "bg-white" : "bg-white/55"
                         }`}
                       />
                     </div>
@@ -119,17 +122,17 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
           )
         })}
       </div>
-      <div className="flex items-center gap-4 mt-2">
+      <div className="mt-2.5 flex flex-wrap items-center gap-4">
         {ASSET_ORDER.map((id, i) => {
           const def = ASSET_DEFINITIONS[id]
           const pct = currentPcts[i]
           return (
             <div key={id} className="flex items-center gap-1.5">
               <div
-                className={`w-2 h-2 rounded-full shrink-0 ${id === "cash" ? "border border-[#ADB5BD]" : ""}`}
+                className={`h-2 w-2 shrink-0 rounded-full ${id === "cash" ? "border border-[#D5DAE3]" : ""}`}
                 style={{ backgroundColor: def.color }}
               />
-              <span className="text-[11px] text-[#6C757D]">
+              <span className="text-[11px] text-[#5A6272]">
                 {def.name}
                 {pct < 10 ? ` ${pct}%` : ""}
               </span>

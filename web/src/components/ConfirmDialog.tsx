@@ -1,3 +1,8 @@
+import { useId } from "react"
+import { AlertTriangle } from "lucide-react"
+import { Modal, ModalFooter, ModalHeader } from "./ui/Modal"
+import { BTN_DANGER, BTN_GHOST } from "./ui/styles"
+
 interface ConfirmDialogProps {
   title: string
   message: string
@@ -6,34 +11,26 @@ interface ConfirmDialogProps {
 }
 
 export default function ConfirmDialog({ title, message, onConfirm, onCancel }: ConfirmDialogProps) {
+  const titleId = useId()
   return (
-    <div
-      className="fixed inset-0 bg-[#1A1A1A]/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
-      onClick={onCancel}
-    >
-      <div
-        className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl flex flex-col gap-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div>
-          <h3 className="text-lg font-bold text-[#1A1A1A]">{title}</h3>
-          <p className="text-sm text-[#6C757D] mt-1">{message}</p>
-        </div>
-        <div className="flex gap-3 justify-end pt-2 border-t border-[#F1F3F5]">
-          <button
-            onClick={onCancel}
-            className="px-4 py-2 text-sm font-medium text-[#6C757D] hover:bg-[#F8F9FA] rounded-xl transition-colors"
-          >
-            取消
-          </button>
-          <button
-            onClick={onConfirm}
-            className="px-4 py-2 text-sm font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-xl transition-colors shadow-sm"
-          >
-            确认
-          </button>
-        </div>
+    <Modal onClose={onCancel} titleId={titleId} maxWidthClass="max-w-sm">
+      <ModalHeader
+        title={title}
+        titleId={titleId}
+        icon={<AlertTriangle className="h-5 w-5" />}
+        iconClassName="bg-red-50 text-red-600"
+      />
+      <div className="px-5 py-4 sm:px-6">
+        <p className="text-sm leading-6 text-[#5A6272]">{message}</p>
       </div>
-    </div>
+      <ModalFooter>
+        <button type="button" onClick={onCancel} className={BTN_GHOST}>
+          取消
+        </button>
+        <button type="button" onClick={onConfirm} className={BTN_DANGER}>
+          确认
+        </button>
+      </ModalFooter>
+    </Modal>
   )
 }

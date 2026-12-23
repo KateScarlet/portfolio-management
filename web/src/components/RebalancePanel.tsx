@@ -1,7 +1,9 @@
 import React from "react"
+import { CheckCircle2 } from "lucide-react"
 import { AssetId, ASSET_DEFINITIONS, ColorScheme } from "../types"
 import AssetIcon from "./AssetIcon"
-import { formatCurrencyByCode, getProfitColor, toDecimal } from "../utils"
+import { cn, formatCurrencyByCode, getProfitColor, toDecimal } from "../utils"
+import { CARD_CLASS, CARD_HEADER_CLASS, SECTION_TITLE_CLASS } from "./ui/styles"
 
 interface RebalancePanelProps {
   assets: Record<AssetId, string>
@@ -59,31 +61,19 @@ export default function RebalancePanel({
   const allBalanced = needsAction.length === 0
 
   return (
-    <div className="bg-white rounded-2xl border border-[#E9ECEF] shadow-sm flex flex-col overflow-hidden h-full">
-      <div className="p-6 border-b border-[#F1F3F5] flex justify-between items-center bg-white">
-        <h3 className="text-lg font-medium text-[#1A1A1A]">再平衡建议</h3>
-        <span className="text-[10px] uppercase tracking-widest text-[#ADB5BD] border border-[#E9ECEF] px-2 py-1 rounded-sm bg-[#F8F9FA]">
+    <div className={cn(CARD_CLASS, "flex h-full flex-col overflow-hidden")}>
+      <div className={CARD_HEADER_CLASS}>
+        <h3 className={SECTION_TITLE_CLASS}>再平衡建议</h3>
+        <span className="rounded-full bg-[#F1F3F6] px-2.5 py-1 font-mono text-[11px] font-medium text-[#5A6272]">
           ±{driftThreshold}% 漂移
         </span>
       </div>
 
-      <div className="p-6 bg-white flex flex-col gap-3 overflow-auto">
+      <div className="flex flex-col gap-3 overflow-auto p-6">
         {allBalanced && (
-          <div className="flex items-center gap-3 p-3 rounded-lg bg-[#F8F9FA] border border-[#E9ECEF] mb-1">
-            <svg
-              className="w-4 h-4 text-emerald-500 shrink-0"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-              />
-            </svg>
-            <p className="text-xs text-[#6C757D]">资产比例健康，无需调整</p>
+          <div className="mb-1 flex items-center gap-2.5 rounded-xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-2.5">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <p className="text-xs font-medium text-emerald-800">资产比例健康，无需调整</p>
           </div>
         )}
 
@@ -95,43 +85,50 @@ export default function RebalancePanel({
           return (
             <div
               key={item.id}
-              className={`p-4 rounded-xl border transition-colors ${
+              className={cn(
+                "rounded-xl border p-4 transition-colors",
                 item.isBalanced
-                  ? "border-[#E9ECEF] hover:bg-[#F8F9FA]"
+                  ? "border-[#E6E9EF] bg-white hover:border-[#CFD5DF]"
                   : item.action === "buy"
-                    ? "border-[#1A1A1A]/10 bg-[#F8F9FA]"
-                    : "border-orange-200 bg-orange-50/30"
-              }`}
+                    ? "border-[#14161A]/15 bg-[#FAFBFD]"
+                    : "border-amber-200/80 bg-amber-50/35"
+              )}
             >
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-3">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                   <AssetIcon assetId={item.id} />
-                  <div>
-                    <p className="text-sm font-medium text-[#1A1A1A]">{item.def.name}</p>
-                    <p className="text-[11px] text-[#ADB5BD] font-mono">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-[#14161A]">{item.def.name}</p>
+                    <p className="font-mono text-[11px] text-[#767E8F]">
                       {formatCurrencyByCode(item.currentValue, displayCurrency)}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex shrink-0 items-center gap-2.5">
                   {!item.isBalanced && (
                     <span
-                      className={`text-[11px] font-mono font-medium ${isOver ? getProfitColor(false, colorScheme) : "text-[#1A1A1A]"}`}
+                      className={cn(
+                        "font-mono text-[11px] font-medium",
+                        isOver ? getProfitColor(false, colorScheme) : "text-[#14161A]"
+                      )}
                     >
                       {isOver ? "+" : ""}
                       {item.driftPct.toFixed(1)}%
                     </span>
                   )}
                   <span
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium tracking-wide
-                      ${
-                        item.action === "buy"
-                          ? "bg-[#1A1A1A] text-white"
-                          : item.action === "sell"
-                            ? `bg-white border border-orange-200 ${getProfitColor(false, colorScheme)}`
-                            : "bg-[#F8F9FA] text-[#ADB5BD] border border-[#E9ECEF]"
-                      }`}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium tracking-wide",
+                      item.action === "buy"
+                        ? "bg-[#14161A] text-white"
+                        : item.action === "sell"
+                          ? cn(
+                              "border border-amber-300/80 bg-white",
+                              getProfitColor(false, colorScheme)
+                            )
+                          : "border border-[#E6E9EF] bg-[#F4F5F7] text-[#767E8F]"
+                    )}
                   >
                     {item.action === "buy" ? "补仓" : item.action === "sell" ? "减仓" : "保持"}
                     {item.action !== "keep" && (
@@ -146,26 +143,24 @@ export default function RebalancePanel({
                 </div>
               </div>
 
-              <div className="relative h-1.5 bg-[#F1F3F5] rounded-full overflow-hidden">
+              <div className="relative h-2 rounded-full bg-[#EEF0F4]">
                 <div
                   className="absolute inset-y-0 left-0 rounded-full transition-all duration-500"
                   style={{
                     width: `${currentWidth}%`,
-                    backgroundColor: item.def.color === "#E9ECEF" ? "#ADB5BD" : item.def.color,
-                    opacity: 0.7,
+                    backgroundColor: item.def.color === "#E9ECEF" ? "#BFC6D2" : item.def.color,
+                    opacity: 0.8,
                   }}
                 />
                 <div
-                  className="absolute inset-y-0 w-0.5 bg-[#1A1A1A]/40 transition-all duration-500"
+                  className="absolute -bottom-0.5 -top-0.5 w-0.5 rounded-full bg-[#14161A]/55 transition-all duration-500"
                   style={{ left: `${targetWidth}%` }}
                 />
               </div>
 
-              <div className="flex justify-between mt-1.5">
-                <span className="text-[10px] text-[#ADB5BD] font-mono">
-                  当前 {(item.currentPct * 100).toFixed(1)}%
-                </span>
-                <span className="text-[10px] text-[#6C757D] font-mono">目标 {item.targetPct}%</span>
+              <div className="mt-1.5 flex justify-between font-mono text-[10px]">
+                <span className="text-[#767E8F]">当前 {(item.currentPct * 100).toFixed(1)}%</span>
+                <span className="text-[#4B5262]">目标 {item.targetPct}%</span>
               </div>
             </div>
           )

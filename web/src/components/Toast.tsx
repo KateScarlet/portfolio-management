@@ -1,4 +1,5 @@
 import { useState, useCallback, ReactNode } from "react"
+import { AlertCircle, CheckCircle2, Info } from "lucide-react"
 import { ToastContext, ToastContextValue } from "./toast-context"
 
 interface Toast {
@@ -25,19 +26,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-2 pointer-events-none">
+      <div className="pointer-events-none fixed bottom-6 right-6 z-60 flex max-w-sm flex-col gap-2">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-sm font-medium transition-all animate-in fade-in slide-in-from-bottom-2 ${
+            role={t.type === "error" ? "alert" : "status"}
+            className={`pointer-events-auto flex items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-medium text-white shadow-lg ring-1 ring-white/10 animate-toast-in ${
               t.type === "error"
-                ? "bg-orange-500 text-white"
+                ? "bg-red-600"
                 : t.type === "success"
-                  ? "bg-emerald-600 text-white"
-                  : "bg-[#1A1A1A] text-white"
+                  ? "bg-emerald-600"
+                  : "bg-[#14161A]"
             }`}
           >
-            {t.message}
+            {t.type === "error" ? (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            ) : t.type === "success" ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <Info className="h-4 w-4 shrink-0" />
+            )}
+            <span>{t.message}</span>
           </div>
         ))}
       </div>

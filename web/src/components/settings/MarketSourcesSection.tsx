@@ -7,6 +7,8 @@ import {
   SourceTestComplete,
 } from "../../types"
 import * as api from "../../api"
+import { cn } from "../../utils"
+import { BTN_SECONDARY } from "../ui/styles"
 
 interface MarketSourcesSectionProps {
   marketSources: MarketSourceConfig | null
@@ -49,15 +51,16 @@ export default function MarketSourcesSection({
   } | null>(null)
 
   if (!marketSources) {
-    return <div className="space-y-6" />
+    return <div className="space-y-4" />
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <label className="text-sm font-medium text-[#1A1A1A]">行情源配置</label>
+    <div className="space-y-4">
+      <div className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD]/60 p-4">
+        <div className="mb-1.5 flex items-center justify-between gap-3">
+          <label className="text-sm font-semibold text-[#14161A]">行情源配置</label>
           <button
+            type="button"
             onClick={() => {
               const totalToTest = Object.values(marketSourceDraft).reduce(
                 (sum, list) => sum + list.length,
@@ -92,17 +95,17 @@ export default function MarketSourcesSection({
               })
             }}
             disabled={testingSources}
-            className="flex items-center gap-1 px-2 py-1 text-xs rounded border transition-colors text-[#6C757D] hover:text-[#1A1A1A] hover:border-[#ADB5BD] disabled:opacity-50"
+            className={cn(BTN_SECONDARY, "h-8 px-2.5 text-xs")}
           >
             {testingSources ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <RefreshCw className="w-3 h-3" />
+              <RefreshCw className="h-3.5 w-3.5" />
             )}
             测试
           </button>
         </div>
-        <p className="text-xs text-[#6C757D] mb-3">
+        <p className="mb-4 text-xs text-[#767E8F]">
           拖动已选源调整优先级，点击取消选中，点击未选源添加。
         </p>
         <div className="space-y-3">
@@ -112,7 +115,7 @@ export default function MarketSourcesSection({
             return (
               <div key={m.code}>
                 <div className="flex items-center gap-3">
-                  <span className="text-xs text-[#495057] w-20 shrink-0">{m.name}</span>
+                  <span className="w-20 shrink-0 text-xs font-medium text-[#4B5262]">{m.name}</span>
                   <div className="flex flex-wrap gap-1.5">
                     {[...selected, ...available.filter((s) => !selected.includes(s))].map((src) => {
                       const isSelected = selected.includes(src)
@@ -121,6 +124,7 @@ export default function MarketSourcesSection({
                       return (
                         <div key={src} className="flex items-center gap-1">
                           <button
+                            type="button"
                             draggable={isSelected && selected.length > 1}
                             onClick={() => {
                               let next: string[]
@@ -175,15 +179,16 @@ export default function MarketSourcesSection({
                               setDragState(null)
                               setDropTarget(null)
                             }}
-                            className={`px-2.5 py-1 text-xs rounded-full border transition-all ${
+                            className={cn(
+                              "rounded-full border px-2.5 py-1 text-xs font-medium transition-all",
                               isDragging
-                                ? "opacity-40 border-dashed border-[#ADB5BD]"
+                                ? "border-dashed border-[#9AA2B1] opacity-40"
                                 : isDrop
-                                  ? "border-2 border-[#1A1A1A] bg-[#1A1A1A] text-white"
+                                  ? "border-2 border-[#14161A] bg-[#14161A] text-white"
                                   : isSelected
-                                    ? "bg-[#1A1A1A] text-white border-[#1A1A1A] cursor-grab active:cursor-grabbing"
-                                    : "bg-white text-[#6C757D] border-[#E9ECEF] hover:border-[#ADB5BD]"
-                            }`}
+                                    ? "cursor-grab border-[#14161A] bg-[#14161A] text-white active:cursor-grabbing"
+                                    : "border-[#DCE0E8] bg-white text-[#5A6272] hover:border-[#BFC6D2] hover:text-[#14161A]"
+                            )}
                           >
                             {marketSources.sourceNames[src] || src}
                           </button>
@@ -196,86 +201,93 @@ export default function MarketSourcesSection({
             )
           })}
         </div>
-        {(testingSources || sourceTestResultsOrder.length > 0) && (
-          <div className="mt-4 border-t border-[#E9ECEF] pt-4">
-            <div className="flex items-center justify-between mb-2">
-              <label className="text-sm font-medium text-[#1A1A1A]">测试结果</label>
-              {testProgress && (
-                <span className="text-xs text-[#6C757D]">
-                  {testingSources
-                    ? `测试中 ${testProgress.tested}/${testProgress.total}`
-                    : `${testProgress.success}/${testProgress.total} 成功`}
-                </span>
-              )}
-            </div>
-            <div className="space-y-3">
-              {(() => {
-                const groups: Record<
-                  string,
-                  { key: string; src: string; result: SourceTestResult }[]
-                > = {}
-                for (const key of sourceTestResultsOrder) {
-                  const result = sourceTestResults[key]
-                  if (!result) continue
-                  const lastHyphen = key.lastIndexOf("-")
-                  const src = key.substring(0, lastHyphen)
-                  const mkt = key.substring(lastHyphen + 1)
-                  if (!groups[mkt]) groups[mkt] = []
-                  groups[mkt].push({ key, src, result })
-                }
-                return MARKET_OPTIONS.filter((m) => groups[m.code]).map((m) => (
-                  <div key={m.code}>
-                    <div className="text-xs font-medium text-[#495057] mb-1">{m.name}</div>
-                    <div className="space-y-1 w-full">
-                      {groups[m.code].map(({ key, src, result }) => (
-                        <div key={key} className="flex items-center gap-2 text-xs pl-2 w-full">
-                          {result.success ? (
-                            <Check className="w-3 h-3 text-emerald-600 shrink-0" />
-                          ) : (
-                            <X className="w-3 h-3 text-red-500 shrink-0" />
-                          )}
-                          <span className="text-[#495057] w-20 shrink-0 truncate">
-                            {marketSources.sourceNames[src] || src}
-                          </span>
-                          <span className="text-[#6C757D] w-24 shrink-0 truncate">
-                            {result.symbol || ""}
-                          </span>
-                          <span
-                            className={`w-24 shrink-0 truncate ${result.success ? "text-[#1A1A1A]" : "text-red-500"}`}
-                            title={result.success ? "" : result.error || "未知错误"}
-                          >
-                            {result.success
-                              ? result.rate
-                                ? ""
-                                : result.name || ""
-                              : result.error || "失败"}
-                          </span>
-                          <span
-                            className={`w-24 shrink-0 truncate ${result.success ? "text-[#1A1A1A]" : "text-red-500"}`}
-                          >
-                            {result.success
-                              ? result.rate
-                                ? `${result.rate}`
-                                : result.price
-                                  ? `${currencyPrefix(result.currency)}${result.price}`
-                                  : ""
-                              : ""}
-                          </span>
-                          {result.latency !== undefined && (
-                            <span className="text-[#6C757D] ml-auto shrink-0">
-                              {result.latency}ms
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))
-              })()}
-            </div>
-          </div>
-        )}
       </div>
+
+      {(testingSources || sourceTestResultsOrder.length > 0) && (
+        <div className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD]/60 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <label className="text-sm font-semibold text-[#14161A]">测试结果</label>
+            {testProgress && (
+              <span className="font-mono text-xs text-[#767E8F]">
+                {testingSources
+                  ? `测试中 ${testProgress.tested}/${testProgress.total}`
+                  : `${testProgress.success}/${testProgress.total} 成功`}
+              </span>
+            )}
+          </div>
+          <div className="space-y-3">
+            {(() => {
+              const groups: Record<
+                string,
+                { key: string; src: string; result: SourceTestResult }[]
+              > = {}
+              for (const key of sourceTestResultsOrder) {
+                const result = sourceTestResults[key]
+                if (!result) continue
+                const lastHyphen = key.lastIndexOf("-")
+                const src = key.substring(0, lastHyphen)
+                const mkt = key.substring(lastHyphen + 1)
+                if (!groups[mkt]) groups[mkt] = []
+                groups[mkt].push({ key, src, result })
+              }
+              return MARKET_OPTIONS.filter((m) => groups[m.code]).map((m) => (
+                <div key={m.code}>
+                  <div className="mb-1 text-xs font-medium text-[#4B5262]">{m.name}</div>
+                  <div className="w-full space-y-1">
+                    {groups[m.code].map(({ key, src, result }) => (
+                      <div key={key} className="flex w-full items-center gap-2 pl-2 text-xs">
+                        {result.success ? (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        ) : (
+                          <X className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                        )}
+                        <span className="w-20 shrink-0 truncate text-[#4B5262]">
+                          {marketSources.sourceNames[src] || src}
+                        </span>
+                        <span className="w-24 shrink-0 truncate font-mono text-[#767E8F]">
+                          {result.symbol || ""}
+                        </span>
+                        <span
+                          className={cn(
+                            "w-24 shrink-0 truncate",
+                            result.success ? "text-[#14161A]" : "text-red-600"
+                          )}
+                          title={result.success ? "" : result.error || "未知错误"}
+                        >
+                          {result.success
+                            ? result.rate
+                              ? ""
+                              : result.name || ""
+                            : result.error || "失败"}
+                        </span>
+                        <span
+                          className={cn(
+                            "w-24 shrink-0 truncate font-mono",
+                            result.success ? "text-[#14161A]" : "text-red-600"
+                          )}
+                        >
+                          {result.success
+                            ? result.rate
+                              ? `${result.rate}`
+                              : result.price
+                                ? `${currencyPrefix(result.currency)}${result.price}`
+                                : ""
+                            : ""}
+                        </span>
+                        {result.latency !== undefined && (
+                          <span className="ml-auto shrink-0 font-mono text-[#767E8F]">
+                            {result.latency}ms
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            })()}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

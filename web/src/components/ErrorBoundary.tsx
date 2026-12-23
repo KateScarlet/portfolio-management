@@ -1,4 +1,7 @@
 import { Component, type ReactNode } from "react"
+import { AlertTriangle } from "lucide-react"
+import { cn } from "../utils"
+import { BTN_PRIMARY, CARD_CLASS } from "./ui/styles"
 
 interface Props {
   children: ReactNode
@@ -22,16 +25,21 @@ export default class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#F8F9FA] p-8">
-          <div className="max-w-md rounded-xl border border-[#E9ECEF] bg-white p-8 text-center shadow-sm">
-            <div className="mb-4 text-4xl">!</div>
-            <h1 className="mb-2 text-lg font-bold text-[#1A1A1A]">应用出现错误</h1>
-            <p className="mb-4 text-sm text-[#6C757D]">
+        <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] p-6">
+          <div className={cn(CARD_CLASS, "w-full max-w-md p-8 text-center")}>
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <h1 className="mb-2 text-lg font-semibold tracking-tight text-[#14161A]">
+              应用出现错误
+            </h1>
+            <p className="mb-6 text-sm leading-6 text-[#767E8F]">
               {this.state.error?.message || "发生了未知错误"}
             </p>
             <button
+              type="button"
               onClick={() => window.location.reload()}
-              className="rounded-lg bg-[#1A1A1A] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#495057]"
+              className={cn(BTN_PRIMARY, "px-5")}
             >
               刷新页面
             </button>

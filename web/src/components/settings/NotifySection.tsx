@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { Settings } from "../../types"
 import * as api from "../../api"
+import { cn } from "../../utils"
+import { BTN_SECONDARY, INPUT_CLASS, INPUT_COMPACT_CLASS, LABEL_CLASS } from "../ui/styles"
 import { NotifyTestResult, SUMMARY_INTERVALS } from "./constants"
 
 interface NotifySectionProps {
@@ -23,30 +25,36 @@ function ToggleSwitch({
   if (size === "sm") {
     return (
       <button
+        type="button"
         onClick={onToggle}
-        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-          checked ? "bg-[#1A1A1A]" : "bg-[#E9ECEF]"
-        }`}
+        className={cn(
+          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+          checked ? "bg-[#14161A]" : "bg-[#DCE0E8]"
+        )}
       >
         <span
-          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+          className={cn(
+            "inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform",
             checked ? "translate-x-4.5" : "translate-x-0.5"
-          }`}
+          )}
         />
       </button>
     )
   }
   return (
     <button
+      type="button"
       onClick={onToggle}
-      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-        checked ? "bg-[#1A1A1A]" : "bg-[#E9ECEF]"
-      }`}
+      className={cn(
+        "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors",
+        checked ? "bg-[#14161A]" : "bg-[#DCE0E8]"
+      )}
     >
       <span
-        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+        className={cn(
+          "inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform",
           checked ? "translate-x-6" : "translate-x-1"
-        }`}
+        )}
       />
     </button>
   )
@@ -66,12 +74,12 @@ function TestControls({
   onSend: () => void
 }) {
   return (
-    <>
+    <div className="space-y-2">
       <div className="flex items-center gap-2">
         <select
           value={testType}
           onChange={(e) => onChangeTestType(e.target.value as NotifyTestType)}
-          className="px-2 py-1.5 text-xs border border-[#E9ECEF] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#1A1A1A]"
+          className={cn(INPUT_COMPACT_CLASS, "text-xs")}
         >
           <option value="connection">测试连接</option>
           <option value="price">价格波动告警</option>
@@ -79,19 +87,25 @@ function TestControls({
           <option value="summary">组合摘要</option>
         </select>
         <button
+          type="button"
           onClick={onSend}
           disabled={testing}
-          className="px-3 py-1.5 text-xs text-[#1A1A1A] border border-[#E9ECEF] rounded-lg hover:bg-[#F1F3F5] transition-colors disabled:opacity-50"
+          className={cn(BTN_SECONDARY, "h-9 px-3 text-xs")}
         >
           {testing ? "发送中..." : "发送测试"}
         </button>
       </div>
       {testResult && (
-        <span className={`text-xs ${testResult.success ? "text-green-600" : "text-red-500"}`}>
+        <p
+          className={cn(
+            "text-xs font-medium",
+            testResult.success ? "text-emerald-600" : "text-red-600"
+          )}
+        >
           {testResult.message}
-        </span>
+        </p>
       )}
-    </>
+    </div>
   )
 }
 
@@ -194,116 +208,118 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <label className="block text-sm font-medium text-[#1A1A1A]">Telegram 通知</label>
-          <p className="text-xs text-[#6C757D] mt-1">通过 Telegram Bot 接收投资组合管理通知</p>
+    <div className="space-y-4">
+      <div className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD]/60 p-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <label className="block text-sm font-semibold text-[#14161A]">Telegram 通知</label>
+            <p className="mt-1 text-xs text-[#767E8F]">通过 Telegram Bot 接收投资组合管理通知</p>
+          </div>
+          <ToggleSwitch
+            checked={draft.telegramEnabled}
+            onToggle={() => onChange({ telegramEnabled: !draft.telegramEnabled })}
+          />
         </div>
-        <ToggleSwitch
-          checked={draft.telegramEnabled}
-          onToggle={() => onChange({ telegramEnabled: !draft.telegramEnabled })}
-        />
+
+        {draft.telegramEnabled && (
+          <div className="mt-4 space-y-4 border-t border-[#EEF0F4] pt-4">
+            <div>
+              <label className={cn(LABEL_CLASS, "mb-1.5")}>Bot Token</label>
+              <input
+                type="password"
+                value={draft.telegramBotToken}
+                onChange={(e) => onChange({ telegramBotToken: e.target.value })}
+                placeholder="从 @BotFather 获取"
+                className={INPUT_CLASS}
+              />
+            </div>
+
+            <div>
+              <label className={cn(LABEL_CLASS, "mb-1.5")}>Chat ID</label>
+              <input
+                type="text"
+                value={draft.telegramChatID}
+                onChange={(e) => onChange({ telegramChatID: e.target.value })}
+                placeholder="发送 /start 给 @userinfobot 获取"
+                className={INPUT_CLASS}
+              />
+            </div>
+
+            <TestControls
+              testType={testType}
+              onChangeTestType={setTestType}
+              testing={testing}
+              testResult={testResult}
+              onSend={handleTelegramTest}
+            />
+
+            <div className="space-y-3 border-t border-[#EEF0F4] pt-3">
+              <label className={LABEL_CLASS}>通知类型</label>
+
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-sm text-[#14161A]">价格大幅波动</span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className="text-xs text-[#767E8F]">阈值:</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="50"
+                      value={draft.telegramPriceThreshold}
+                      onChange={(e) =>
+                        onChange({
+                          telegramPriceThreshold: Math.max(
+                            1,
+                            Math.min(50, Number(e.target.value) || 1)
+                          ),
+                        })
+                      }
+                      className={cn(INPUT_COMPACT_CLASS, "h-7 w-14 text-center font-mono text-xs")}
+                    />
+                    <span className="text-xs text-[#767E8F]">%</span>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  size="sm"
+                  checked={draft.telegramPriceAlert}
+                  onToggle={() => onChange({ telegramPriceAlert: !draft.telegramPriceAlert })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-[#14161A]">配比偏离提醒</span>
+                <ToggleSwitch
+                  size="sm"
+                  checked={draft.telegramDriftAlert}
+                  onToggle={() => onChange({ telegramDriftAlert: !draft.telegramDriftAlert })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-[#14161A]">定期组合摘要</span>
+                <select
+                  value={draft.telegramSummaryInterval}
+                  onChange={(e) => onChange({ telegramSummaryInterval: e.target.value })}
+                  className={cn(INPUT_COMPACT_CLASS, "h-8 text-xs")}
+                >
+                  {SUMMARY_INTERVALS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {draft.telegramEnabled && (
-        <div className="space-y-4 mt-4">
-          <div>
-            <label className="block text-xs font-medium text-[#6C757D] mb-1">Bot Token</label>
-            <input
-              type="password"
-              value={draft.telegramBotToken}
-              onChange={(e) => onChange({ telegramBotToken: e.target.value })}
-              placeholder="从 @BotFather 获取"
-              className="w-full px-3 py-2 text-sm border border-[#E9ECEF] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A1A1A] focus:border-transparent"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#6C757D] mb-1">Chat ID</label>
-            <input
-              type="text"
-              value={draft.telegramChatID}
-              onChange={(e) => onChange({ telegramChatID: e.target.value })}
-              placeholder="发送 /start 给 @userinfobot 获取"
-              className="w-full px-3 py-2 text-sm border border-[#E9ECEF] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A1A1A] focus:border-transparent"
-            />
-          </div>
-
-          <TestControls
-            testType={testType}
-            onChangeTestType={setTestType}
-            testing={testing}
-            testResult={testResult}
-            onSend={handleTelegramTest}
-          />
-
-          <div className="space-y-3 pt-2">
-            <label className="block text-xs font-medium text-[#6C757D]">通知类型</label>
-
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-sm text-[#1A1A1A]">价格大幅波动</span>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="text-xs text-[#6C757D]">阈值:</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="50"
-                    value={draft.telegramPriceThreshold}
-                    onChange={(e) =>
-                      onChange({
-                        telegramPriceThreshold: Math.max(
-                          1,
-                          Math.min(50, Number(e.target.value) || 1)
-                        ),
-                      })
-                    }
-                    className="w-12 px-2 py-1 text-xs text-center border border-[#E9ECEF] rounded focus:outline-none focus:ring-1 focus:ring-[#1A1A1A]"
-                  />
-                  <span className="text-xs text-[#6C757D]">%</span>
-                </div>
-              </div>
-              <ToggleSwitch
-                size="sm"
-                checked={draft.telegramPriceAlert}
-                onToggle={() => onChange({ telegramPriceAlert: !draft.telegramPriceAlert })}
-              />
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-[#1A1A1A]">配比偏离提醒</span>
-              <ToggleSwitch
-                size="sm"
-                checked={draft.telegramDriftAlert}
-                onToggle={() => onChange({ telegramDriftAlert: !draft.telegramDriftAlert })}
-              />
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-[#1A1A1A]">定期组合摘要</span>
-              <select
-                value={draft.telegramSummaryInterval}
-                onChange={(e) => onChange({ telegramSummaryInterval: e.target.value })}
-                className="px-2 py-1 text-xs border border-[#E9ECEF] rounded focus:outline-none focus:ring-1 focus:ring-[#1A1A1A]"
-              >
-                {SUMMARY_INTERVALS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Bark 通知 */}
-      <div className="border-t border-[#E9ECEF] pt-4 mt-4">
-        <div className="flex items-center justify-between mb-4">
+      <div className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD]/60 p-4">
+        <div className="flex items-center justify-between gap-4">
           <div>
-            <label className="block text-sm font-medium text-[#1A1A1A]">Bark 通知</label>
-            <p className="text-xs text-[#6C757D] mt-1">通过 Bark iOS App 接收推送通知</p>
+            <label className="block text-sm font-semibold text-[#14161A]">Bark 通知</label>
+            <p className="mt-1 text-xs text-[#767E8F]">通过 Bark iOS App 接收推送通知</p>
           </div>
           <ToggleSwitch
             checked={draft.barkEnabled}
@@ -312,26 +328,26 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
         </div>
 
         {draft.barkEnabled && (
-          <div className="space-y-4 mt-4">
+          <div className="mt-4 space-y-4 border-t border-[#EEF0F4] pt-4">
             <div>
-              <label className="block text-xs font-medium text-[#6C757D] mb-1">Device Key</label>
+              <label className={cn(LABEL_CLASS, "mb-1.5")}>Device Key</label>
               <input
                 type="password"
                 value={draft.barkDeviceKey}
                 onChange={(e) => onChange({ barkDeviceKey: e.target.value })}
                 placeholder="从 Bark iOS App 获取"
-                className="w-full px-3 py-2 text-sm border border-[#E9ECEF] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A1A1A] focus:border-transparent"
+                className={INPUT_CLASS}
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#6C757D] mb-1">Server URL</label>
+              <label className={cn(LABEL_CLASS, "mb-1.5")}>Server URL</label>
               <input
                 type="text"
                 value={draft.barkServerURL}
                 onChange={(e) => onChange({ barkServerURL: e.target.value })}
                 placeholder="默认 https://api.day.app，可自建"
-                className="w-full px-3 py-2 text-sm border border-[#E9ECEF] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A1A1A] focus:border-transparent"
+                className={INPUT_CLASS}
               />
             </div>
 
@@ -343,14 +359,14 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
               onSend={handleBarkTest}
             />
 
-            <div className="space-y-3 pt-2">
-              <label className="block text-xs font-medium text-[#6C757D]">通知类型</label>
+            <div className="space-y-3 border-t border-[#EEF0F4] pt-3">
+              <label className={LABEL_CLASS}>通知类型</label>
 
               <div className="flex items-center justify-between">
                 <div>
-                  <span className="text-sm text-[#1A1A1A]">价格大幅波动</span>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className="text-xs text-[#6C757D]">阈值:</span>
+                  <span className="text-sm text-[#14161A]">价格大幅波动</span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className="text-xs text-[#767E8F]">阈值:</span>
                     <input
                       type="number"
                       min="1"
@@ -364,9 +380,9 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
                           ),
                         })
                       }
-                      className="w-12 px-2 py-1 text-xs text-center border border-[#E9ECEF] rounded focus:outline-none focus:ring-1 focus:ring-[#1A1A1A]"
+                      className={cn(INPUT_COMPACT_CLASS, "h-7 w-14 text-center font-mono text-xs")}
                     />
-                    <span className="text-xs text-[#6C757D]">%</span>
+                    <span className="text-xs text-[#767E8F]">%</span>
                   </div>
                 </div>
                 <ToggleSwitch
@@ -377,7 +393,7 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-sm text-[#1A1A1A]">配比偏离提醒</span>
+                <span className="text-sm text-[#14161A]">配比偏离提醒</span>
                 <ToggleSwitch
                   size="sm"
                   checked={draft.barkDriftAlert}
@@ -386,11 +402,11 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-sm text-[#1A1A1A]">定期组合摘要</span>
+                <span className="text-sm text-[#14161A]">定期组合摘要</span>
                 <select
                   value={draft.barkSummaryInterval}
                   onChange={(e) => onChange({ barkSummaryInterval: e.target.value })}
-                  className="px-2 py-1 text-xs border border-[#E9ECEF] rounded focus:outline-none focus:ring-1 focus:ring-[#1A1A1A]"
+                  className={cn(INPUT_COMPACT_CLASS, "h-8 text-xs")}
                 >
                   {SUMMARY_INTERVALS.map((opt) => (
                     <option key={opt.value} value={opt.value}>

@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react"
 import * as api from "../../api"
+import { cn } from "../../utils"
+import { ACTION_PILL_DANGER, BTN_SECONDARY, INPUT_CLASS } from "../ui/styles"
 
 export default function PasskeyManager() {
   const [credentials, setCredentials] = useState<api.WebAuthnCredentialInfo[]>([])
@@ -66,20 +68,20 @@ export default function PasskeyManager() {
   if (loading) return null
 
   return (
-    <div>
-      <label className="block text-sm font-medium text-[#1A1A1A] mb-1">Passkey 管理</label>
-      <p className="text-xs text-[#6C757D] mb-4">管理已注册的 Passkey 凭证</p>
+    <div className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD]/60 p-4">
+      <label className="block text-sm font-semibold text-[#14161A]">Passkey 管理</label>
+      <p className="mt-1 mb-4 text-xs text-[#767E8F]">管理已注册的 Passkey 凭证</p>
 
       {credentials.length > 0 && (
-        <div className="space-y-2 mb-4">
+        <div className="mb-4 space-y-2">
           {credentials.map((cred) => (
             <div
               key={cred.id}
-              className="flex items-center justify-between py-2 px-3 bg-[#F8F9FA] rounded-lg"
+              className="flex items-center justify-between rounded-xl border border-[#E6E9EF] bg-white px-3.5 py-2.5"
             >
-              <div>
-                <span className="text-sm text-[#1A1A1A]">{cred.name || "未命名"}</span>
-                <span className="text-xs text-[#6C757D] ml-2">
+              <div className="min-w-0">
+                <span className="text-sm font-medium text-[#14161A]">{cred.name || "未命名"}</span>
+                <span className="ml-2 text-xs text-[#767E8F]">
                   {(() => {
                     const raw = cred.lastUsedAt
                     if (!raw) return "未使用"
@@ -97,8 +99,9 @@ export default function PasskeyManager() {
                 </span>
               </div>
               <button
+                type="button"
                 onClick={() => handleDelete(cred.id)}
-                className="text-xs text-red-500 hover:text-red-700"
+                className={ACTION_PILL_DANGER}
               >
                 删除
               </button>
@@ -113,17 +116,18 @@ export default function PasskeyManager() {
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           placeholder="Passkey 名称（可选）"
-          className="flex-1 px-3 py-1.5 text-sm border border-[#E9ECEF] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A1A1A] focus:border-transparent"
+          className={cn(INPUT_CLASS, "h-9 flex-1")}
         />
         <button
+          type="button"
           onClick={handleRegister}
           disabled={registering}
-          className="px-3 py-1.5 text-xs text-[#1A1A1A] border border-[#E9ECEF] rounded-lg hover:bg-[#F1F3F5] transition-colors disabled:opacity-50"
+          className={cn(BTN_SECONDARY, "shrink-0 text-xs")}
         >
           {registering ? "注册中..." : "添加 Passkey"}
         </button>
       </div>
-      {error && <p className="text-xs text-red-500 mt-2">{error}</p>}
+      {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
     </div>
   )
 }

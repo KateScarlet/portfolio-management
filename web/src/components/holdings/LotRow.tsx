@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Holding, HoldingLot, MergedHolding } from "../../types"
 import {
+  cn,
   formatCurrencyByCode,
   formatPrice,
   formatShares,
@@ -8,6 +9,17 @@ import {
   toDecimal,
   toLocalDateInputValue,
 } from "../../utils"
+import {
+  ACTION_PILL,
+  ACTION_PILL_DANGER,
+  BADGE_BUY,
+  BADGE_DIVIDEND,
+  BADGE_SELL,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  INPUT_COMPACT_CLASS,
+  LABEL_CLASS,
+} from "../ui/styles"
 import { computeCost, parseNonNegativeDecimal } from "./utils"
 
 interface LotRowProps {
@@ -49,25 +61,21 @@ export default function LotRow({
 
   if (isEditing) {
     return (
-      <div className="bg-[#F8F9FA] -mx-2 px-4 py-3 rounded-lg border-b border-[#E9ECEF]">
+      <div className="rounded-xl border border-[#DCE0E8] bg-[#FAFBFD] p-3.5">
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-              日期
-            </label>
+            <label className={LABEL_CLASS}>日期</label>
             <input
               type="date"
               value={editingLotDate}
               onChange={(e) => setEditingLotDate(e.target.value)}
-              className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
+              className={INPUT_COMPACT_CLASS}
             />
           </div>
           {holding.symbol && (
             <>
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  单价
-                </label>
+                <label className={LABEL_CLASS}>单价</label>
                 <input
                   type="number"
                   placeholder="0"
@@ -78,13 +86,11 @@ export default function LotRow({
                     if (isSell) setEditingLotValue(nextAmount)
                     else setEditingLotCost(nextAmount)
                   }}
-                  className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
+                  className={cn(INPUT_COMPACT_CLASS, "w-24 font-mono")}
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  数量
-                </label>
+                <label className={LABEL_CLASS}>数量</label>
                 <input
                   type="number"
                   placeholder="0"
@@ -95,66 +101,62 @@ export default function LotRow({
                     if (isSell) setEditingLotValue(nextAmount)
                     else setEditingLotCost(nextAmount)
                   }}
-                  className="w-20 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
+                  className={cn(INPUT_COMPACT_CLASS, "w-20 font-mono")}
                 />
               </div>
             </>
           )}
           {holding.symbol ? (
             <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                {isSell ? "卖出金额" : "成本"}
-              </label>
+              <label className={LABEL_CLASS}>{isSell ? "卖出金额" : "成本"}</label>
               <input
                 type="number"
                 placeholder="0"
                 value={isSell ? editingLotValue : editingLotCost}
                 readOnly
-                className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-mono bg-gray-100 text-[#6C757D] cursor-not-allowed"
+                className={cn(
+                  INPUT_COMPACT_CLASS,
+                  "w-24 cursor-not-allowed bg-[#EEF0F4] font-mono text-[#5A6272]"
+                )}
               />
             </div>
           ) : (
             <>
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  成本
-                </label>
+                <label className={LABEL_CLASS}>成本</label>
                 <input
                   type="number"
                   placeholder="0"
                   value={editingLotCost}
                   onChange={(e) => setEditingLotCost(e.target.value)}
-                  className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white font-mono focus:outline-none focus:border-[#1A1A1A]"
+                  className={cn(INPUT_COMPACT_CLASS, "w-24 font-mono")}
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  当前价值
-                </label>
+                <label className={LABEL_CLASS}>当前价值</label>
                 <input
                   type="number"
                   placeholder="0"
                   value={editingLotValue}
                   onChange={(e) => setEditingLotValue(e.target.value)}
-                  className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white font-mono focus:outline-none focus:border-[#1A1A1A]"
+                  className={cn(INPUT_COMPACT_CLASS, "w-24 font-mono")}
                 />
               </div>
             </>
           )}
           <div className="flex flex-col gap-1">
-            <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-              手续费
-            </label>
+            <label className={LABEL_CLASS}>手续费</label>
             <input
               type="number"
               placeholder="0"
               value={editingLotFee}
               onChange={(e) => setEditingLotFee(e.target.value)}
-              className="w-20 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white font-mono focus:outline-none focus:border-[#1A1A1A]"
+              className={cn(INPUT_COMPACT_CLASS, "w-20 font-mono")}
             />
           </div>
-          <div className="flex gap-2 shrink-0 pb-0.5">
+          <div className="flex shrink-0 gap-2">
             <button
+              type="button"
               onClick={async () => {
                 const feeStr = editingLotFee.trim() === "" ? "0" : editingLotFee.trim()
                 const feeDec = parseNonNegativeDecimal(feeStr)
@@ -203,16 +205,17 @@ export default function LotRow({
                   setEditingLotDate("")
                 }
               }}
-              className="text-xs bg-[#1A1A1A] text-white px-4 py-2 rounded-full hover:opacity-90 transition-opacity"
+              className={cn(BTN_PRIMARY, "h-8 rounded-lg px-3 text-xs")}
             >
               保存
             </button>
             <button
+              type="button"
               onClick={() => {
                 setEditingLotDate("")
                 onCancelEdit()
               }}
-              className="text-xs bg-[#F8F9FA] border border-[#DEE2E6] text-[#1A1A1A] px-4 py-2 rounded-full hover:bg-gray-50 font-medium transition-colors"
+              className={cn(BTN_SECONDARY, "h-8 rounded-lg px-3 text-xs")}
             >
               取消
             </button>
@@ -224,60 +227,58 @@ export default function LotRow({
 
   const isDividendReinvest = lot.source === "dividend_reinvest"
   return (
-    <div className="flex justify-between items-center text-xs font-mono border-b border-[#F1F3F5] last:border-0 pb-2 last:pb-0">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F3F6] py-2 text-xs font-mono last:border-0 last:pb-0">
       <span className="flex items-center gap-2">
         {isDividendReinvest ? (
-          <span className="text-[9px] bg-yellow-50 text-yellow-700 px-1.5 py-0.5 rounded">
-            分红再投资
-          </span>
+          <span className={BADGE_DIVIDEND}>分红再投资</span>
         ) : lot.type === "sell" ? (
-          <span className="text-[9px] bg-orange-50 text-orange-500 px-1.5 py-0.5 rounded">
-            卖出
-          </span>
+          <span className={BADGE_SELL}>卖出</span>
         ) : (
-          <span className="text-[9px] bg-blue-50 text-blue-500 px-1.5 py-0.5 rounded">买入</span>
+          <span className={BADGE_BUY}>买入</span>
         )}
-        <span className="text-[#6C757D]">{new Date(lot.date).toLocaleDateString()}</span>
+        <span className="text-[#5A6272]">{new Date(lot.date).toLocaleDateString()}</span>
       </span>
-      <div className="flex items-center gap-4 text-right shrink-0">
+      <div className="flex shrink-0 flex-wrap items-center gap-3 text-right sm:gap-4">
         {holding.symbol ? (
           <>
-            <span className="w-28 text-right">
-              <span className="text-[#ADB5BD]">单价 </span>
+            <span className="w-28 text-right text-[#14161A]">
+              <span className="font-sans text-[#9AA2B1]">单价 </span>
               {formatPrice(lot.costPrice || 0, holding.currency || "CNY")}
             </span>
-            <span className="w-20 text-right">
-              <span className="text-[#ADB5BD]">× </span>
+            <span className="w-20 text-right text-[#4B5262]">
+              <span className="text-[#9AA2B1]">× </span>
               {formatShares(lot.shares)}
             </span>
           </>
         ) : (
           <>
-            <span className="w-20 text-right">
-              <span className="text-[#ADB5BD]">数量 </span>
+            <span className="w-20 text-right text-[#4B5262]">
+              <span className="font-sans text-[#9AA2B1]">数量 </span>
               {formatShares(lot.shares)}份
             </span>
-            <span className="w-28 text-right">
-              <span className="text-[#ADB5BD]">成本 </span>
+            <span className="w-28 text-right text-[#4B5262]">
+              <span className="font-sans text-[#9AA2B1]">成本 </span>
               {formatCurrencyByCode(lot.cost || 0, holding.currency || "CNY")}
             </span>
-            <span className="w-28 text-right">
-              <span className="text-[#ADB5BD]">价值 </span>
+            <span className="w-28 text-right text-[#14161A]">
+              <span className="font-sans text-[#9AA2B1]">价值 </span>
               {formatCurrencyByCode(lot.valueAdded || 0, holding.currency || "CNY")}
             </span>
           </>
         )}
         {toDecimal(lot.fee).isPositive() && (
-          <span className="w-20 text-[10px] text-[#ADB5BD] text-right">
-            手续费 {formatCurrencyByCode(lot.fee || 0, holding.currency || "CNY")}
+          <span className="text-[11px] text-[#767E8F]">
+            <span className="font-sans text-[#9AA2B1]">手续费 </span>
+            {formatCurrencyByCode(lot.fee || 0, holding.currency || "CNY")}
           </span>
         )}
-        <div className="flex gap-2 shrink-0">
+        <div className="flex shrink-0 items-center gap-1 font-sans">
           {isDividendReinvest ? (
-            <span className="text-[10px] text-[#ADB5BD] whitespace-nowrap">分红记录管理</span>
+            <span className="whitespace-nowrap px-2 text-[11px] text-[#9AA2B1]">分红记录管理</span>
           ) : (
             <>
               <button
+                type="button"
                 onClick={() => {
                   setEditingLotDate(lot.date ? toLocalDateInputValue(lot.date) : "")
                   setEditingLotCost(String(lot.cost ?? 0))
@@ -287,13 +288,14 @@ export default function LotRow({
                   setEditingLotCostPrice(String(lot.costPrice || 0))
                   onStartEdit(lot.id)
                 }}
-                className="text-[10px] text-[#ADB5BD] hover:text-[#495057] transition-colors whitespace-nowrap"
+                className={cn(ACTION_PILL, "whitespace-nowrap py-0.5 text-[11px]")}
               >
                 编辑
               </button>
               <button
+                type="button"
                 onClick={() => onRequestDeleteLot(holdingId, holding, lot.id)}
-                className="text-[10px] text-[#ADB5BD] hover:text-[#495057] transition-colors whitespace-nowrap"
+                className={cn(ACTION_PILL_DANGER, "whitespace-nowrap py-0.5 text-[11px]")}
               >
                 删除
               </button>

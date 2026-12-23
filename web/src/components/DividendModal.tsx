@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import Decimal from "decimal.js"
+import { Coins } from "lucide-react"
 import { Dividend, Holding, MergedHolding, MergedHoldingAccount } from "../types"
 import * as api from "../api"
-import { localDateInputToISOString, toLocalDateInputValue } from "../utils"
+import { cn, localDateInputToISOString, toLocalDateInputValue } from "../utils"
 import { useToast } from "./toast-context"
+import { Modal, ModalFooter, ModalHeader } from "./ui/Modal"
+import { BTN_GHOST, BTN_PRIMARY, INPUT_CLASS, LABEL_CLASS } from "./ui/styles"
 
 interface DividendModalProps {
   portfolioId: string
@@ -44,6 +47,7 @@ export default function DividendModal({
       : holding.price || ""
   )
   const [note, setNote] = useState(dividend?.note ?? "")
+  const titleId = useId()
   const [submitting, setSubmitting] = useState(false)
   const { showToast } = useToast()
 
@@ -105,131 +109,144 @@ export default function DividendModal({
   }
 
   return (
-    <div className="fixed inset-0 bg-[#1A1A1A]/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl flex flex-col gap-6">
-        <div>
-          <h3 className="text-lg font-bold text-[#1A1A1A]">{dividend ? "编辑分红" : "记录分红"}</h3>
-          <p className="text-sm text-[#6C757D] mt-1">
-            {holding.name || holding.symbol} · {holding.currency || "CNY"}
-          </p>
-        </div>
+    <Modal
+      onClose={onClose}
+      closeDisabled={submitting}
+      titleId={titleId}
+      maxWidthClass="max-w-md"
+      backdropAlign="responsive"
+    >
+      <ModalHeader
+        title={dividend ? "编辑分红" : "记录分红"}
+        subtitle={`${holding.name || holding.symbol} · ${holding.currency || "CNY"}`}
+        titleId={titleId}
+        icon={<Coins className="h-5 w-5" />}
+        iconClassName="bg-amber-50 text-amber-700"
+        onClose={onClose}
+        closeDisabled={submitting}
+      />
 
-        <div className="space-y-4">
-          {!dividend && mergedAccounts.length > 1 && (
-            <label className="flex flex-col gap-2 text-xs font-bold text-[#6C757D]">
-              账户
-              <select
-                value={selectedHoldingId}
-                onChange={(event) => setSelectedHoldingId(event.target.value)}
-                className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-normal bg-white"
-              >
-                {mergedAccounts.map((acc) => (
-                  <option key={acc.holdingId} value={acc.holdingId}>
-                    {acc.accountName || "未分配"} ({acc.shares}股)
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label className="flex flex-col gap-2 text-xs font-bold text-[#6C757D]">
-            分红总额
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={grossAmount}
-              onChange={(event) => setGrossAmount(event.target.value)}
-              className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-mono font-normal"
-            />
-          </label>
-          <label className="flex flex-col gap-2 text-xs font-bold text-[#6C757D]">
-            预扣税
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={taxAmount}
-              onChange={(event) => setTaxAmount(event.target.value)}
-              className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-mono font-normal"
-            />
-          </label>
-          <label className="flex flex-col gap-2 text-xs font-bold text-[#6C757D]">
-            支付日期
-            <input
-              type="date"
-              value={paymentDate}
-              onChange={(event) => setPaymentDate(event.target.value)}
-              className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-normal"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setType("cash")}
-              className={`px-3 py-2 rounded-lg text-sm border ${type === "cash" ? "bg-[#1A1A1A] text-white border-[#1A1A1A]" : "border-[#DEE2E6] text-[#6C757D]"}`}
+      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
+        {!dividend && mergedAccounts.length > 1 && (
+          <label className={cn(LABEL_CLASS, "flex flex-col gap-1.5")}>
+            账户
+            <select
+              value={selectedHoldingId}
+              onChange={(event) => setSelectedHoldingId(event.target.value)}
+              className={cn(INPUT_CLASS, "font-normal")}
             >
-              现金分红
-            </button>
-            <button
-              type="button"
-              onClick={() => setType("reinvest")}
-              className={`px-3 py-2 rounded-lg text-sm border ${type === "reinvest" ? "bg-[#1A1A1A] text-white border-[#1A1A1A]" : "border-[#DEE2E6] text-[#6C757D]"}`}
-            >
-              红利再投资
-            </button>
-          </div>
-          {type === "reinvest" && (
-            <label className="flex flex-col gap-2 text-xs font-bold text-[#6C757D]">
-              再投资价格
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={reinvestmentPrice}
-                onChange={(event) => setReinvestmentPrice(event.target.value)}
-                className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-mono font-normal"
-              />
-            </label>
-          )}
-          <label className="flex flex-col gap-2 text-xs font-bold text-[#6C757D]">
-            备注
-            <input
-              type="text"
-              maxLength={500}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-normal"
-            />
+              {mergedAccounts.map((acc) => (
+                <option key={acc.holdingId} value={acc.holdingId}>
+                  {acc.accountName || "未分配"} ({acc.shares}股)
+                </option>
+              ))}
+            </select>
           </label>
-          {netAmount?.isPositive() && (
-            <div className="bg-[#F8F9FA] rounded-lg p-3 text-sm">
-              <span className="text-[#6C757D]">净分红：</span>
-              <span className="font-medium">
-                {netAmount.toString()} {holding.currency || "CNY"}
-              </span>
-              {type === "reinvest" && parseDecimal(reinvestmentPrice)?.isPositive() && (
-                <div className="text-xs text-[#6C757D] mt-1">
-                  预计新增 {netAmount.div(reinvestmentPrice).toString()} 份
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="flex gap-3 justify-end pt-2 border-t border-[#F1F3F5]">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-[#6C757D]">
-            取消
+        )}
+        <label className={cn(LABEL_CLASS, "flex flex-col gap-1.5")}>
+          分红总额
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={grossAmount}
+            onChange={(event) => setGrossAmount(event.target.value)}
+            className={cn(INPUT_CLASS, "font-mono font-normal")}
+          />
+        </label>
+        <label className={cn(LABEL_CLASS, "flex flex-col gap-1.5")}>
+          预扣税
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={taxAmount}
+            onChange={(event) => setTaxAmount(event.target.value)}
+            className={cn(INPUT_CLASS, "font-mono font-normal")}
+          />
+        </label>
+        <label className={cn(LABEL_CLASS, "flex flex-col gap-1.5")}>
+          支付日期
+          <input
+            type="date"
+            value={paymentDate}
+            onChange={(event) => setPaymentDate(event.target.value)}
+            className={cn(INPUT_CLASS, "font-normal")}
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#EFF1F5] p-1">
+          <button
+            type="button"
+            onClick={() => setType("cash")}
+            className={cn(
+              "h-9 rounded-lg text-sm font-medium transition-all",
+              type === "cash"
+                ? "bg-white text-[#14161A] shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                : "text-[#5A6272] hover:text-[#14161A]"
+            )}
+          >
+            现金分红
           </button>
           <button
             type="button"
-            onClick={submit}
-            disabled={submitting}
-            className="px-4 py-2 text-sm text-white bg-[#1A1A1A] rounded-xl disabled:opacity-50"
+            onClick={() => setType("reinvest")}
+            className={cn(
+              "h-9 rounded-lg text-sm font-medium transition-all",
+              type === "reinvest"
+                ? "bg-white text-[#14161A] shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                : "text-[#5A6272] hover:text-[#14161A]"
+            )}
           >
-            {submitting ? "提交中..." : "确认"}
+            红利再投资
           </button>
         </div>
+        {type === "reinvest" && (
+          <label className={cn(LABEL_CLASS, "flex flex-col gap-1.5")}>
+            再投资价格
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={reinvestmentPrice}
+              onChange={(event) => setReinvestmentPrice(event.target.value)}
+              className={cn(INPUT_CLASS, "font-mono font-normal")}
+            />
+          </label>
+        )}
+        <label className={cn(LABEL_CLASS, "flex flex-col gap-1.5")}>
+          备注
+          <input
+            type="text"
+            maxLength={500}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            className={cn(INPUT_CLASS, "font-normal")}
+          />
+        </label>
+        {netAmount?.isPositive() && (
+          <div className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD] px-3.5 py-3 text-sm">
+            <span className="text-[#767E8F]">净分红：</span>
+            <span className="font-mono font-semibold text-[#14161A]">
+              {netAmount.toString()} {holding.currency || "CNY"}
+            </span>
+            {type === "reinvest" && parseDecimal(reinvestmentPrice)?.isPositive() && (
+              <div className="mt-1 text-xs text-[#767E8F]">
+                预计新增{" "}
+                <span className="font-mono">{netAmount.div(reinvestmentPrice).toString()}</span> 份
+              </div>
+            )}
+          </div>
+        )}
       </div>
-    </div>
+
+      <ModalFooter>
+        <button type="button" onClick={onClose} disabled={submitting} className={BTN_GHOST}>
+          取消
+        </button>
+        <button type="button" onClick={submit} disabled={submitting} className={BTN_PRIMARY}>
+          {submitting ? "提交中..." : "确认"}
+        </button>
+      </ModalFooter>
+    </Modal>
   )
 }

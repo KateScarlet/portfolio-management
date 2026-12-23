@@ -1,9 +1,12 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import Decimal from "decimal.js"
+import { TrendingUp } from "lucide-react"
 import { Account, Holding } from "../types"
 import * as api from "../api"
-import { localDateInputToISOString, toLocalDateInputValue } from "../utils"
+import { cn, localDateInputToISOString, toLocalDateInputValue } from "../utils"
 import { useToast } from "./toast-context"
+import { Modal, ModalFooter, ModalHeader } from "./ui/Modal"
+import { BTN_GHOST, BTN_PRIMARY, INPUT_CLASS, LABEL_CLASS } from "./ui/styles"
 
 interface BuyModalProps {
   portfolioId: string
@@ -46,6 +49,7 @@ export default function BuyModal({
   const [manualShares, setManualShares] = useState("")
   const [manualValue, setManualValue] = useState("")
 
+  const titleId = useId()
   const [submitting, setSubmitting] = useState(false)
   const { showToast } = useToast()
 
@@ -172,157 +176,145 @@ export default function BuyModal({
   }
 
   return (
-    <div className="fixed inset-0 bg-[#1A1A1A]/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl flex flex-col gap-6">
-        <div>
-          <h3 className="text-lg font-bold text-[#1A1A1A]">买入资产</h3>
-          <p className="text-sm text-[#6C757D] mt-1">{holding.name || holding.symbol}</p>
-        </div>
+    <Modal
+      onClose={onClose}
+      closeDisabled={submitting}
+      titleId={titleId}
+      maxWidthClass="max-w-md"
+      backdropAlign="responsive"
+    >
+      <ModalHeader
+        title="买入资产"
+        subtitle={holding.name || holding.symbol}
+        titleId={titleId}
+        icon={<TrendingUp className="h-5 w-5" />}
+        iconClassName="bg-emerald-50 text-emerald-700"
+        onClose={onClose}
+        closeDisabled={submitting}
+      />
 
-        <div className="space-y-4">
-          {!selectedAccountId && accounts.length > 0 && (
-            <div className="flex flex-col gap-2">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                账户
-              </label>
-              <select
-                value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
-                className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                    {a.broker ? ` (${a.broker})` : ""}
-                  </option>
-                ))}
-              </select>
+      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
+        {!selectedAccountId && accounts.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <label className={LABEL_CLASS}>账户</label>
+            <select
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              className={INPUT_CLASS}
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                  {a.broker ? ` (${a.broker})` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {isSymbolBased ? (
+          <>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>买入份额</label>
+              <input
+                type="number"
+                value={buyShares}
+                onChange={(e) => setBuyShares(e.target.value)}
+                placeholder="0"
+                className={cn(INPUT_CLASS, "font-mono")}
+              />
             </div>
-          )}
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>
+                买入单价 {holding.price && holding.price !== "0" && `(当前: ${holding.price})`}
+              </label>
+              <div className="flex w-full">
+                <select
+                  value={costCurrency}
+                  onChange={(e) => setCostCurrency(e.target.value)}
+                  className="h-10 w-20 shrink-0 rounded-l-xl border border-r-0 border-[#DCE0E8] bg-[#FAFBFD] px-2.5 text-xs font-medium text-[#374151] outline-none transition-all hover:border-[#BFC6D2] focus:z-10 focus:border-[#14161A] focus:ring-3 focus:ring-[#14161A]/8"
+                >
+                  {currencyOptions.map((cur) => (
+                    <option key={cur} value={cur}>
+                      {cur}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  value={buyPrice}
+                  onChange={(e) => setBuyPrice(e.target.value)}
+                  placeholder="均价"
+                  className={cn(INPUT_CLASS, "min-w-0 rounded-l-none font-mono")}
+                />
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>单价</label>
+              <input
+                type="number"
+                value={manualPrice}
+                onChange={(e) => setManualPrice(e.target.value)}
+                placeholder="买入单价"
+                className={cn(INPUT_CLASS, "font-mono")}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>份额</label>
+              <input
+                type="number"
+                value={manualShares}
+                onChange={(e) => setManualShares(e.target.value)}
+                placeholder="数量"
+                className={cn(INPUT_CLASS, "font-mono")}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>当前价值</label>
+              <input
+                type="number"
+                value={manualValue}
+                onChange={(e) => setManualValue(e.target.value)}
+                placeholder="最新估值"
+                className={cn(INPUT_CLASS, "font-mono")}
+              />
+            </div>
+          </>
+        )}
 
-          {isSymbolBased ? (
-            <>
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  买入份额
-                </label>
-                <input
-                  type="number"
-                  value={buyShares}
-                  onChange={(e) => setBuyShares(e.target.value)}
-                  placeholder="0"
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  买入单价 {holding.price && holding.price !== "0" && `(当前: ${holding.price})`}
-                </label>
-                <div className="flex w-full">
-                  <select
-                    value={costCurrency}
-                    onChange={(e) => setCostCurrency(e.target.value)}
-                    className="px-2 py-2 border border-r-0 border-[#E9ECEF] rounded-l-lg text-xs bg-gray-50 focus:outline-none focus:border-[#1A1A1A] w-17.5"
-                  >
-                    {currencyOptions.map((cur) => (
-                      <option key={cur} value={cur}>
-                        {cur}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    value={buyPrice}
-                    onChange={(e) => setBuyPrice(e.target.value)}
-                    placeholder="均价"
-                    className="w-full px-3 py-2 border border-[#E9ECEF] rounded-r-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono min-w-0"
-                  />
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  单价
-                </label>
-                <input
-                  type="number"
-                  value={manualPrice}
-                  onChange={(e) => setManualPrice(e.target.value)}
-                  placeholder="买入单价"
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  份额
-                </label>
-                <input
-                  type="number"
-                  value={manualShares}
-                  onChange={(e) => setManualShares(e.target.value)}
-                  placeholder="数量"
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  当前价值
-                </label>
-                <input
-                  type="number"
-                  value={manualValue}
-                  onChange={(e) => setManualValue(e.target.value)}
-                  placeholder="最新估值"
-                  className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
-                />
-              </div>
-            </>
-          )}
-
-          <div className="flex flex-col gap-2">
-            <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-              日期
-            </label>
-            <input
-              type="date"
-              value={buyDate}
-              onChange={(e) => setBuyDate(e.target.value)}
-              className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
-            />
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-              手续费 (选填)
-            </label>
-            <input
-              type="number"
-              value={buyFee}
-              onChange={(e) => setBuyFee(e.target.value)}
-              placeholder="0"
-              className="w-full px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
-            />
-          </div>
+        <div className="flex flex-col gap-1.5">
+          <label className={LABEL_CLASS}>日期</label>
+          <input
+            type="date"
+            value={buyDate}
+            onChange={(e) => setBuyDate(e.target.value)}
+            className={INPUT_CLASS}
+          />
         </div>
 
-        <div className="flex gap-3 justify-end pt-2 border-t border-[#F1F3F5]">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-[#6C757D] hover:bg-[#F8F9FA] rounded-xl transition-colors"
-          >
-            取消
-          </button>
-          <button
-            onClick={handleConfirm}
-            disabled={submitting}
-            className="px-4 py-2 text-sm font-medium text-white bg-[#1A1A1A] hover:opacity-90 rounded-xl transition-opacity shadow-sm disabled:opacity-50"
-          >
-            {submitting ? "提交中..." : "确认买入"}
-          </button>
+        <div className="flex flex-col gap-1.5">
+          <label className={LABEL_CLASS}>手续费 (选填)</label>
+          <input
+            type="number"
+            value={buyFee}
+            onChange={(e) => setBuyFee(e.target.value)}
+            placeholder="0"
+            className={cn(INPUT_CLASS, "font-mono")}
+          />
         </div>
       </div>
-    </div>
+
+      <ModalFooter>
+        <button type="button" onClick={onClose} disabled={submitting} className={BTN_GHOST}>
+          取消
+        </button>
+        <button type="button" onClick={handleConfirm} disabled={submitting} className={BTN_PRIMARY}>
+          {submitting ? "提交中..." : "确认买入"}
+        </button>
+      </ModalFooter>
+    </Modal>
   )
 }
