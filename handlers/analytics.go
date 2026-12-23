@@ -35,27 +35,27 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			displayCurrency = "CNY"
 		}
 
-		var records []models.PortfolioRecord
-		if err := db.Where("portfolio_id = ?", portfolioID).Order("timestamp ASC").Find(&records).Error; err != nil {
+		records, err := gorm.G[models.PortfolioRecord](db).Where("portfolio_id = ?", portfolioID).Order("timestamp ASC").Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 
-		var txs []models.FundTransaction
-		if err := db.Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}).
-			Order("created_at ASC").Find(&txs).Error; err != nil {
+		txs, err := gorm.G[models.FundTransaction](db).Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}).
+			Order("created_at ASC").Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 
-		var holdings []models.Holding
-		if err := db.Where("portfolio_id = ?", portfolioID).Find(&holdings).Error; err != nil {
+		holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", portfolioID).Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 
-		var funds []models.AvailableFund
-		if err := db.Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(&funds).Error; err != nil {
+		funds, err := gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}

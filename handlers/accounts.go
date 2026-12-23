@@ -156,7 +156,7 @@ func DeleteAccount(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			defaultAccount, err := gorm.G[models.Account](tx).Where("user_id = ? AND is_default = ?", user.UserID, true).First(ctx)
 			if err != nil {
 				return fmt.Errorf("未找到默认账户")
@@ -276,8 +276,8 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 		}
 
 		// Load all holdings across all portfolios
-		var holdings []models.Holding
-		if err := db.Where("user_id = ?", user.UserID).Order("asset_id").Find(&holdings).Error; err != nil {
+		holdings, err := gorm.G[models.Holding](db).Where("user_id = ?", user.UserID).Order("asset_id").Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -287,7 +287,7 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 		for i := range holdings {
 			holdingIDs[i] = holdings[i].ID
 		}
-		lotsMap, err := models.LoadLotsByHoldingIDs(db, holdingIDs)
+		lotsMap, err := models.LoadLotsByHoldingIDs(db.WithContext(ctx), holdingIDs)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -346,8 +346,8 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			return
 		}
 
-		var holdings []models.Holding
-		if err := db.Where("user_id = ? AND account_id = ?", user.UserID, accountID).Order("asset_id").Find(&holdings).Error; err != nil {
+		holdings, err := gorm.G[models.Holding](db).Where("user_id = ? AND account_id = ?", user.UserID, accountID).Order("asset_id").Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -357,7 +357,7 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 		for i := range holdings {
 			holdingIDs[i] = holdings[i].ID
 		}
-		lotsMap, err := models.LoadLotsByHoldingIDs(db, holdingIDs)
+		lotsMap, err := models.LoadLotsByHoldingIDs(db.WithContext(ctx), holdingIDs)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

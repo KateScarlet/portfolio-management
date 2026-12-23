@@ -63,7 +63,7 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 		var costReduction decimal.Decimal
 		var newFundsAmount decimal.Decimal
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).
 				First(&holding, "id = ?", id).Error; err != nil {

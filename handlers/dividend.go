@@ -163,7 +163,7 @@ func RecordDividend(db *gorm.DB) app.HandlerFunc {
 		}
 
 		var dividend models.Dividend
-		err := db.Transaction(func(tx *gorm.DB) error {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			holding, err := lockHolding(tx, user.UserID, portfolioID, req.HoldingID)
 			if err != nil {
 				return err
@@ -229,7 +229,7 @@ func ListDividends(db *gorm.DB) app.HandlerFunc {
 		if !ok {
 			return
 		}
-		query := db.Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID)
+		query := db.WithContext(ctx).Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID)
 		if value := c.Query("holdingId"); value != "" {
 			holdingID, err := uuid.Parse(value)
 			if err != nil {
@@ -271,7 +271,7 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 		}
 
 		var dividend models.Dividend
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND portfolio_id = ? AND user_id = ?", dividendID, portfolioID, user.UserID).First(&dividend).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return &httpError{status: consts.StatusNotFound, msg: "分红记录不存在"}
@@ -385,7 +385,7 @@ func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的分红记录ID"})
 			return
 		}
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var dividend models.Dividend
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND portfolio_id = ? AND user_id = ?", dividendID, portfolioID, user.UserID).First(&dividend).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {

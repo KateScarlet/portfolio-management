@@ -184,7 +184,7 @@ func BatchUpdateSettings(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFu
 			}
 		}
 
-		err := db.Transaction(func(tx *gorm.DB) error {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			for key, value := range body {
 				if err := upsertSetting(tx, ctx, key, value, user.UserID, portfolioID); err != nil {
 					return err

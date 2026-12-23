@@ -62,8 +62,8 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			portfolioIDs[i] = p.ID
 		}
 
-		var allHoldings []models.Holding
-		if err := db.Where("portfolio_id IN ?", portfolioIDs).Find(&allHoldings).Error; err != nil {
+		allHoldings, err := gorm.G[models.Holding](db).Where("portfolio_id IN ?", portfolioIDs).Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -73,8 +73,8 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			holdingsByPortfolio[pid] = append(holdingsByPortfolio[pid], allHoldings[i])
 		}
 
-		var allFunds []models.AvailableFund
-		if err := db.Where("user_id = ? AND portfolio_id IN ?", user.UserID, portfolioIDs).Find(&allFunds).Error; err != nil {
+		allFunds, err := gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id IN ?", user.UserID, portfolioIDs).Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -84,8 +84,8 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			fundsByPortfolio[pid] = append(fundsByPortfolio[pid], allFunds[i])
 		}
 
-		var allTxs []models.FundTransaction
-		if err := db.Where("portfolio_id IN ? AND type IN ?", portfolioIDs, []string{"transfer_in", "transfer_out"}).Find(&allTxs).Error; err != nil {
+		allTxs, err := gorm.G[models.FundTransaction](db).Where("portfolio_id IN ? AND type IN ?", portfolioIDs, []string{"transfer_in", "transfer_out"}).Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}

@@ -91,7 +91,7 @@ func GetFundPrincipal(db *gorm.DB) app.HandlerFunc {
 			Amount   decimal.Decimal `gorm:"column:amount"`
 		}
 		var rows []currencyTotal
-		err := db.Raw(`
+		err := db.WithContext(ctx).Raw(`
 			SELECT currency,
 			       COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount
 			FROM fund_transactions
@@ -129,7 +129,7 @@ func ListFundTransactions(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		query := db.Model(&models.FundTransaction{}).Where("portfolio_id = ?", portfolioID)
+		query := db.WithContext(ctx).Model(&models.FundTransaction{}).Where("portfolio_id = ?", portfolioID)
 		if txType := c.Query("type"); txType != "" {
 			query = query.Where("type = ?", txType)
 		}
@@ -186,7 +186,7 @@ func TransferIn(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err := db.Transaction(func(tx *gorm.DB) error {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := addAvailableFund(tx, user.UserID, portfolioID, body.Currency, body.Amount); err != nil {
 				return err
 			}
@@ -234,7 +234,7 @@ func TransferOut(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err := db.Transaction(func(tx *gorm.DB) error {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := deductAvailableFund(tx, user.UserID, portfolioID, body.Currency, body.Amount); err != nil {
 				return err
 			}
@@ -295,7 +295,7 @@ func TransferBetween(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不能划转到同一个组合"})
 			return
 		}
-		ownsTarget, err := userOwnsPortfolio(db, user.UserID, targetPortfolioID)
+		ownsTarget, err := userOwnsPortfolio(db.WithContext(ctx), user.UserID, targetPortfolioID)
 		if err != nil {
 			slog.Error("failed to check target portfolio ownership", "error", err)
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
@@ -306,7 +306,7 @@ func TransferBetween(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := lockAvailableFundsInOrder(tx, user.UserID, []fundLockKey{
 				{portfolioID: portfolioID, currency: body.Currency},
 				{portfolioID: targetPortfolioID, currency: body.Currency},
@@ -396,7 +396,7 @@ func ConvertCurrency(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err := db.Transaction(func(tx *gorm.DB) error {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := lockAvailableFundsInOrder(tx, user.UserID, []fundLockKey{
 				{portfolioID: portfolioID, currency: body.FromCurrency},
 				{portfolioID: portfolioID, currency: body.ToCurrency},

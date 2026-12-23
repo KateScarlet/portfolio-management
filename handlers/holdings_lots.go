@@ -94,7 +94,7 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 
 		var holding models.Holding
 		var remainingLots []models.HoldingLot
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			// 持仓必须同时属于当前用户和 URL 中的组合，不能只信任持仓 UUID。
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("id = ? AND portfolio_id = ? AND user_id = ?", holdingID, portfolioID, user.UserID).
@@ -254,7 +254,7 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 
 		var holding models.Holding
 		var remainingLots []models.HoldingLot
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			// 持仓必须同时属于当前用户和 URL 中的组合，不能只信任持仓 UUID。
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("id = ? AND portfolio_id = ? AND user_id = ?", holdingID, portfolioID, user.UserID).

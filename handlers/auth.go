@@ -158,7 +158,7 @@ func Register(db *gorm.DB) app.HandlerFunc {
 			Role:     body.Role,
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := gorm.G[models.User](tx).Create(ctx, &user); err != nil {
 				if isDuplicateKeyError(err) {
 					return &httpError{status: consts.StatusConflict, msg: "用户名已存在"}
@@ -229,8 +229,8 @@ func DeleteUser(db *gorm.DB, sched ...*scheduler.PriceScheduler) app.HandlerFunc
 			return
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?)", id).Delete(&models.HoldingLot{}).Error; err != nil {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if _, err := gorm.G[models.HoldingLot](tx).Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?)", id).Delete(ctx); err != nil {
 				return err
 			}
 			if _, err := gorm.G[models.Dividend](tx).Where("user_id = ?", id).Delete(ctx); err != nil {

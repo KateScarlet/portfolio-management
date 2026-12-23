@@ -60,7 +60,7 @@ func AuthRequired(dbs ...*gorm.DB) app.HandlerFunc {
 
 		if db != nil {
 			var user models.User
-			if err := db.Select("id", "username", "role").Where("id = ?", claims.UserID).First(&user).Error; err != nil {
+			if err := db.WithContext(ctx).Select("id", "username", "role").Where("id = ?", claims.UserID).First(&user).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					c.JSON(consts.StatusUnauthorized, map[string]string{"error": "用户不存在或已失效"})
 					c.Abort()
@@ -116,7 +116,7 @@ func PortfolioOwned(db *gorm.DB) app.HandlerFunc {
 		}
 
 		var count int64
-		if err := db.Model(&models.Portfolio{}).Where("id = ? AND user_id = ?", portfolioID, user.UserID).Count(&count).Error; err != nil {
+		if err := db.WithContext(ctx).Model(&models.Portfolio{}).Where("id = ? AND user_id = ?", portfolioID, user.UserID).Count(&count).Error; err != nil {
 			slog.Error("failed to check portfolio ownership", "error", err)
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
 			c.Abort()

@@ -84,7 +84,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 		var created bool
 		var result models.Holding
 		var resultLots []models.HoldingLot
-		err := db.Transaction(func(tx *gorm.DB) error {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if input.AccountID == uuid.Nil() {
 				var defaultAccount models.Account
 				if err := tx.Where("user_id = ? AND is_default = ?", user.UserID, true).First(&defaultAccount).Error; err != nil {
@@ -328,7 +328,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 
 		var holding models.Holding
 		var lots []models.HoldingLot
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).
 				First(&holding, "id = ?", holdingID).Error; err != nil {
@@ -448,7 +448,7 @@ func DeleteHolding(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var holding models.Holding
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).

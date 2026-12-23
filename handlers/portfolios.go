@@ -153,13 +153,16 @@ func DeletePortfolio(db *gorm.DB, sched ...*scheduler.PriceScheduler) app.Handle
 		}
 
 		var count int64
-		db.Model(&models.Portfolio{}).Where("user_id = ?", user.UserID).Count(&count)
+		if err := db.WithContext(ctx).Model(&models.Portfolio{}).Where("user_id = ?", user.UserID).Count(&count).Error; err != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
 		if count <= 1 {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "至少需要保留一个投资组合"})
 			return
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if _, delErr := gorm.G[models.HoldingLot](tx).Where("holding_id IN (SELECT id FROM holdings WHERE portfolio_id = ?)", id).Delete(ctx); delErr != nil {
 				return delErr
 			}

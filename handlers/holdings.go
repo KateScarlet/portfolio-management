@@ -75,8 +75,8 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return
 		}
 
-		var holdings []models.Holding
-		if err := db.Where("portfolio_id = ?", portfolioID).Order("asset_id, id").Find(&holdings).Error; err != nil {
+		holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", portfolioID).Order("asset_id, id").Find(ctx)
+		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -86,7 +86,7 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 		for i := range holdings {
 			holdingIDs[i] = holdings[i].ID
 		}
-		lotsMap, err := models.LoadLotsByHoldingIDs(db, holdingIDs)
+		lotsMap, err := models.LoadLotsByHoldingIDs(db.WithContext(ctx), holdingIDs)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

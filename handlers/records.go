@@ -29,13 +29,13 @@ func ListRecords(db *gorm.DB) app.HandlerFunc {
 		}
 
 		var totalCount int64
-		if err := db.Model(&models.PortfolioRecord{}).Where("portfolio_id = ?", portfolioID).Count(&totalCount).Error; err != nil {
+		if err := db.WithContext(ctx).Model(&models.PortfolioRecord{}).Where("portfolio_id = ?", portfolioID).Count(&totalCount).Error; err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
 
-		query := db.Where("portfolio_id = ?", portfolioID).Order("timestamp DESC")
+		query := db.WithContext(ctx).Where("portfolio_id = ?", portfolioID).Order("timestamp DESC")
 		if limit > 0 {
 			query = query.Limit(limit)
 		}
