@@ -204,108 +204,21 @@ func (n *Notifier) checkDriftAlert(userID, portfolioID uuid.UUID, portfolioName 
 		return
 	}
 
-	displayCurrency := settings["displayCurrency"]
-	if displayCurrency == "" {
-		displayCurrency = "CNY"
-	}
 	driftThreshold := notifications.ParseThreshold(settings, "driftThreshold")
 
-	var holdings []models.Holding
-	if err := n.db.Where("portfolio_id = ?", portfolioID).Find(&holdings).Error; err != nil {
+	snap, err := notifications.BuildDriftSnapshot(n.db, n.router, userID, portfolioID, settings, true)
+	if err != nil {
+		slog.Error("failed to build drift snapshot, aborting", "userId", userID, "portfolioId", portfolioID, "error", err)
 		return
 	}
-
-	for i := range holdings {
-		h := &holdings[i]
-		if h.Currency != "" && h.Currency != displayCurrency && !h.Value.IsZero() {
-			pair := h.Currency + displayCurrency
-			rate, err := n.router.ExchangeRate(userID, pair)
-			if err != nil {
-				slog.Error("failed to fetch exchange rate for drift alert, aborting", "pair", pair, "error", err)
-				return
-			}
-			h.Value = h.Value.Mul(rate)
-		}
-	}
-
-	assets := map[string]decimal.Decimal{
-		"stocks":      decimal.Zero,
-		"bonds":       decimal.Zero,
-		"cash":        decimal.Zero,
-		"commodities": decimal.Zero,
-	}
-	total := decimal.Zero
-	for i := range holdings {
-		h := &holdings[i]
-		assets[h.AssetId] = assets[h.AssetId].Add(h.Value)
-		total = total.Add(h.Value)
-	}
-
-	var funds []models.AvailableFund
-	if err := n.db.Where("user_id = ? AND portfolio_id = ?", userID, portfolioID).Find(&funds).Error; err != nil {
-		slog.Error("failed to load available funds for drift alert", "userId", userID, "portfolioId", portfolioID, "error", err)
+	if snap.Total.IsZero() {
 		return
-	}
-	for _, f := range funds {
-		amt := f.Amount
-		if f.Currency != "" && f.Currency != displayCurrency && !amt.IsZero() {
-			pair := f.Currency + displayCurrency
-			rate, err := n.router.ExchangeRate(userID, pair)
-			if err != nil {
-				slog.Error("failed to fetch exchange rate for drift alert fund, aborting", "pair", pair, "error", err)
-				return
-			}
-			amt = amt.Mul(rate)
-		}
-		total = total.Add(amt)
-	}
-
-	if total.IsZero() {
-		return
-	}
-
-	targetPcts := map[string]decimal.Decimal{
-		"stocks":      decimal.NewFromInt(25),
-		"bonds":       decimal.NewFromInt(25),
-		"cash":        decimal.NewFromInt(25),
-		"commodities": decimal.NewFromInt(25),
-	}
-	for id := range targetPcts {
-		if v := settings["target"+strings.ToUpper(id[:1])+id[1:]]; v != "" {
-			if pct, err := decimal.NewFromString(v); err == nil {
-				targetPcts[id] = pct
-			}
-		}
-	}
-
-	targetTotal := decimal.Zero
-	for _, v := range targetPcts {
-		targetTotal = targetTotal.Add(v)
-	}
-	if targetTotal.GreaterThan(decimal.Zero) && !targetTotal.Equal(decimal.NewFromInt(100)) {
-		for id := range targetPcts {
-			targetPcts[id] = targetPcts[id].Div(targetTotal).Mul(decimal.NewFromInt(100))
-		}
-	}
-
-	assetNames := map[string]string{
-		"stocks":      "股票",
-		"bonds":       "债券",
-		"cash":        "现金",
-		"commodities": "商品",
 	}
 
 	var alerts []notifications.DriftAlert
-	for id, value := range assets {
-		pct := value.Div(total).Mul(decimal.NewFromInt(100))
-		diff := pct.Sub(targetPcts[id])
-		if diff.GreaterThan(driftThreshold) || diff.LessThan(driftThreshold.Neg()) {
-			alerts = append(alerts, notifications.DriftAlert{
-				AssetName: assetNames[id],
-				Pct:       pct.StringFixed(1),
-				Target:    targetPcts[id].StringFixed(0),
-				Diff:      diff.StringFixed(1),
-			})
+	for _, item := range snap.Items {
+		if item.Diff.GreaterThan(driftThreshold) || item.Diff.LessThan(driftThreshold.Neg()) {
+			alerts = append(alerts, item.Alert)
 		}
 	}
 
@@ -351,145 +264,10 @@ func (n *Notifier) checkSummary(userID, portfolioID uuid.UUID, portfolioName str
 	}
 
 	settings := notifications.LoadPortfolioSettings(n.db, portfolioID)
-	displayCurrency := settings["displayCurrency"]
-	if displayCurrency == "" {
-		displayCurrency = "CNY"
-	}
-
-	convertedHoldings := make([]models.Holding, len(holdings))
-	copy(convertedHoldings, holdings)
-	for i := range convertedHoldings {
-		h := &convertedHoldings[i]
-		if h.Currency != "" && h.Currency != displayCurrency && (!h.Value.IsZero() || !h.Cost.IsZero()) {
-			pair := h.Currency + displayCurrency
-			rate, err := n.router.ExchangeRate(userID, pair)
-			if err != nil {
-				slog.Error("failed to fetch exchange rate for summary, aborting", "pair", pair, "error", err)
-				return
-			}
-			h.Value = h.Value.Mul(rate)
-			h.Cost = h.Cost.Mul(rate)
-		}
-	}
-
-	assets := map[string]decimal.Decimal{
-		"stocks":      decimal.Zero,
-		"bonds":       decimal.Zero,
-		"cash":        decimal.Zero,
-		"commodities": decimal.Zero,
-	}
-	total := decimal.Zero
-	for i := range convertedHoldings {
-		h := &convertedHoldings[i]
-		assets[h.AssetId] = assets[h.AssetId].Add(h.Value)
-		total = total.Add(h.Value)
-	}
-
-	var funds []models.AvailableFund
-	if err := n.db.Where("user_id = ? AND portfolio_id = ?", userID, portfolioID).Find(&funds).Error; err != nil {
-		slog.Error("failed to load available funds for summary", "userId", userID, "portfolioId", portfolioID, "error", err)
+	data, err := notifications.BuildSummaryData(n.db, n.router, userID, portfolioID, settings, holdings, now, true, true)
+	if err != nil {
+		slog.Error("failed to build summary data, aborting", "userId", userID, "portfolioId", portfolioID, "error", err)
 		return
-	}
-	for _, f := range funds {
-		amt := f.Amount
-		if f.Currency != "" && f.Currency != displayCurrency && !amt.IsZero() {
-			pair := f.Currency + displayCurrency
-			rate, err := n.router.ExchangeRate(userID, pair)
-			if err != nil {
-				slog.Error("failed to fetch exchange rate for summary fund, aborting", "pair", pair, "error", err)
-				return
-			}
-			amt = amt.Mul(rate)
-		}
-		total = total.Add(amt)
-	}
-
-	var txs []models.FundTransaction
-	if err := n.db.Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}).Find(&txs).Error; err != nil {
-		slog.Error("failed to load fund transactions for summary", "portfolioId", portfolioID, "error", err)
-		return
-	}
-	byCurrency := make(map[string]decimal.Decimal)
-	for i := range txs {
-		if txs[i].Type == "transfer_in" {
-			byCurrency[txs[i].Currency] = byCurrency[txs[i].Currency].Add(txs[i].Amount)
-		} else {
-			byCurrency[txs[i].Currency] = byCurrency[txs[i].Currency].Sub(txs[i].Amount)
-		}
-	}
-	principal := decimal.Zero
-	for currency, amount := range byCurrency {
-		if currency == displayCurrency || amount.IsZero() {
-			principal = principal.Add(amount)
-			continue
-		}
-		rate, err := n.router.ExchangeRate(userID, currency+displayCurrency)
-		if err != nil {
-			slog.Error("failed to fetch exchange rate for summary principal, aborting", "pair", currency+displayCurrency, "error", err)
-			return
-		}
-		principal = principal.Add(amount.Mul(rate))
-	}
-
-	assetNames := map[string]string{
-		"stocks":      "股票",
-		"bonds":       "债券",
-		"cash":        "现金",
-		"commodities": "商品",
-	}
-
-	// Group holdings by asset class
-	holdingsByAsset := make(map[string][]models.Holding)
-	for i := range convertedHoldings {
-		h := &convertedHoldings[i]
-		holdingsByAsset[h.AssetId] = append(holdingsByAsset[h.AssetId], *h)
-	}
-
-	summaryAssets := make([]notifications.SummaryAsset, 0, 4)
-	for _, id := range []string{"stocks", "bonds", "cash", "commodities"} {
-		pct := decimal.Zero
-		if total.IsPositive() {
-			pct = assets[id].Div(total).Mul(decimal.NewFromInt(100))
-		}
-
-		var summaryHoldings []notifications.SummaryHolding
-		for i := range holdingsByAsset[id] {
-			h := &holdingsByAsset[id][i]
-			hPct := decimal.Zero
-			if total.IsPositive() {
-				hPct = h.Value.Div(total).Mul(decimal.NewFromInt(100))
-			}
-			hPnL := ""
-			if h.Cost.IsPositive() {
-				pnl := h.Value.Sub(h.Cost).Div(h.Cost).Mul(decimal.NewFromInt(100))
-				hPnL = pnl.StringFixed(1)
-			}
-			summaryHoldings = append(summaryHoldings, notifications.SummaryHolding{
-				Name:  h.Name,
-				Pct:   hPct.StringFixed(1),
-				Value: h.Value.StringFixed(2),
-				PnL:   hPnL,
-			})
-		}
-
-		summaryAssets = append(summaryAssets, notifications.SummaryAsset{
-			Name:     assetNames[id],
-			Pct:      pct.StringFixed(1),
-			Value:    assets[id].StringFixed(2),
-			Holdings: summaryHoldings,
-		})
-	}
-
-	data := notifications.SummaryData{
-		CurrencySymbol: notifications.CurrencySymbol(displayCurrency),
-		Total:          total.StringFixed(2),
-		Principal:      principal.StringFixed(2),
-		Date:           now.Format("2006-01-02"),
-		Assets:         summaryAssets,
-	}
-	if principal.IsPositive() {
-		pnl := total.Sub(principal).Div(principal).Mul(decimal.NewFromInt(100))
-		data.PnL = pnl.StringFixed(2)
 	}
 
 	var sentKeys []string

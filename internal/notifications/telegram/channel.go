@@ -5,7 +5,6 @@ import (
 	"html"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 	"uuid"
 
@@ -15,24 +14,17 @@ import (
 	"gorm.io/gorm"
 )
 
-type cachedClient struct {
-	client *Client
-	token  string
-	chatID string
-}
-
 // Channel implements notifications.Channel for Telegram.
 type Channel struct {
 	db      *gorm.DB
-	mu      sync.RWMutex
-	clients map[string]*cachedClient
+	clients *notifications.ClientCache[string, *Client]
 }
 
 // NewChannel creates a new Telegram notification channel.
 func NewChannel(db *gorm.DB) *Channel {
 	return &Channel{
 		db:      db,
-		clients: make(map[string]*cachedClient),
+		clients: notifications.NewClientCache[string, *Client](),
 	}
 }
 
@@ -63,31 +55,86 @@ func (c *Channel) getClient(userID, portfolioID uuid.UUID) (*Client, error) {
 	chatID := notifications.LoadSetting(c.db, userID, portfolioID, "telegramChatID")
 
 	key := notifications.StateKey(userID, portfolioID)
-
 	if token == "" || chatID == "" {
-		c.mu.Lock()
-		delete(c.clients, key)
-		c.mu.Unlock()
+		c.clients.Delete(key)
 		return nil, nil
 	}
 
-	c.mu.RLock()
-	cached, ok := c.clients[key]
-	c.mu.RUnlock()
-	if ok && cached.token == token && cached.chatID == chatID {
-		return cached.client, nil
+	return c.clients.GetOrCreate(key, token+"\x00"+chatID, func() (*Client, error) {
+		return NewClient(token, chatID)
+	})
+}
+
+// FormatPriceAlertMessage renders a Telegram HTML price alert message.
+func FormatPriceAlertMessage(portfolioName string, alerts []notifications.PriceAlert) string {
+	lines := make([]string, len(alerts))
+	for i, a := range alerts {
+		lines[i] = fmt.Sprintf(
+			"%s <b>%s</b> (%s)\n当前价: %s | 涨跌: %s%%",
+			a.Arrow, html.EscapeString(a.Name), html.EscapeString(a.Symbol), html.EscapeString(a.Price), html.EscapeString(a.ChangePct),
+		)
 	}
 
-	client, err := NewClient(token, chatID)
-	if err != nil {
-		return nil, err
+	title := "⚠️ <b>价格波动提醒</b>"
+	if portfolioName != "" {
+		title += " — <i>" + html.EscapeString(portfolioName) + "</i>"
+	}
+	return title + "\n\n" + strings.Join(lines, "\n\n")
+}
+
+// FormatDriftAlertMessage renders a Telegram HTML allocation drift message.
+func FormatDriftAlertMessage(portfolioName string, alerts []notifications.DriftAlert) string {
+	lines := make([]string, len(alerts))
+	for i, a := range alerts {
+		lines[i] = fmt.Sprintf(
+			"<b>%s</b>: %s%% (目标 %s%%, 偏离 %s%%)",
+			html.EscapeString(a.AssetName), html.EscapeString(a.Pct), html.EscapeString(a.Target), html.EscapeString(a.Diff),
+		)
 	}
 
-	c.mu.Lock()
-	c.clients[key] = &cachedClient{client: client, token: token, chatID: chatID}
-	c.mu.Unlock()
+	title := "⚠️ <b>配比偏离提醒</b>"
+	if portfolioName != "" {
+		title += " — <i>" + html.EscapeString(portfolioName) + "</i>"
+	}
+	return title + "\n\n当前资产配置:\n" + strings.Join(lines, "\n")
+}
 
-	return client, nil
+// FormatSummaryMessage renders a Telegram HTML portfolio summary message.
+func FormatSummaryMessage(portfolioName string, data notifications.SummaryData) string {
+	sym := data.CurrencySymbol
+	if sym == "" {
+		sym = "¥"
+	}
+	escapedSym := html.EscapeString(sym)
+
+	title := "📊 <b>投资组合摘要</b>"
+	if portfolioName != "" {
+		title += " — " + html.EscapeString(portfolioName)
+	}
+	title += " — " + html.EscapeString(data.Date)
+
+	lines := []string{
+		title,
+		"",
+		fmt.Sprintf("总资产: %s%s", escapedSym, html.EscapeString(data.Total)),
+		fmt.Sprintf("累计投入: %s%s", escapedSym, html.EscapeString(data.Principal)),
+	}
+	if data.PnL != "" {
+		lines = append(lines, fmt.Sprintf("累计收益: %s%%", html.EscapeString(data.PnL)))
+	}
+	lines = append(lines, "")
+
+	for _, a := range data.Assets {
+		lines = append(lines, fmt.Sprintf("<b>%s</b>  %s%%  %s%s", html.EscapeString(a.Name), html.EscapeString(a.Pct), escapedSym, html.EscapeString(a.Value)))
+		for _, h := range a.Holdings {
+			line := fmt.Sprintf("  · %s  %s%%  %s%s", html.EscapeString(h.Name), html.EscapeString(h.Pct), escapedSym, html.EscapeString(h.Value))
+			if h.PnL != "" {
+				line += fmt.Sprintf("  %s%%", html.EscapeString(h.PnL))
+			}
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (c *Channel) SendPriceAlert(userID, portfolioID uuid.UUID, portfolioName string, alerts []notifications.PriceAlert, db *gorm.DB) error {
@@ -103,20 +150,7 @@ func (c *Channel) SendPriceAlert(userID, portfolioID uuid.UUID, portfolioName st
 		return nil
 	}
 
-	lines := make([]string, len(alerts))
-	for i, a := range alerts {
-		lines[i] = fmt.Sprintf(
-			"%s <b>%s</b> (%s)\n当前价: %s | 涨跌: %s%%",
-			a.Arrow, html.EscapeString(a.Name), html.EscapeString(a.Symbol), html.EscapeString(a.Price), html.EscapeString(a.ChangePct),
-		)
-	}
-
-	title := "⚠️ <b>价格波动提醒</b>"
-	if portfolioName != "" {
-		title += " — <i>" + html.EscapeString(portfolioName) + "</i>"
-	}
-	msg := title + "\n\n" + strings.Join(lines, "\n\n")
-
+	msg := FormatPriceAlertMessage(portfolioName, alerts)
 	if err := client.SendMessage(msg); err != nil {
 		slog.Error("failed to send price alert via telegram", "userId", userID, "portfolioId", portfolioID, "error", err)
 		return err
@@ -138,20 +172,7 @@ func (c *Channel) SendDriftAlert(userID, portfolioID uuid.UUID, portfolioName st
 		return nil
 	}
 
-	lines := make([]string, len(alerts))
-	for i, a := range alerts {
-		lines[i] = fmt.Sprintf(
-			"<b>%s</b>: %s%% (目标 %s%%, 偏离 %s%%)",
-			html.EscapeString(a.AssetName), html.EscapeString(a.Pct), html.EscapeString(a.Target), html.EscapeString(a.Diff),
-		)
-	}
-
-	title := "⚠️ <b>配比偏离提醒</b>"
-	if portfolioName != "" {
-		title += " — <i>" + html.EscapeString(portfolioName) + "</i>"
-	}
-	msg := title + "\n\n当前资产配置:\n" + strings.Join(lines, "\n")
-
+	msg := FormatDriftAlertMessage(portfolioName, alerts)
 	if err := client.SendMessage(msg); err != nil {
 		slog.Error("failed to send drift alert via telegram", "userId", userID, "portfolioId", portfolioID, "error", err)
 		return err
@@ -169,35 +190,8 @@ func (c *Channel) SendSummary(userID, portfolioID uuid.UUID, portfolioName strin
 		return nil
 	}
 
-	sym := data.CurrencySymbol
-	if sym == "" {
-		sym = "¥"
-	}
-	escapedSym := html.EscapeString(sym)
-
-	lines := []string{
-		fmt.Sprintf("📊 <b>投资组合摘要</b> — %s — %s", html.EscapeString(portfolioName), html.EscapeString(data.Date)),
-		"",
-		fmt.Sprintf("总资产: %s%s", escapedSym, html.EscapeString(data.Total)),
-		fmt.Sprintf("累计投入: %s%s", escapedSym, html.EscapeString(data.Principal)),
-	}
-	if data.PnL != "" {
-		lines = append(lines, fmt.Sprintf("累计收益: %s%%", html.EscapeString(data.PnL)))
-	}
-	lines = append(lines, "")
-
-	for _, a := range data.Assets {
-		lines = append(lines, fmt.Sprintf("<b>%s</b>  %s%%  %s%s", html.EscapeString(a.Name), html.EscapeString(a.Pct), escapedSym, html.EscapeString(a.Value)))
-		for _, h := range a.Holdings {
-			line := fmt.Sprintf("  · %s  %s%%  %s%s", html.EscapeString(h.Name), html.EscapeString(h.Pct), escapedSym, html.EscapeString(h.Value))
-			if h.PnL != "" {
-				line += fmt.Sprintf("  %s%%", html.EscapeString(h.PnL))
-			}
-			lines = append(lines, line)
-		}
-	}
-
-	if err := client.SendMessage(strings.Join(lines, "\n")); err != nil {
+	msg := FormatSummaryMessage(portfolioName, data)
+	if err := client.SendMessage(msg); err != nil {
 		slog.Error("failed to send portfolio summary via telegram", "userId", userID, "portfolioId", portfolioID, "error", err)
 		return err
 	}

@@ -3,11 +3,9 @@ package handlers
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"time"
 	"uuid"
 
-	"portfolio-management/middleware"
 	"portfolio-management/models"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -27,25 +25,8 @@ type SellRequest struct {
 
 func SellHolding(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 

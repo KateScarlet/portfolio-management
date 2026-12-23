@@ -2,12 +2,11 @@ package handlers
 
 import (
 	"context"
-	"log/slog"
+	"strconv"
 	"time"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
-	"portfolio-management/middleware"
 	"portfolio-management/models"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -18,32 +17,38 @@ import (
 
 func ListRecords(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
+		_, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		limit, offset, ok := parsePagination(c)
+		if !ok {
 			return
 		}
 
-		records, err := gorm.G[models.PortfolioRecord](db).Where("portfolio_id = ?", portfolioID).Order("timestamp DESC").Find(ctx)
-		if err != nil {
+		var totalCount int64
+		if err := db.Model(&models.PortfolioRecord{}).Where("portfolio_id = ?", portfolioID).Count(&totalCount).Error; err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
+		}
+		c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
+
+		query := db.Where("portfolio_id = ?", portfolioID).Order("timestamp DESC")
+		if limit > 0 {
+			query = query.Limit(limit)
+		}
+		if offset > 0 {
+			query = query.Offset(offset)
+		}
+
+		var records []models.PortfolioRecord
+		if err := query.Find(&records).Error; err != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if records == nil {
+			records = []models.PortfolioRecord{}
 		}
 		c.JSON(consts.StatusOK, records)
 	}
@@ -51,25 +56,8 @@ func ListRecords(db *gorm.DB) app.HandlerFunc {
 
 func CreateRecord(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -176,25 +164,8 @@ func CreateRecord(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 
 func DeleteRecord(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		_, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 

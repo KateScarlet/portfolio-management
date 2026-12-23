@@ -16,7 +16,6 @@ import {
   ColorScheme,
   Holding,
   AvailableFund,
-  FundTransaction,
 } from "./types"
 import type { SSEEvent, SyncCompletedData, SyncFailedData, PriceUpdatedData } from "./types/events"
 import * as api from "./api"
@@ -148,7 +147,7 @@ export default function App() {
       ? syncStatusState.status
       : null
   const [availableFunds, setAvailableFunds] = useState<AvailableFund[]>([])
-  const [fundTransactions, setFundTransactions] = useState<FundTransaction[]>([])
+  const [fundPrincipal, setFundPrincipal] = useState<AvailableFund[]>([])
 
   const {
     holdings,
@@ -168,15 +167,12 @@ export default function App() {
       [
         ...new Set([
           ...holdings.map((h) => h.currency).filter(Boolean),
-          ...fundTransactions
-            .filter((tx) => tx.type === "transfer_in" || tx.type === "transfer_out")
-            .map((tx) => tx.currency)
-            .filter(Boolean),
+          ...fundPrincipal.map((p) => p.currency).filter(Boolean),
         ]),
       ]
         .sort()
         .join(","),
-    [holdings, fundTransactions]
+    [holdings, fundPrincipal]
   )
 
   const trackedCurrencies = useMemo(
@@ -492,9 +488,9 @@ export default function App() {
       })
       .catch(console.error)
     api
-      .fetchFundTransactions(currentPortfolio.id)
-      .then((txs) => {
-        if (!cancelled) setFundTransactions(txs)
+      .fetchFundPrincipal(currentPortfolio.id)
+      .then((items) => {
+        if (!cancelled) setFundPrincipal(items)
       })
       .catch(console.error)
     return () => {
@@ -544,12 +540,12 @@ export default function App() {
   const handleRefreshAvailableFunds = useCallback(async () => {
     if (!currentPortfolio) return
     try {
-      const [funds, txs] = await Promise.all([
+      const [funds, principalItems] = await Promise.all([
         api.fetchAvailableFunds(currentPortfolio.id),
-        api.fetchFundTransactions(currentPortfolio.id),
+        api.fetchFundPrincipal(currentPortfolio.id),
       ])
       setAvailableFunds(funds)
-      setFundTransactions(txs)
+      setFundPrincipal(principalItems)
     } catch (e) {
       console.error("Failed to refresh available funds", e)
     }
@@ -664,24 +660,13 @@ export default function App() {
     return sum.plus(holdingFees.times(rate))
   }, new Decimal(0))
 
-  const byCurrency: Record<string, Decimal> = {}
-  for (const tx of fundTransactions) {
-    if (tx.type === "transfer_in") {
-      byCurrency[tx.currency] = (byCurrency[tx.currency] || new Decimal(0)).plus(
-        toDecimal(tx.amount)
-      )
-    } else if (tx.type === "transfer_out") {
-      byCurrency[tx.currency] = (byCurrency[tx.currency] || new Decimal(0)).minus(
-        toDecimal(tx.amount)
-      )
-    }
-  }
   let principal = new Decimal(0)
-  for (const [currency, amount] of Object.entries(byCurrency)) {
-    if (currency === settings.displayCurrency || amount.isZero()) {
+  for (const item of fundPrincipal) {
+    const amount = toDecimal(item.amount)
+    if (item.currency === settings.displayCurrency || amount.isZero()) {
       principal = principal.plus(amount)
     } else {
-      const rate = exchangeRates[currency]
+      const rate = exchangeRates[item.currency]
       if (rate) principal = principal.plus(amount.times(rate))
     }
   }

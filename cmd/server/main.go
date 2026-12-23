@@ -145,6 +145,7 @@ func main() {
 	api.DELETE("/webauthn/credentials/:id", handlers.WebAuthnDeleteCredential(database))
 
 	pf := api.Group("/portfolios/:pid")
+	pf.Use(middleware.PortfolioOwned(database))
 	pf.POST("/sync/trigger", handlers.TriggerSync(database, priceScheduler))
 
 	pf.GET("/holdings", handlers.ListHoldings(database, router))
@@ -163,6 +164,7 @@ func main() {
 	pf.PUT("/settings", handlers.BatchUpdateSettings(database, priceScheduler))
 	pf.PUT("/settings/:key", handlers.UpdateSetting(database, priceScheduler))
 	pf.GET("/funds", handlers.GetAvailableFunds(database))
+	pf.GET("/funds/principal", handlers.GetFundPrincipal(database))
 	pf.POST("/funds/transfer-in", handlers.TransferIn(database))
 	pf.POST("/funds/transfer-out", handlers.TransferOut(database))
 	pf.POST("/funds/transfer", handlers.TransferBetween(database))

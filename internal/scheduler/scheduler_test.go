@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"sync"
 	"testing"
@@ -21,10 +22,48 @@ func setupTestDB(t *testing.T) *gorm.DB {
 	if dsn == "" {
 		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
 	}
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	adminSQLDB, err := adminDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	schema := "test_sched_" + uuid.New().String()
+	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		adminSQLDB.Close() //nolint:errcheck // best effort after setup failure
+		t.Fatal(err)
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after setup failure
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort after setup failure
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+
+	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after setup failure
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort after setup failure
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after setup failure
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort after setup failure
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		sqlDB.Close()                                               //nolint:errcheck // test cleanup
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
+		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
+	})
+
 	if err := db.AutoMigrate(&models.Portfolio{}, &models.Holding{}, &models.Setting{}, &models.User{}); err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,6 @@ import (
 	"time"
 	"uuid"
 
-	"portfolio-management/middleware"
 	"portfolio-management/models"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -76,26 +75,6 @@ func validateDividendInput(input dividendInput) (decimal.Decimal, *httpError) {
 	return input.GrossAmount.Sub(input.TaxAmount), nil
 }
 
-func writeDividendError(c *app.RequestContext, err error) {
-	if he, ok := errors.AsType[*httpError](err); ok {
-		c.JSON(he.status, map[string]string{"error": he.msg})
-		return
-	}
-	c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-}
-
-func parsePortfolioAndUser(c *app.RequestContext) (*middleware.JWTClaims, uuid.UUID, *httpError) {
-	user := middleware.GetUser(c)
-	if user == nil {
-		return nil, uuid.Nil(), &httpError{status: consts.StatusUnauthorized, msg: "未登录"}
-	}
-	portfolioID, err := uuid.Parse(c.Param("pid"))
-	if err != nil {
-		return nil, uuid.Nil(), &httpError{status: consts.StatusBadRequest, msg: "无效的投资组合ID"}
-	}
-	return user, portfolioID, nil
-}
-
 func lockHolding(tx *gorm.DB, userID, portfolioID, holdingID uuid.UUID) (models.Holding, error) {
 	var holding models.Holding
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -162,9 +141,8 @@ func createDividendLot(holding models.Holding, paymentDate time.Time, netAmount,
 
 func RecordDividend(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user, portfolioID, he := parsePortfolioAndUser(c)
-		if he != nil {
-			writeDividendError(c, he)
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -176,7 +154,7 @@ func RecordDividend(db *gorm.DB) app.HandlerFunc {
 		input := dividendInput{req.GrossAmount, req.TaxAmount, strings.ToLower(strings.TrimSpace(req.Type)), req.PaymentDate, req.ReinvestmentPrice, strings.TrimSpace(req.Note)}
 		netAmount, he := validateDividendInput(input)
 		if he != nil {
-			writeDividendError(c, he)
+			writeHTTPError(c, he)
 			return
 		}
 		if req.HoldingID == uuid.Nil() {
@@ -238,7 +216,7 @@ func RecordDividend(db *gorm.DB) app.HandlerFunc {
 			return tx.Create(&dividend).Error
 		})
 		if err != nil {
-			writeDividendError(c, err)
+			writeHTTPError(c, err)
 			return
 		}
 		c.JSON(consts.StatusCreated, dividend)
@@ -247,9 +225,8 @@ func RecordDividend(db *gorm.DB) app.HandlerFunc {
 
 func ListDividends(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user, portfolioID, he := parsePortfolioAndUser(c)
-		if he != nil {
-			writeDividendError(c, he)
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 		query := db.Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID)
@@ -263,7 +240,7 @@ func ListDividends(db *gorm.DB) app.HandlerFunc {
 		}
 		var dividends []models.Dividend
 		if err := query.Order("payment_date DESC, created_at DESC").Find(&dividends).Error; err != nil {
-			writeDividendError(c, err)
+			writeHTTPError(c, err)
 			return
 		}
 		c.JSON(consts.StatusOK, dividends)
@@ -272,9 +249,8 @@ func ListDividends(db *gorm.DB) app.HandlerFunc {
 
 func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user, portfolioID, he := parsePortfolioAndUser(c)
-		if he != nil {
-			writeDividendError(c, he)
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 		dividendID, err := uuid.Parse(c.Param("id"))
@@ -290,7 +266,7 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 		input := dividendInput{req.GrossAmount, req.TaxAmount, strings.ToLower(strings.TrimSpace(req.Type)), req.PaymentDate, req.ReinvestmentPrice, strings.TrimSpace(req.Note)}
 		newNetAmount, he := validateDividendInput(input)
 		if he != nil {
-			writeDividendError(c, he)
+			writeHTTPError(c, he)
 			return
 		}
 
@@ -391,7 +367,7 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 			return nil
 		})
 		if err != nil {
-			writeDividendError(c, err)
+			writeHTTPError(c, err)
 			return
 		}
 		c.JSON(consts.StatusOK, dividend)
@@ -400,9 +376,8 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 
 func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user, portfolioID, he := parsePortfolioAndUser(c)
-		if he != nil {
-			writeDividendError(c, he)
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 		dividendID, err := uuid.Parse(c.Param("id"))
@@ -458,7 +433,7 @@ func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 			return tx.Delete(&dividend).Error
 		})
 		if err != nil {
-			writeDividendError(c, err)
+			writeHTTPError(c, err)
 			return
 		}
 		c.Status(consts.StatusNoContent)

@@ -15,9 +15,7 @@ import {
   formatShares,
   formatPercent,
   getProfitColor,
-  localDateInputToISOString,
   toDecimal,
-  toLocalDateInputValue,
 } from "../utils"
 import * as api from "../api"
 import AddHoldingForm from "./AddHoldingForm"
@@ -26,17 +24,8 @@ import SellModal from "./SellModal"
 import DividendModal from "./DividendModal"
 import ConfirmDialog from "./ConfirmDialog"
 import { useToast } from "./toast-context"
-
-function parseNonNegativeDecimal(value: string) {
-  const trimmed = value.trim()
-  if (!trimmed) return null
-  try {
-    const parsed = toDecimal(trimmed)
-    return parsed.isFinite() && !parsed.isNaN() && !parsed.isNegative() ? parsed : null
-  } catch {
-    return null
-  }
-}
+import HoldingExpandedDetail from "./holdings/HoldingExpandedDetail"
+import { LotGroup, getHoldingIds, parseNonNegativeDecimal } from "./holdings/utils"
 
 interface HoldingsManagerProps {
   portfolioId: string
@@ -52,10 +41,6 @@ interface HoldingsManagerProps {
   onRefreshAvailableFunds: () => Promise<void>
   onSyncComplete: (status: { lastSyncAt: string; lastSyncErr?: string; syncing: boolean }) => void
   accounts?: Account[]
-}
-
-function getHoldingIds(h: MergedHolding): string[] {
-  return h.accounts && h.accounts.length > 0 ? h.accounts.map((a) => a.holdingId) : [h.id]
 }
 
 export default function HoldingsManager({
@@ -82,12 +67,6 @@ export default function HoldingsManager({
   const [editingValueHoldingId, setEditingValueHoldingId] = useState<string | null>(null)
   const [tempEditValue, setTempEditValue] = useState("")
   const [editingLotId, setEditingLotId] = useState<string | null>(null)
-  const [editingLotCost, setEditingLotCost] = useState("")
-  const [editingLotValue, setEditingLotValue] = useState("")
-  const [editingLotFee, setEditingLotFee] = useState("")
-  const [editingLotShares, setEditingLotShares] = useState("")
-  const [editingLotCostPrice, setEditingLotCostPrice] = useState("")
-  const [editingLotDate, setEditingLotDate] = useState("")
   const [sellingHolding, setSellingHolding] = useState<MergedHolding | null>(null)
   const [buyingHolding, setBuyingHolding] = useState<MergedHolding | null>(null)
   const [deletingHolding, setDeletingHolding] = useState<MergedHolding | null>(null)
@@ -127,16 +106,6 @@ export default function HoldingsManager({
     }
   }, [expandedId, expandedHoldingIdsKey, portfolioId, fetchMergedDividends])
 
-  const computeCost = useCallback((costPriceStr: string, sharesStr: string) => {
-    try {
-      const p = toDecimal(costPriceStr)
-      const s = toDecimal(sharesStr)
-      return p.times(s).toString()
-    } catch {
-      return "0"
-    }
-  }, [])
-
   const syncAllPrices = useCallback(async () => {
     setSyncing(true)
     try {
@@ -164,7 +133,6 @@ export default function HoldingsManager({
         setHoldings(freshHoldings)
         await onRefreshAvailableFunds()
         setEditingLotId(null)
-        setEditingLotDate("")
         return true
       } catch (e) {
         showToast(e instanceof Error ? e.message : "更新交易记录失败", "error")
@@ -181,7 +149,6 @@ export default function HoldingsManager({
         const freshHoldings = await api.fetchHoldings(portfolioId)
         setHoldings(freshHoldings)
         setEditingLotId(null)
-        setEditingLotDate("")
         await onRefreshAvailableFunds()
       } catch (e) {
         showToast(e instanceof Error ? e.message : "删除交易记录失败", "error")
@@ -230,13 +197,30 @@ export default function HoldingsManager({
     [expandedHoldingIdsKey, portfolioId, setHoldings, onRefreshAvailableFunds, showToast]
   )
 
+  const handleToggleAccount = useCallback((groupKey: string) => {
+    setCollapsedAccounts((prev) => {
+      const next = new Set(prev)
+      if (next.has(groupKey)) next.delete(groupKey)
+      else next.add(groupKey)
+      return next
+    })
+  }, [])
+
+  const handleRequestDeleteLot = useCallback(
+    (holdingId: string, holding: Holding, lotId: string) => {
+      setDeletingLot({ holdingId, holding, lotId })
+    },
+    []
+  )
+
+  const handleCancelEditLot = useCallback(() => {
+    setEditingLotId(null)
+  }, [])
+
   // Pre-compute lot groups for each holding (for merged view)
-  const lotGroupsByHolding = new Map<
-    string,
-    { name: string; lots: HoldingLot[]; holdingId: string }[]
-  >()
+  const lotGroupsByHolding = new Map<string, LotGroup[]>()
   for (const h of holdings) {
-    const accs = ("accounts" in h ? (h as MergedHolding).accounts : null) || []
+    const accs = ("accounts" in h ? h.accounts : null) || []
     if (accs.length > 1) {
       lotGroupsByHolding.set(
         h.id,
@@ -251,270 +235,6 @@ export default function HoldingsManager({
         { name: accs[0]?.accountName || "未分配", lots: h.lots || [], holdingId: h.id },
       ])
     }
-  }
-
-  const renderLot = (h: MergedHolding, lot: HoldingLot, holdingId: string) => {
-    const isEditing = editingLotId === lot.id
-    const isSell = lot.type === "sell"
-    if (isEditing) {
-      return (
-        <div
-          key={lot.id}
-          className="bg-[#F8F9FA] -mx-2 px-4 py-3 rounded-lg border-b border-[#E9ECEF]"
-        >
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                日期
-              </label>
-              <input
-                type="date"
-                value={editingLotDate}
-                onChange={(e) => setEditingLotDate(e.target.value)}
-                className="px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A]"
-              />
-            </div>
-            {h.symbol && (
-              <>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                    单价
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="0"
-                    value={editingLotCostPrice}
-                    onChange={(e) => {
-                      setEditingLotCostPrice(e.target.value)
-                      const nextAmount = computeCost(e.target.value, editingLotShares)
-                      if (isSell) setEditingLotValue(nextAmount)
-                      else setEditingLotCost(nextAmount)
-                    }}
-                    className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                    数量
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="0"
-                    value={editingLotShares}
-                    onChange={(e) => {
-                      setEditingLotShares(e.target.value)
-                      const nextAmount = computeCost(editingLotCostPrice, e.target.value)
-                      if (isSell) setEditingLotValue(nextAmount)
-                      else setEditingLotCost(nextAmount)
-                    }}
-                    className="w-20 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white focus:outline-none focus:border-[#1A1A1A] font-mono"
-                  />
-                </div>
-              </>
-            )}
-            {h.symbol ? (
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                  {isSell ? "卖出金额" : "成本"}
-                </label>
-                <input
-                  type="number"
-                  placeholder="0"
-                  value={isSell ? editingLotValue : editingLotCost}
-                  readOnly
-                  className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm font-mono bg-gray-100 text-[#6C757D] cursor-not-allowed"
-                />
-              </div>
-            ) : (
-              <>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                    成本
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="0"
-                    value={editingLotCost}
-                    onChange={(e) => setEditingLotCost(e.target.value)}
-                    className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white font-mono focus:outline-none focus:border-[#1A1A1A]"
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                    当前价值
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="0"
-                    value={editingLotValue}
-                    onChange={(e) => setEditingLotValue(e.target.value)}
-                    className="w-24 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white font-mono focus:outline-none focus:border-[#1A1A1A]"
-                  />
-                </div>
-              </>
-            )}
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase tracking-widest text-[#ADB5BD] font-bold">
-                手续费
-              </label>
-              <input
-                type="number"
-                placeholder="0"
-                value={editingLotFee}
-                onChange={(e) => setEditingLotFee(e.target.value)}
-                className="w-20 px-3 py-2 border border-[#E9ECEF] rounded-lg text-sm bg-white font-mono focus:outline-none focus:border-[#1A1A1A]"
-              />
-            </div>
-            <div className="flex gap-2 shrink-0 pb-0.5">
-              <button
-                onClick={() => {
-                  const feeStr = editingLotFee.trim() === "" ? "0" : editingLotFee.trim()
-                  const feeDec = parseNonNegativeDecimal(feeStr)
-                  if (!feeDec) {
-                    showToast("请输入有效的非负手续费", "error")
-                    return
-                  }
-                  if (h.symbol) {
-                    const priceDec = parseNonNegativeDecimal(editingLotCostPrice)
-                    const sharesDec = parseNonNegativeDecimal(editingLotShares)
-                    const amountDec = parseNonNegativeDecimal(
-                      isSell ? editingLotValue : editingLotCost
-                    )
-                    if (!priceDec || !sharesDec || !sharesDec.isPositive() || !amountDec) {
-                      showToast("请输入有效的单价、数量和金额", "error")
-                      return
-                    }
-                    if (isSell && feeDec.isPositive() && !feeDec.lt(amountDec)) {
-                      showToast("手续费必须小于卖出金额", "error")
-                      return
-                    }
-                  } else {
-                    const sharesDec = parseNonNegativeDecimal(
-                      editingLotShares.trim() === "" ? "0" : editingLotShares
-                    )
-                    const costDec = parseNonNegativeDecimal(editingLotCost)
-                    const valueDec = parseNonNegativeDecimal(editingLotValue)
-                    if (!sharesDec || !costDec || !valueDec) {
-                      showToast("请输入有效的数量、成本和当前价值", "error")
-                      return
-                    }
-                    if (isSell && feeDec.isPositive() && !feeDec.lt(valueDec)) {
-                      showToast("手续费必须小于卖出金额", "error")
-                      return
-                    }
-                  }
-                  void saveEditLot(holdingId, h, lot.id, {
-                    date: editingLotDate ? localDateInputToISOString(editingLotDate) : lot.date,
-                    costPrice: h.symbol ? editingLotCostPrice : undefined,
-                    shares: editingLotShares.trim() === "" ? "0" : editingLotShares.trim(),
-                    cost: h.symbol && isSell ? undefined : editingLotCost,
-                    valueAdded: !h.symbol || isSell ? editingLotValue : undefined,
-                    fee: feeStr,
-                  })
-                }}
-                className="text-xs bg-[#1A1A1A] text-white px-4 py-2 rounded-full hover:opacity-90 transition-opacity"
-              >
-                保存
-              </button>
-              <button
-                onClick={() => {
-                  setEditingLotId(null)
-                  setEditingLotDate("")
-                }}
-                className="text-xs bg-[#F8F9FA] border border-[#DEE2E6] text-[#1A1A1A] px-4 py-2 rounded-full hover:bg-gray-50 font-medium transition-colors"
-              >
-                取消
-              </button>
-            </div>
-          </div>
-        </div>
-      )
-    }
-
-    const isDividendReinvest = lot.source === "dividend_reinvest"
-    return (
-      <div
-        key={lot.id}
-        className="flex justify-between items-center text-xs font-mono border-b border-[#F1F3F5] last:border-0 pb-2 last:pb-0"
-      >
-        <span className="flex items-center gap-2">
-          {isDividendReinvest ? (
-            <span className="text-[9px] bg-yellow-50 text-yellow-700 px-1.5 py-0.5 rounded">
-              分红再投资
-            </span>
-          ) : lot.type === "sell" ? (
-            <span className="text-[9px] bg-orange-50 text-orange-500 px-1.5 py-0.5 rounded">
-              卖出
-            </span>
-          ) : (
-            <span className="text-[9px] bg-blue-50 text-blue-500 px-1.5 py-0.5 rounded">买入</span>
-          )}
-          <span className="text-[#6C757D]">{new Date(lot.date).toLocaleDateString()}</span>
-        </span>
-        <div className="flex items-center gap-4 text-right shrink-0">
-          {h.symbol ? (
-            <>
-              <span className="w-28 text-right">
-                <span className="text-[#ADB5BD]">单价 </span>
-                {formatPrice(lot.costPrice || 0, h.currency || "CNY")}
-              </span>
-              <span className="w-20 text-right">
-                <span className="text-[#ADB5BD]">× </span>
-                {formatShares(lot.shares)}
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="w-20 text-right">
-                <span className="text-[#ADB5BD]">数量 </span>
-                {formatShares(lot.shares)}份
-              </span>
-              <span className="w-28 text-right">
-                <span className="text-[#ADB5BD]">成本 </span>
-                {formatCurrencyByCode(lot.cost || 0, h.currency || "CNY")}
-              </span>
-              <span className="w-28 text-right">
-                <span className="text-[#ADB5BD]">价值 </span>
-                {formatCurrencyByCode(lot.valueAdded || 0, h.currency || "CNY")}
-              </span>
-            </>
-          )}
-          {toDecimal(lot.fee).isPositive() && (
-            <span className="w-20 text-[10px] text-[#ADB5BD] text-right">
-              手续费 {formatCurrencyByCode(lot.fee || 0, h.currency || "CNY")}
-            </span>
-          )}
-          <div className="flex gap-2 shrink-0">
-            {isDividendReinvest ? (
-              <span className="text-[10px] text-[#ADB5BD] whitespace-nowrap">分红记录管理</span>
-            ) : (
-              <>
-                <button
-                  onClick={() => {
-                    setEditingLotId(lot.id)
-                    setEditingLotDate(lot.date ? toLocalDateInputValue(lot.date) : "")
-                    setEditingLotCost(String(lot.cost ?? 0))
-                    setEditingLotValue(String(lot.valueAdded ?? lot.cost ?? 0))
-                    setEditingLotFee(String(lot.fee || 0))
-                    setEditingLotShares(String(lot.shares))
-                    setEditingLotCostPrice(String(lot.costPrice || 0))
-                  }}
-                  className="text-[10px] text-[#ADB5BD] hover:text-[#495057] transition-colors whitespace-nowrap"
-                >
-                  编辑
-                </button>
-                <button
-                  onClick={() => setDeletingLot({ holdingId, holding: h, lotId: lot.id })}
-                  className="text-[10px] text-[#ADB5BD] hover:text-[#495057] transition-colors whitespace-nowrap"
-                >
-                  删除
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-    )
   }
 
   return (
@@ -843,124 +563,23 @@ export default function HoldingsManager({
                       </td>
                     </tr>
 
-                    {isExpanded &&
-                      (() => {
-                        const groups = lotGroupsByHolding.get(h.id) || []
-                        return (
-                          <tr className="bg-[#F8F9FA]">
-                            <td colSpan={7} className="px-6 pb-4">
-                              <div className="space-y-3">
-                                {groups.map((group, gi) => {
-                                  const groupKey = `${h.id}-${group.holdingId}`
-                                  const isCollapsed = collapsedAccounts.has(groupKey)
-                                  return (
-                                    <div key={gi} className={`${gi > 0 ? "mt-4" : ""}`}>
-                                      {group.name && group.lots.length > 0 && (
-                                        <div
-                                          className="flex items-center justify-between px-3 py-2 rounded cursor-pointer select-none hover:bg-[#E9ECEF] transition-colors mb-2"
-                                          onClick={() =>
-                                            setCollapsedAccounts((prev) => {
-                                              const next = new Set(prev)
-                                              if (next.has(groupKey)) next.delete(groupKey)
-                                              else next.add(groupKey)
-                                              return next
-                                            })
-                                          }
-                                        >
-                                          <div className="flex items-center gap-2">
-                                            <span
-                                              className="text-[10px] text-[#ADB5BD] transition-transform"
-                                              style={{
-                                                transform: isCollapsed
-                                                  ? "rotate(-90deg)"
-                                                  : "rotate(0)",
-                                              }}
-                                            >
-                                              ▼
-                                            </span>
-                                            <span className="text-xs font-semibold text-[#1A1A1A]">
-                                              {group.name}
-                                            </span>
-                                          </div>
-                                          <span className="text-[10px] text-[#6C757D]">
-                                            {group.lots.length} 个记录
-                                          </span>
-                                        </div>
-                                      )}
-                                      {!isCollapsed && (
-                                        <div className="space-y-1">
-                                          {group.lots.map((lot) =>
-                                            renderLot(h, lot, group.holdingId)
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
-                                  )
-                                })}
-                                {expandedDividends.length > 0 && (
-                                  <div className="mt-3 pt-3 border-t border-[#DEE2E6]">
-                                    <div className="text-xs font-medium text-[#6C757D] mb-2">
-                                      分红记录
-                                    </div>
-                                    {expandedDividends.map((div) => {
-                                      const divAccountName =
-                                        h.accounts && h.accounts.length > 1
-                                          ? h.accounts.find((a) => a.holdingId === div.holdingId)
-                                              ?.accountName
-                                          : undefined
-                                      return (
-                                        <div
-                                          key={div.id}
-                                          className="flex justify-between items-center text-xs font-mono pb-2"
-                                        >
-                                          <span className="flex items-center gap-2">
-                                            <span className="text-[9px] bg-yellow-100 text-yellow-600 px-1.5 py-0.5 rounded font-bold">
-                                              {div.type === "reinvest" ? "再投资" : "现金"}
-                                            </span>
-                                            {divAccountName && (
-                                              <span className="text-[10px] bg-gray-100 text-[#6C757D] px-1.5 py-0.5 rounded">
-                                                {divAccountName}
-                                              </span>
-                                            )}
-                                            {new Date(div.paymentDate).toLocaleDateString()}
-                                          </span>
-                                          <div className="flex items-center gap-2 text-right">
-                                            <span className="w-24 text-right text-yellow-600">
-                                              +
-                                              {formatCurrencyByCode(
-                                                div.netAmount,
-                                                div.currency || "CNY"
-                                              )}
-                                            </span>
-                                            {div.type === "reinvest" &&
-                                              toDecimal(div.reinvestedShares).isPositive() && (
-                                                <span className="w-20 text-right text-[#6C757D]">
-                                                  ×{formatShares(div.reinvestedShares)}
-                                                </span>
-                                              )}
-                                            <button
-                                              onClick={() => setEditingDividend(div)}
-                                              className="text-[10px] text-[#ADB5BD] hover:text-[#495057] transition-colors"
-                                            >
-                                              编辑
-                                            </button>
-                                            <button
-                                              onClick={() => setDeletingDividend(div)}
-                                              className="text-[10px] text-[#ADB5BD] hover:text-red-500 transition-colors"
-                                            >
-                                              删除
-                                            </button>
-                                          </div>
-                                        </div>
-                                      )
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        )
-                      })()}
+                    {isExpanded && (
+                      <HoldingExpandedDetail
+                        holding={h}
+                        groups={lotGroupsByHolding.get(h.id) || []}
+                        collapsedAccounts={collapsedAccounts}
+                        onToggleAccount={handleToggleAccount}
+                        editingLotId={editingLotId}
+                        onStartEditLot={setEditingLotId}
+                        onCancelEditLot={handleCancelEditLot}
+                        onSaveLot={saveEditLot}
+                        onRequestDeleteLot={handleRequestDeleteLot}
+                        dividends={expandedDividends}
+                        onEditDividend={setEditingDividend}
+                        onDeleteDividend={setDeletingDividend}
+                        showToast={showToast}
+                      />
+                    )}
                   </React.Fragment>
                 )
               })

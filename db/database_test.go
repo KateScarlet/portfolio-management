@@ -1,9 +1,18 @@
 package db
 
 import (
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
+	"uuid"
+
+	"portfolio-management/models"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 func TestIsSetupMode_NoConfig(t *testing.T) {
@@ -117,9 +126,38 @@ func TestInit_NilConfig(t *testing.T) {
 		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
 	}
 
+	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminSQLDB, err := adminDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	schema := "test_init_" + uuid.New().String()
+	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		adminSQLDB.Close() //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+
+	t.Cleanup(func() {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
+		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
+	})
+
 	cfg := &Config{}
 	cfg.Database.Type = "postgres"
-	cfg.Database.DSN = dsn
+	cfg.Database.DSN = u.String()
 
 	db, err := Init(cfg)
 	if err != nil {
@@ -242,5 +280,124 @@ func TestConfig_FailedSavePreservesMemoryState(t *testing.T) {
 	}
 	if got := cfg.GetWebAuthn(); got.Enabled || got.RPID != "old.example.com" || len(got.RPOrigins) != 1 || got.RPOrigins[0] != "https://old.example.com" {
 		t.Fatalf("expected in-memory WebAuthn config unchanged, got %+v", got)
+	}
+}
+
+func TestMigrate_IdempotentAndForeignKeys(t *testing.T) {
+	dsn := os.Getenv("TEST_DB_DSN")
+	if dsn == "" {
+		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
+	}
+	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminSQLDB, err := adminDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	schema := "test_mig_" + uuid.New().String()
+	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		adminSQLDB.Close() //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+
+	gormDB, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		sqlDB.Close()                                               //nolint:errcheck // test cleanup
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
+		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
+	})
+
+	// Run Migrate twice to verify idempotency.
+	if err := Migrate(gormDB); err != nil {
+		t.Fatalf("first Migrate failed: %v", err)
+	}
+	if err := Migrate(gormDB); err != nil {
+		t.Fatalf("second Migrate failed: %v", err)
+	}
+
+	var versions []int
+	if err := gormDB.Raw("SELECT version FROM schema_migrations ORDER BY version").Scan(&versions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+		t.Fatalf("expected versions [1 2 3], got %v", versions)
+	}
+
+	// Verify the previously broken WebAuthn indexes actually exist in this schema.
+	var webAuthnIdxCount int64
+	if err := gormDB.Raw(
+		"SELECT COUNT(*) FROM pg_indexes WHERE schemaname = ? AND indexname IN ('idx_webauthn_sessions_expires', 'idx_webauthn_creds_cred_id')",
+		schema,
+	).Scan(&webAuthnIdxCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if webAuthnIdxCount != 2 {
+		t.Fatalf("expected 2 webauthn indexes in schema %s, got %d", schema, webAuthnIdxCount)
+	}
+
+	// Verify all 10 FK constraints exist in this schema.
+	var fkCount int64
+	if err := gormDB.Raw(
+		`SELECT COUNT(*) FROM pg_constraint c
+		 JOIN pg_namespace n ON n.oid = c.connamespace
+		 WHERE n.nspname = ? AND c.contype = 'f'`,
+		schema,
+	).Scan(&fkCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fkCount != 10 {
+		t.Fatalf("expected 10 foreign key constraints in schema %s, got %d", schema, fkCount)
+	}
+
+	// Verify ON DELETE CASCADE works from holdings -> holding_lots even with NOT VALID FK.
+	user := models.User{ID: uuid.New(), Username: "cascade_" + uuid.New().String()[:8]}
+	if err := gormDB.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	portfolio := models.Portfolio{ID: uuid.New(), UserID: user.ID, Name: "P1"}
+	if err := gormDB.Create(&portfolio).Error; err != nil {
+		t.Fatal(err)
+	}
+	holding := models.Holding{
+		ID: uuid.New(), UserID: user.ID, PortfolioID: portfolio.ID,
+		AssetId: "stocks", Symbol: "AAPL.US", Name: "Apple", Shares: decimal.NewFromInt(1),
+	}
+	if err := gormDB.Create(&holding).Error; err != nil {
+		t.Fatal(err)
+	}
+	lot := models.HoldingLot{ID: uuid.New(), HoldingID: holding.ID, Shares: decimal.NewFromInt(1)}
+	if err := gormDB.Create(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Delete(&holding).Error; err != nil {
+		t.Fatal(err)
+	}
+	var remainingLots int64
+	if err := gormDB.Model(&models.HoldingLot{}).Where("id = ?", lot.ID).Count(&remainingLots).Error; err != nil {
+		t.Fatal(err)
+	}
+	if remainingLots != 0 {
+		t.Fatalf("expected holding_lots row to cascade delete, found %d", remainingLots)
 	}
 }

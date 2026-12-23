@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"uuid"
 
@@ -16,7 +17,10 @@ import (
 
 type contextKey string
 
-const UserContextKey contextKey = "user"
+const (
+	UserContextKey        contextKey = "user"
+	PortfolioIDContextKey contextKey = "portfolioID"
+)
 
 type JWTClaims struct {
 	UserID   uuid.UUID `json:"userId"`
@@ -93,6 +97,42 @@ func AdminRequired() app.HandlerFunc {
 	}
 }
 
+// PortfolioOwned verifies that the authenticated user owns the portfolio referenced by :pid
+// and stores the parsed UUID on the request context.
+func PortfolioOwned(db *gorm.DB) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		user := GetUser(c)
+		if user == nil {
+			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
+			c.Abort()
+			return
+		}
+
+		portfolioID, err := uuid.Parse(c.Param("pid"))
+		if err != nil {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
+			c.Abort()
+			return
+		}
+
+		var count int64
+		if err := db.Model(&models.Portfolio{}).Where("id = ? AND user_id = ?", portfolioID, user.UserID).Count(&count).Error; err != nil {
+			slog.Error("failed to check portfolio ownership", "error", err)
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
+			c.Abort()
+			return
+		}
+		if count == 0 {
+			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+			c.Abort()
+			return
+		}
+
+		c.Set(string(PortfolioIDContextKey), portfolioID)
+		c.Next(ctx)
+	}
+}
+
 func GetUser(c *app.RequestContext) *JWTClaims {
 	claims, ok := c.Get(string(UserContextKey))
 	if !ok {
@@ -103,6 +143,18 @@ func GetUser(c *app.RequestContext) *JWTClaims {
 		return nil
 	}
 	return userClaims
+}
+
+func GetPortfolioID(c *app.RequestContext) (uuid.UUID, bool) {
+	val, ok := c.Get(string(PortfolioIDContextKey))
+	if !ok {
+		return uuid.Nil(), false
+	}
+	pid, ok := val.(uuid.UUID)
+	if !ok || pid == uuid.Nil() {
+		return uuid.Nil(), false
+	}
+	return pid, true
 }
 
 func extractToken(c *app.RequestContext) string {

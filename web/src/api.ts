@@ -104,8 +104,15 @@ export async function sellHolding(
   )
 }
 
-export async function fetchRecords(pid: string): Promise<PortfolioRecord[]> {
-  return request<PortfolioRecord[]>(`/api/portfolios/${pid}/records`)
+export async function fetchRecords(
+  pid: string,
+  options?: { limit?: number; offset?: number }
+): Promise<PortfolioRecord[]> {
+  const params = new URLSearchParams()
+  if (options?.limit !== undefined) params.set("limit", String(options.limit))
+  if (options?.offset !== undefined) params.set("offset", String(options.offset))
+  const qs = params.toString()
+  return request<PortfolioRecord[]>(`/api/portfolios/${pid}/records${qs ? "?" + qs : ""}`)
 }
 
 export async function createRecord(pid: string, currency?: string): Promise<PortfolioRecord> {
@@ -203,13 +210,22 @@ export async function convertCurrency(
   })
 }
 
+export async function fetchFundPrincipal(pid: string): Promise<import("./types").AvailableFund[]> {
+  return request<import("./types").AvailableFund[]>(`/api/portfolios/${pid}/funds/principal`)
+}
+
 export async function fetchFundTransactions(
   pid: string,
-  type?: string
+  type?: string,
+  options?: { limit?: number; offset?: number }
 ): Promise<import("./types").FundTransaction[]> {
-  const params = type ? `?type=${type}` : ""
+  const params = new URLSearchParams()
+  if (type) params.set("type", type)
+  if (options?.limit !== undefined) params.set("limit", String(options.limit))
+  if (options?.offset !== undefined) params.set("offset", String(options.offset))
+  const qs = params.toString()
   return request<import("./types").FundTransaction[]>(
-    `/api/portfolios/${pid}/fund-transactions${params}`
+    `/api/portfolios/${pid}/fund-transactions${qs ? "?" + qs : ""}`
   )
 }
 

@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
-	"portfolio-management/middleware"
 	"portfolio-management/models"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -88,37 +88,80 @@ func calcPrincipalByQuery(query *gorm.DB, userID uuid.UUID, targetCurrency strin
 	return total, nil
 }
 
+// GetFundPrincipal returns per-currency net external deposits (transfer_in - transfer_out)
+// aggregated directly in PostgreSQL so clients don't need to fetch all fund transactions.
+func GetFundPrincipal(db *gorm.DB) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		_, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
+			return
+		}
+
+		type currencyTotal struct {
+			Currency string          `gorm:"column:currency"`
+			Amount   decimal.Decimal `gorm:"column:amount"`
+		}
+		var rows []currencyTotal
+		err := db.Raw(`
+			SELECT currency,
+			       COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount
+			FROM fund_transactions
+			WHERE portfolio_id = ? AND type IN ('transfer_in', 'transfer_out')
+			GROUP BY currency
+			ORDER BY currency ASC
+		`, portfolioID).Scan(&rows).Error
+		if err != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+
+		result := make([]map[string]any, 0, len(rows))
+		for _, r := range rows {
+			if !r.Amount.IsZero() {
+				result = append(result, map[string]any{
+					"currency": r.Currency,
+					"amount":   r.Amount,
+				})
+			}
+		}
+		c.JSON(consts.StatusOK, result)
+	}
+}
+
 func ListFundTransactions(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
+		_, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "invalid portfolio id"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		limit, offset, ok := parsePagination(c)
+		if !ok {
 			return
 		}
 
-		query := db.Where("portfolio_id = ?", portfolioID)
+		query := db.Model(&models.FundTransaction{}).Where("portfolio_id = ?", portfolioID)
 		if txType := c.Query("type"); txType != "" {
 			query = query.Where("type = ?", txType)
 		}
 
+		var totalCount int64
+		if err := query.Session(&gorm.Session{}).Count(&totalCount).Error; err != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
+
+		findQuery := query.Order("created_at DESC")
+		if limit > 0 {
+			findQuery = findQuery.Limit(limit)
+		}
+		if offset > 0 {
+			findQuery = findQuery.Offset(offset)
+		}
+
 		var transactions []models.FundTransaction
-		if err := query.Order("created_at DESC").Find(&transactions).Error; err != nil {
+		if err := findQuery.Find(&transactions).Error; err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -131,25 +174,8 @@ func ListFundTransactions(db *gorm.DB) app.HandlerFunc {
 
 func TransferIn(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "invalid portfolio id"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -171,7 +197,7 @@ func TransferIn(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err := db.Transaction(func(tx *gorm.DB) error {
 			if err := addAvailableFund(tx, user.UserID, portfolioID, body.Currency, body.Amount); err != nil {
 				return err
 			}
@@ -186,12 +212,7 @@ func TransferIn(db *gorm.DB) app.HandlerFunc {
 			}).Error
 		})
 		if err != nil {
-			httpErr := &httpError{}
-			if errors.As(err, &httpErr) {
-				c.JSON(httpErr.status, map[string]string{"error": httpErr.msg})
-			} else {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			}
+			writeHTTPError(c, err)
 			return
 		}
 
@@ -201,25 +222,8 @@ func TransferIn(db *gorm.DB) app.HandlerFunc {
 
 func TransferOut(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "invalid portfolio id"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -241,7 +245,7 @@ func TransferOut(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err := db.Transaction(func(tx *gorm.DB) error {
 			if err := deductAvailableFund(tx, user.UserID, portfolioID, body.Currency, body.Amount); err != nil {
 				return err
 			}
@@ -256,13 +260,7 @@ func TransferOut(db *gorm.DB) app.HandlerFunc {
 			}).Error
 		})
 		if err != nil {
-			httpErr := &httpError{}
-			ok := errors.As(err, &httpErr)
-			if ok {
-				c.JSON(httpErr.status, map[string]string{"error": httpErr.msg})
-			} else {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			}
+			writeHTTPError(c, err)
 			return
 		}
 
@@ -272,25 +270,8 @@ func TransferOut(db *gorm.DB) app.HandlerFunc {
 
 func TransferBetween(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "invalid portfolio id"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -374,13 +355,7 @@ func TransferBetween(db *gorm.DB) app.HandlerFunc {
 			}).Error
 		})
 		if err != nil {
-			httpErr := &httpError{}
-			ok := errors.As(err, &httpErr)
-			if ok {
-				c.JSON(httpErr.status, map[string]string{"error": httpErr.msg})
-			} else {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			}
+			writeHTTPError(c, err)
 			return
 		}
 
@@ -390,25 +365,8 @@ func TransferBetween(db *gorm.DB) app.HandlerFunc {
 
 func ConvertCurrency(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "invalid portfolio id"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -449,7 +407,7 @@ func ConvertCurrency(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err := db.Transaction(func(tx *gorm.DB) error {
 			if err := lockAvailableFundsInOrder(tx, user.UserID, []fundLockKey{
 				{portfolioID: portfolioID, currency: body.FromCurrency},
 				{portfolioID: portfolioID, currency: body.ToCurrency},
@@ -475,13 +433,7 @@ func ConvertCurrency(db *gorm.DB) app.HandlerFunc {
 			}).Error
 		})
 		if err != nil {
-			httpErr := &httpError{}
-			ok := errors.As(err, &httpErr)
-			if ok {
-				c.JSON(httpErr.status, map[string]string{"error": httpErr.msg})
-			} else {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			}
+			writeHTTPError(c, err)
 			return
 		}
 

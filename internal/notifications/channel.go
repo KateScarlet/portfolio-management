@@ -1,6 +1,7 @@
 package notifications
 
 import (
+	"sync"
 	"time"
 	"uuid"
 
@@ -163,4 +164,48 @@ func ShouldSendSummary(db *gorm.DB, userID, portfolioID uuid.UUID, enabledKey, i
 		return !exists || now.Sub(lastTime) >= 7*24*time.Hour
 	}
 	return false
+}
+
+type cachedEntry[T any] struct {
+	client  T
+	credKey string
+}
+
+// ClientCache caches notification clients keyed by portfolio state key and credential signature.
+type ClientCache[K comparable, T any] struct {
+	mu      sync.RWMutex
+	entries map[K]cachedEntry[T]
+}
+
+// NewClientCache creates an empty ClientCache.
+func NewClientCache[K comparable, T any]() *ClientCache[K, T] {
+	return &ClientCache[K, T]{entries: make(map[K]cachedEntry[T])}
+}
+
+// GetOrCreate returns the cached client when credKey matches, otherwise calls build and caches the result.
+func (c *ClientCache[K, T]) GetOrCreate(key K, credKey string, build func() (T, error)) (T, error) {
+	c.mu.RLock()
+	entry, ok := c.entries[key]
+	c.mu.RUnlock()
+	if ok && entry.credKey == credKey {
+		return entry.client, nil
+	}
+
+	client, err := build()
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+
+	c.mu.Lock()
+	c.entries[key] = cachedEntry[T]{client: client, credKey: credKey}
+	c.mu.Unlock()
+	return client, nil
+}
+
+// Delete removes any cached client for key.
+func (c *ClientCache[K, T]) Delete(key K) {
+	c.mu.Lock()
+	delete(c.entries, key)
+	c.mu.Unlock()
 }

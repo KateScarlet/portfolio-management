@@ -5,14 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
-
-	"portfolio-management/models"
 
 	"github.com/spf13/viper"
 	"gorm.io/driver/postgres"
@@ -232,48 +229,8 @@ func initPostgres(dsn string) (*gorm.DB, error) {
 	sqlDB.SetMaxIdleConns(10)
 	sqlDB.SetConnMaxLifetime(5 * time.Minute)
 
-	if err := db.AutoMigrate(&models.Portfolio{}, &models.Holding{}, &models.HoldingLot{}, &models.PortfolioRecord{}, &models.Setting{}, &models.User{}, &models.WebAuthnCredential{}, &models.WebAuthnSession{}, &models.AvailableFund{}, &models.FundTransaction{}, &models.Account{}, &models.Dividend{}); err != nil {
+	if err := Migrate(db); err != nil {
 		return nil, err
-	}
-
-	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_portfolio_symbol_account ON holdings(portfolio_id, symbol, account_id) WHERE symbol != ''").Error; err != nil {
-		slog.Warn("failed to create index idx_holdings_portfolio_symbol_account", "error", err)
-	}
-	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_portfolio_name_asset_account ON holdings(portfolio_id, name, asset_id, account_id) WHERE symbol = ''").Error; err != nil {
-		slog.Warn("failed to create index idx_holdings_portfolio_name_asset_account", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_settings_user_id ON settings(user_id)").Error; err != nil {
-		slog.Warn("failed to create index idx_settings_user_id", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_settings_portfolio_id ON settings(portfolio_id)").Error; err != nil {
-		slog.Warn("failed to create index idx_settings_portfolio_id", "error", err)
-	}
-	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_sso ON users(sso_provider, sso_id) WHERE sso_provider != ''").Error; err != nil {
-		slog.Warn("failed to create index idx_users_sso", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_records_portfolio_ts ON portfolio_records(portfolio_id, timestamp DESC)").Error; err != nil {
-		slog.Warn("failed to create index idx_records_portfolio_ts", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_webauthn_sessions_expires ON webauthn_sessions(expires_at)").Error; err != nil {
-		slog.Warn("failed to create index idx_webauthn_sessions_expires", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_webauthn_creds_cred_id ON webauthn_credentials(credential_id)").Error; err != nil {
-		slog.Warn("failed to create index idx_webauthn_creds_cred_id", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_holdings_portfolio_asset ON holdings(portfolio_id, asset_id)").Error; err != nil {
-		slog.Warn("failed to create index idx_holdings_portfolio_asset", "error", err)
-	}
-	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_available_funds_unique ON available_funds(user_id, portfolio_id, currency)").Error; err != nil {
-		slog.Warn("failed to create index idx_available_funds_unique", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_fund_transactions_portfolio_ts ON fund_transactions(portfolio_id, created_at DESC)").Error; err != nil {
-		slog.Warn("failed to create index idx_fund_transactions_portfolio_ts", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_dividend_events_holding_date ON dividend_events(holding_id, payment_date DESC)").Error; err != nil {
-		slog.Warn("failed to create index idx_dividend_events_holding_date", "error", err)
-	}
-	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_holdings_account_id ON holdings(account_id)").Error; err != nil {
-		slog.Warn("failed to create index idx_holdings_account_id", "error", err)
 	}
 
 	return db, nil

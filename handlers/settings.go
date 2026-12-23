@@ -23,25 +23,8 @@ import (
 
 func ListSettings(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		_, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -60,25 +43,8 @@ func ListSettings(db *gorm.DB) app.HandlerFunc {
 
 func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -107,7 +73,7 @@ func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 			}
 		}
 
-		err = upsertSetting(db, ctx, key, body.Value, user.UserID, portfolioID)
+		err := upsertSetting(db, ctx, key, body.Value, user.UserID, portfolioID)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -135,25 +101,8 @@ func upsertSetting(db *gorm.DB, ctx context.Context, key, value string, userID, 
 
 func GetAvailableFunds(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -181,25 +130,8 @@ func GetAvailableFunds(db *gorm.DB) app.HandlerFunc {
 
 func BatchUpdateSettings(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		user := middleware.GetUser(c)
-		if user == nil {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
-			return
-		}
-
-		portfolioID, err := uuid.Parse(c.Param("pid"))
-		if err != nil {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
-			return
-		}
-		owns, err := userOwnsPortfolio(db, user.UserID, portfolioID)
-		if err != nil {
-			slog.Error("failed to check portfolio ownership", "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
-			return
-		}
-		if !owns {
-			c.JSON(consts.StatusForbidden, map[string]string{"error": "无权访问此组合"})
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
 			return
 		}
 
@@ -234,7 +166,7 @@ func BatchUpdateSettings(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFu
 			}
 		}
 
-		err = db.Transaction(func(tx *gorm.DB) error {
+		err := db.Transaction(func(tx *gorm.DB) error {
 			for key, value := range body {
 				if err := upsertSetting(tx, ctx, key, value, user.UserID, portfolioID); err != nil {
 					return err

@@ -1,0 +1,541 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+	"uuid"
+
+	"portfolio-management/internal/marketsource"
+	"portfolio-management/models"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type CreateHoldingInput struct {
+	models.Holding
+}
+
+func CreateHolding(db *gorm.DB) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
+			return
+		}
+
+		var input CreateHoldingInput
+		if err := c.BindJSON(&input); err != nil {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		if input.Symbol != "" && input.Market != "" {
+			input.Symbol = marketsource.NormalizeSymbol(input.Symbol, input.Market)
+		}
+
+		if input.AssetId == "" {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "assetId 不能为空"})
+			return
+		}
+		validAssets := map[string]bool{"stocks": true, "bonds": true, "cash": true, "commodities": true}
+		if !validAssets[input.AssetId] {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 assetId"})
+			return
+		}
+		if input.Shares.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "股数不能为负数"})
+			return
+		}
+		if input.Cost.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "成本不能为负数"})
+			return
+		}
+		if input.CostPrice.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "成本价不能为负数"})
+			return
+		}
+		if input.Fee.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "手续费不能为负数"})
+			return
+		}
+		if input.Price.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "价格不能为负数"})
+			return
+		}
+		if input.Value.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "市值不能为负数"})
+			return
+		}
+		input.TotalDividends = decimal.Zero
+
+		isRegisterOnly := input.Shares.IsZero() && input.Cost.IsZero()
+		if isRegisterOnly && (input.Value.IsPositive() || input.Fee.IsPositive()) {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "仅登记资产时市值和手续费必须为 0"})
+			return
+		}
+
+		var created bool
+		var result models.Holding
+		var resultLots []models.HoldingLot
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if input.AccountID == uuid.Nil() {
+				var defaultAccount models.Account
+				if err := tx.Where("user_id = ? AND is_default = ?", user.UserID, true).First(&defaultAccount).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return &httpError{status: consts.StatusBadRequest, msg: "默认账户不存在"}
+					}
+					return err
+				}
+				input.AccountID = defaultAccount.ID
+			}
+			if err := validateAccountOwnership(tx, user.UserID, input.AccountID); err != nil {
+				return err
+			}
+
+			var existing models.Holding
+			var res *gorm.DB
+			if input.Symbol != "" {
+				res = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("portfolio_id = ? AND symbol = ? AND account_id = ? AND symbol != ''", portfolioID, input.Symbol, input.AccountID).
+					First(&existing)
+			} else {
+				res = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("portfolio_id = ? AND name = ? AND asset_id = ? AND account_id = ? AND symbol = ''", portfolioID, input.Name, input.AssetId, input.AccountID).
+					First(&existing)
+			}
+
+			if res.Error == nil {
+				if isRegisterOnly {
+					return &httpError{status: consts.StatusBadRequest, msg: "该资产已存在"}
+				}
+				inputCurrency := input.Currency
+				if inputCurrency == "" {
+					inputCurrency = "CNY"
+				}
+				existingCurrency := existing.Currency
+				if existingCurrency == "" {
+					existingCurrency = "CNY"
+				}
+				if inputCurrency != existingCurrency {
+					return &httpError{
+						status: consts.StatusBadRequest,
+						msg:    fmt.Sprintf("该资产已存在且计价币种为 %s，不能使用 %s 合并", existingCurrency, inputCurrency),
+					}
+				}
+				if existing.Symbol != "" && input.Market != "" && existing.Market != "" && input.Market != existing.Market {
+					return &httpError{
+						status: consts.StatusBadRequest,
+						msg:    fmt.Sprintf("该资产已存在且所属市场为 %s，不能与 %s 合并", existing.Market, input.Market),
+					}
+				}
+				// Load existing lots and append new lot without replacing historical rows
+				existingLots, err := models.LoadLots(tx, existing.ID)
+				if err != nil {
+					return err
+				}
+				newLot := models.HoldingLot{
+					ID:         uuid.New(),
+					HoldingID:  existing.ID,
+					Date:       input.Date,
+					Shares:     input.Shares,
+					CostPrice:  input.CostPrice,
+					Cost:       input.Cost,
+					ValueAdded: input.Value,
+					Fee:        input.Fee,
+				}
+				if newLot.Date.IsZero() {
+					newLot.Date = time.Now()
+				}
+				existingLots = append(existingLots, newLot)
+				if existing.Symbol != "" && input.Price.IsPositive() {
+					existing.Price = input.Price
+				}
+				models.RecalcFromLots(&existing, existingLots)
+				created = false
+				result = existing
+				if err := tx.Save(&existing).Error; err != nil {
+					return err
+				}
+				if err := models.CreateLot(tx, &newLot); err != nil {
+					return err
+				}
+				resultLots = existingLots
+			} else {
+				if !errors.Is(res.Error, gorm.ErrRecordNotFound) {
+					return res.Error
+				}
+
+				input.ID = uuid.New()
+				input.UserID = user.UserID
+				input.PortfolioID = portfolioID
+				created = true
+				result = input.Holding
+				if err := tx.Create(&input.Holding).Error; err != nil {
+					return err
+				}
+				if !isRegisterOnly {
+					newLot := models.HoldingLot{
+						ID:         uuid.New(),
+						HoldingID:  input.ID,
+						Date:       input.Date,
+						Shares:     input.Shares,
+						CostPrice:  input.CostPrice,
+						Cost:       input.Cost,
+						ValueAdded: input.Value,
+						Fee:        input.Fee,
+					}
+					if newLot.Date.IsZero() {
+						newLot.Date = time.Now()
+					}
+					if err := models.CreateLot(tx, &newLot); err != nil {
+						return err
+					}
+					resultLots = []models.HoldingLot{newLot}
+					models.RecalcFromLots(&result, resultLots)
+					if err := tx.Save(&result).Error; err != nil {
+						return err
+					}
+				} else {
+					resultLots = nil
+				}
+			}
+
+			if !isRegisterOnly {
+				addedCost := input.Cost.Add(input.Fee)
+				if addedCost.IsPositive() {
+					holdingCurrency := result.Currency
+					if holdingCurrency == "" {
+						holdingCurrency = "CNY"
+					}
+
+					if err := deductAvailableFund(tx, user.UserID, portfolioID, holdingCurrency, addedCost); err != nil {
+						return err
+					}
+
+					if err := tx.Create(&models.FundTransaction{
+						ID:          uuid.New(),
+						UserID:      user.UserID,
+						PortfolioID: portfolioID,
+						Type:        "buy",
+						Amount:      addedCost,
+						Currency:    holdingCurrency,
+						HoldingID:   &result.ID,
+					}).Error; err != nil {
+						return err
+					}
+				}
+			}
+
+			return nil
+		})
+		if err != nil {
+			writeHTTPError(c, err)
+			return
+		}
+		if created {
+			c.JSON(consts.StatusCreated, HoldingResponse{Holding: result, Lots: resultLots})
+		} else {
+			c.JSON(consts.StatusOK, HoldingResponse{Holding: result, Lots: resultLots})
+		}
+	}
+}
+
+func UpdateHolding(db *gorm.DB) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
+			return
+		}
+
+		holdingID, err := uuid.Parse(c.Param("id"))
+		if err != nil {
+			c.JSON(consts.StatusNotFound, map[string]string{"error": "持仓不存在"})
+			return
+		}
+		var updates map[string]any
+		if err := c.BindJSON(&updates); err != nil {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if _, ok := updates["lots"]; ok {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不能批量替换交易记录，请使用交易记录专用接口"})
+			return
+		}
+		if _, ok := updates["assetId"]; ok {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不能修改 assetId"})
+			return
+		}
+
+		allowedFields := map[string]bool{
+			"name": true, "symbol": true, "market": true, "price": true,
+			"date": true, "value": true, "accountId": true,
+		}
+		safeUpdates := make(map[string]any)
+		for k, v := range updates {
+			if allowedFields[k] {
+				safeUpdates[k] = v
+			}
+		}
+
+		if len(safeUpdates) == 0 {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "没有可更新的字段"})
+			return
+		}
+
+		var targetAccountID uuid.UUID
+		if accountRaw, ok := safeUpdates["accountId"]; ok {
+			accountID, err := uuid.Parse(fmt.Sprint(accountRaw))
+			if err != nil || accountID == uuid.Nil() {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的账户ID"})
+				return
+			}
+			targetAccountID = accountID
+			safeUpdates["accountId"] = accountID
+		}
+
+		var hasNewPrice bool
+		var newPrice decimal.Decimal
+		if priceRaw, ok := safeUpdates["price"]; ok {
+			parsed, parseErr := parseDecimalAny(priceRaw)
+			if parseErr != nil || parsed.IsNegative() {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的价格格式"})
+				return
+			}
+			hasNewPrice = true
+			newPrice = parsed
+			safeUpdates["price"] = newPrice
+		}
+
+		var hasNewValue bool
+		var newVal decimal.Decimal
+		if valueRaw, ok := safeUpdates["value"]; ok {
+			parsed, parseErr := parseDecimalAny(valueRaw)
+			if parseErr != nil || parsed.IsNegative() {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的数值格式"})
+				return
+			}
+			hasNewValue = true
+			newVal = parsed
+			safeUpdates["value"] = newVal
+		}
+
+		var holding models.Holding
+		var lots []models.HoldingLot
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).
+				First(&holding, "id = ?", holdingID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return &httpError{status: consts.StatusNotFound, msg: "持仓不存在"}
+				}
+				return err
+			}
+
+			effectiveSymbol := holding.Symbol
+			if symRaw, ok := safeUpdates["symbol"]; ok {
+				effectiveSymbol = fmt.Sprint(symRaw)
+			}
+			effectiveMarket := holding.Market
+			if marketRaw, ok := safeUpdates["market"]; ok {
+				effectiveMarket = fmt.Sprint(marketRaw)
+			}
+			if effectiveSymbol != "" && effectiveMarket != "" {
+				normalized := marketsource.NormalizeSymbol(effectiveSymbol, effectiveMarket)
+				_, hasSym := safeUpdates["symbol"]
+				_, hasMkt := safeUpdates["market"]
+				if hasSym || hasMkt || normalized != holding.Symbol {
+					safeUpdates["symbol"] = normalized
+				}
+				effectiveSymbol = normalized
+			}
+
+			if hasNewValue && effectiveSymbol != "" {
+				return &httpError{status: consts.StatusBadRequest, msg: "不能直接更新股票类持仓的价值"}
+			}
+
+			if targetAccountID != uuid.Nil() {
+				if err := validateAccountOwnership(tx, user.UserID, targetAccountID); err != nil {
+					return err
+				}
+			}
+
+			if hasNewPrice && effectiveSymbol != "" {
+				safeUpdates["value"] = holding.Shares.Mul(newPrice)
+			}
+
+			if hasNewValue && effectiveSymbol == "" {
+				loadedLots, err := models.LoadLots(tx, holding.ID)
+				if err != nil {
+					return err
+				}
+				if !newVal.Equal(holding.Value) && len(loadedLots) > 0 {
+					diff := newVal.Sub(holding.Value)
+					lastBuyIdx := -1
+					for i, lot := range slices.Backward(loadedLots) {
+						if lot.Type != "sell" {
+							lastBuyIdx = i
+							break
+						}
+					}
+					if lastBuyIdx < 0 {
+						return &httpError{status: consts.StatusBadRequest, msg: "没有买入记录，无法更新价值"}
+					}
+					loadedLots[lastBuyIdx].ValueAdded = loadedLots[lastBuyIdx].ValueAdded.Add(diff)
+					models.RecalcFromLots(&holding, loadedLots)
+					if err := tx.Model(&holding).Updates(map[string]any{
+						"shares":     holding.Shares,
+						"value":      holding.Value,
+						"cost":       holding.Cost,
+						"cost_price": holding.CostPrice,
+					}).Error; err != nil {
+						return err
+					}
+					if err := models.ReplaceLots(tx, holding.ID, loadedLots); err != nil {
+						return err
+					}
+					delete(safeUpdates, "value")
+				}
+			}
+
+			if len(safeUpdates) > 0 {
+				if err := tx.Model(&holding).Updates(safeUpdates).Error; err != nil {
+					if errors.Is(err, gorm.ErrDuplicatedKey) {
+						return &httpError{status: consts.StatusConflict, msg: "目标账户中已存在相同的持仓"}
+					}
+					if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+						return &httpError{status: consts.StatusConflict, msg: "目标账户中已存在相同的持仓"}
+					}
+					return err
+				}
+			}
+
+			if err := tx.Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).First(&holding, "id = ?", holdingID).Error; err != nil {
+				return err
+			}
+			loadedLots, err := models.LoadLots(tx, holding.ID)
+			if err != nil {
+				return err
+			}
+			lots = loadedLots
+			return nil
+		})
+		if err != nil {
+			writeHTTPError(c, err)
+			return
+		}
+
+		c.JSON(consts.StatusOK, HoldingResponse{Holding: holding, Lots: lots})
+	}
+}
+
+func DeleteHolding(db *gorm.DB) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		user, portfolioID, ok := requirePortfolioAccess(db, c)
+		if !ok {
+			return
+		}
+
+		holdingID, err := uuid.Parse(c.Param("id"))
+		if err != nil {
+			c.JSON(consts.StatusNotFound, map[string]string{"error": "Holding not found"})
+			return
+		}
+
+		err = db.Transaction(func(tx *gorm.DB) error {
+			var holding models.Holding
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).
+				First(&holding, "id = ?", holdingID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return &httpError{status: consts.StatusNotFound, msg: "Holding not found"}
+				}
+				return err
+			}
+
+			// Holding.Cost is the remaining net cash invested. Reversing a
+			// holding therefore returns a positive balance or reclaims a
+			// negative balance already recovered through sales/dividends.
+			refundAmount := holding.Cost
+			if refundAmount.IsPositive() {
+				currency := holding.Currency
+				if currency == "" {
+					currency = "CNY"
+				}
+				if err := addAvailableFund(tx, user.UserID, portfolioID, currency, refundAmount); err != nil {
+					return err
+				}
+				if err := tx.Create(&models.FundTransaction{
+					ID:          uuid.New(),
+					UserID:      user.UserID,
+					PortfolioID: portfolioID,
+					Type:        "delete_refund",
+					Amount:      refundAmount,
+					Currency:    currency,
+					HoldingID:   &holding.ID,
+					Note:        "删除持仓退回净投入",
+				}).Error; err != nil {
+					return err
+				}
+			} else if refundAmount.IsNegative() {
+				currency := holding.Currency
+				if currency == "" {
+					currency = "CNY"
+				}
+				if err := deductAvailableFund(tx, user.UserID, portfolioID, currency, refundAmount.Abs()); err != nil {
+					return err
+				}
+				if err := tx.Create(&models.FundTransaction{
+					ID:          uuid.New(),
+					UserID:      user.UserID,
+					PortfolioID: portfolioID,
+					Type:        "delete_deduct",
+					Amount:      refundAmount.Abs(),
+					Currency:    currency,
+					HoldingID:   &holding.ID,
+					Note:        "删除持仓扣回已回收资金",
+				}).Error; err != nil {
+					return err
+				}
+			}
+
+			var dividends []models.Dividend
+			if err := tx.Where("holding_id = ? AND user_id = ?", holding.ID, user.UserID).Find(&dividends).Error; err != nil {
+				return err
+			}
+			for i := range dividends {
+				if err := tx.Where("id = ? AND user_id = ?", dividends[i].FundTxID, user.UserID).Delete(&models.FundTransaction{}).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("holding_id = ? AND user_id = ?", holding.ID, user.UserID).Delete(&models.Dividend{}).Error; err != nil {
+				return err
+			}
+
+			if err := models.DeleteLotsByHoldingID(tx, holding.ID); err != nil {
+				return err
+			}
+
+			delRes := tx.Delete(&holding)
+			if delRes.Error != nil {
+				return delRes.Error
+			}
+			if delRes.RowsAffected == 0 {
+				return &httpError{status: consts.StatusNotFound, msg: "Holding not found"}
+			}
+
+			return nil
+		})
+		if err != nil {
+			writeHTTPError(c, err)
+			return
+		}
+		c.JSON(consts.StatusOK, map[string]bool{"success": true})
+	}
+}
