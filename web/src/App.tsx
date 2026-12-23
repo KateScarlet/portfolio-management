@@ -157,6 +157,8 @@ export default function App() {
       : null
   const [availableFunds, setAvailableFunds] = useState<AvailableFund[]>([])
   const [fundPrincipal, setFundPrincipal] = useState<AvailableFund[]>([])
+  const [holdingsAssetFilter, setHoldingsAssetFilter] = useState<AssetId | "all">("all")
+  const holdingsSectionRef = useRef<HTMLDivElement>(null)
 
   const {
     holdings,
@@ -874,6 +876,8 @@ export default function App() {
               onAddHolding={handleAddHolding}
               onRefreshAvailableFunds={handleRefreshAvailableFunds}
               onHoldingsChange={refetchHoldings}
+              displayCurrency={settings.displayCurrency}
+              exchangeRates={exchangeRates}
             />
           </div>
         ) : (
@@ -911,6 +915,16 @@ export default function App() {
                     commodities: settings.targetCommodities,
                   }}
                   displayCurrency={settings.displayCurrency}
+                  holdings={holdings}
+                  availableFundsTotal={totalFundsDisplay.toString()}
+                  exchangeRates={exchangeRates}
+                  onInspectAsset={(assetId) => {
+                    setHoldingsAssetFilter(assetId)
+                    holdingsSectionRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "start",
+                    })
+                  }}
                 />
               </div>
             </div>
@@ -932,21 +946,26 @@ export default function App() {
                         : `每月${settings.snapshotDayOfMonth >= 31 ? "月末" : `${settings.snapshotDayOfMonth}日`} ${settings.snapshotTime}`
                 }
               />
-              <HoldingsManager
-                portfolioId={currentPortfolio.id}
-                holdings={holdings}
-                setHoldings={setHoldings}
-                total={total.toString()}
-                onAddHolding={handleAddHolding}
-                onUpdateHolding={updateHolding}
-                onRemoveHolding={handleRemoveHolding}
-                onSaveRecord={saveRecord}
-                colorScheme={settings.colorScheme}
-                displayCurrency={settings.displayCurrency}
-                onRefreshAvailableFunds={handleRefreshAvailableFunds}
-                onSyncComplete={handleSyncComplete}
-                accounts={accounts}
-              />
+              <div ref={holdingsSectionRef}>
+                <HoldingsManager
+                  portfolioId={currentPortfolio.id}
+                  holdings={holdings}
+                  setHoldings={setHoldings}
+                  total={total.toString()}
+                  onAddHolding={handleAddHolding}
+                  onUpdateHolding={updateHolding}
+                  onRemoveHolding={handleRemoveHolding}
+                  onSaveRecord={saveRecord}
+                  colorScheme={settings.colorScheme}
+                  displayCurrency={settings.displayCurrency}
+                  onRefreshAvailableFunds={handleRefreshAvailableFunds}
+                  onSyncComplete={handleSyncComplete}
+                  accounts={accounts}
+                  exchangeRates={exchangeRates}
+                  assetFilter={holdingsAssetFilter}
+                  onAssetFilterChange={setHoldingsAssetFilter}
+                />
+              </div>
               <HistoryPanel
                 history={history}
                 onDeleteRecord={deleteRecord}

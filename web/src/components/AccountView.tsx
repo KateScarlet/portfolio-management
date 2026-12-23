@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
 import React from "react"
 import Decimal from "decimal.js"
 import { ChevronDown, ChevronRight, LoaderCircle, Plus, X } from "lucide-react"
@@ -26,6 +26,15 @@ import BuyModal from "./BuyModal"
 import SellModal from "./SellModal"
 import ConfirmDialog from "./ConfirmDialog"
 import AssetIcon from "./AssetIcon"
+import HoldingsToolbar from "./holdings/HoldingsToolbar"
+import {
+  DEFAULT_HOLDINGS_FILTER,
+  HoldingsFilterState,
+  extractHoldingsFilterOptions,
+  filterAndSortHoldings,
+  hasActiveHoldingsFilter,
+  summarizeHoldings,
+} from "./holdings/query"
 import { useToast } from "./toast-context"
 import {
   ACTION_PILL,
@@ -52,6 +61,8 @@ interface Props {
   onAddHolding: (holding: Omit<Holding, "id">) => Promise<void>
   onRefreshAvailableFunds: () => Promise<void>
   onHoldingsChange?: () => Promise<void>
+  displayCurrency?: string
+  exchangeRates?: Record<string, string>
 }
 
 export default function AccountView({
@@ -63,10 +74,13 @@ export default function AccountView({
   onAddHolding,
   onRefreshAvailableFunds,
   onHoldingsChange,
+  displayCurrency = "CNY",
+  exchangeRates = {},
 }: Props) {
   const { showToast } = useToast()
   const isDesktop = useMediaQuery("(min-width: 768px)")
   const [holdings, setHoldings] = useState<HoldingWithAccount[] | null>(null)
+  const [filter, setFilter] = useState<HoldingsFilterState>(DEFAULT_HOLDINGS_FILTER)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [isAdding, setIsAdding] = useState(false)
   const [buyingHolding, setBuyingHolding] = useState<HoldingWithAccount | null>(null)
@@ -125,15 +139,44 @@ export default function AccountView({
     await onHoldingsChange?.()
   }, [loadHoldings, onRefreshAvailableFunds, onHoldingsChange])
 
+  const handleFilterChange = useCallback((patch: Partial<HoldingsFilterState>) => {
+    setFilter((prev) => ({ ...prev, ...patch }))
+  }, [])
+
+  const handleResetFilter = useCallback(() => {
+    setFilter(DEFAULT_HOLDINGS_FILTER)
+  }, [])
+
+  const filterOptions = useMemo(
+    () => extractHoldingsFilterOptions(holdings || [], accounts),
+    [holdings, accounts]
+  )
+  const effectiveFilter = useMemo<HoldingsFilterState>(
+    () => ({
+      ...filter,
+      currency: filterOptions.currencies.includes(filter.currency) ? filter.currency : "all",
+    }),
+    [filter, filterOptions.currencies]
+  )
+  const filteredHoldings = useMemo(
+    () => filterAndSortHoldings(holdings || [], effectiveFilter, displayCurrency, exchangeRates),
+    [holdings, effectiveFilter, displayCurrency, exchangeRates]
+  )
+  const filteredSummary = useMemo(
+    () => summarizeHoldings(filteredHoldings, displayCurrency, exchangeRates),
+    [filteredHoldings, displayCurrency, exchangeRates]
+  )
+  const isFiltered = hasActiveHoldingsFilter(effectiveFilter)
+
   // Group holdings by account when viewing all accounts
-  const showGrouped = !selectedAccount && holdings && holdings.length > 0
+  const showGrouped = !selectedAccount && filteredHoldings.length > 0
   const accountGroups = showGrouped
     ? (() => {
         const groups = new Map<
           string,
           { key: string; accountName: string; holdings: HoldingWithAccount[] }
         >()
-        for (const h of holdings) {
+        for (const h of filteredHoldings) {
           const key = h.accountId || "unassigned"
           const accountName = h.accountName || "未分配"
           const group = groups.get(key)
@@ -526,7 +569,11 @@ export default function AccountView({
           <div className="flex items-center gap-2.5">
             <h3 className={SECTION_TITLE_CLASS}>持仓明细</h3>
             {holdings && holdings.length > 0 && (
-              <span className={BADGE_NEUTRAL}>{holdings.length} 项</span>
+              <span className={BADGE_NEUTRAL}>
+                {isFiltered
+                  ? `${filteredHoldings.length}/${holdings.length} 项`
+                  : `${holdings.length} 项`}
+              </span>
             )}
           </div>
           <button
@@ -545,6 +592,25 @@ export default function AccountView({
             onClose={() => setIsAdding(false)}
             accounts={accounts}
             accountId={selectedAccount?.id}
+          />
+        )}
+
+        {holdings && holdings.length > 0 && (
+          <HoldingsToolbar
+            filter={effectiveFilter}
+            onChange={handleFilterChange}
+            onReset={handleResetFilter}
+            totalCount={holdings.length}
+            filteredCount={filteredHoldings.length}
+            currencies={filterOptions.currencies}
+            accountOptions={filterOptions.accountOptions}
+            assetCounts={filterOptions.assetCounts}
+            showAccountFilter={false}
+            displayCurrency={displayCurrency}
+            filteredSummary={{
+              totalDisplay: filteredSummary.totalDisplay.toString(),
+              allRatesAvailable: filteredSummary.allRatesAvailable,
+            }}
           />
         )}
 
@@ -575,6 +641,19 @@ export default function AccountView({
                       暂无持仓数据，点击“录入资产”开始
                     </td>
                   </tr>
+                ) : filteredHoldings.length === 0 ? (
+                  <tr>
+                    <td colSpan={colSpan} className="px-6 py-14 text-center text-sm text-[#9AA2B1]">
+                      <p>没有符合筛选条件的持仓</p>
+                      <button
+                        type="button"
+                        onClick={handleResetFilter}
+                        className={cn(BTN_SECONDARY, "mt-3 h-8 px-3 text-xs")}
+                      >
+                        重置筛选
+                      </button>
+                    </td>
+                  </tr>
                 ) : showGrouped ? (
                   accountGroups.map((group) => (
                     <React.Fragment key={group.key}>
@@ -595,7 +674,7 @@ export default function AccountView({
                     </React.Fragment>
                   ))
                 ) : (
-                  holdings.map((h) => renderHoldingRow(h))
+                  filteredHoldings.map((h) => renderHoldingRow(h))
                 )}
               </tbody>
             </table>
@@ -605,6 +684,17 @@ export default function AccountView({
             {holdings.length === 0 ? (
               <div className="px-4 py-12 text-center text-sm text-[#9AA2B1]">
                 暂无持仓数据，点击“录入资产”开始
+              </div>
+            ) : filteredHoldings.length === 0 ? (
+              <div className="px-4 py-12 text-center text-sm text-[#9AA2B1]">
+                <p>没有符合筛选条件的持仓</p>
+                <button
+                  type="button"
+                  onClick={handleResetFilter}
+                  className={cn(BTN_SECONDARY, "mt-3 h-8 px-3 text-xs")}
+                >
+                  重置筛选
+                </button>
               </div>
             ) : showGrouped ? (
               accountGroups.map((group) => (
@@ -621,7 +711,7 @@ export default function AccountView({
                 </div>
               ))
             ) : (
-              holdings.map((h) => renderHoldingCard(h))
+              filteredHoldings.map((h) => renderHoldingCard(h))
             )}
           </div>
         )}

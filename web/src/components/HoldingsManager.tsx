@@ -1,7 +1,18 @@
-import React, { useState, useCallback, useEffect } from "react"
-import { BookmarkPlus, ChevronDown, ChevronRight, Plus, RefreshCw, X } from "lucide-react"
+import React, { useState, useCallback, useEffect, useMemo } from "react"
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  BookmarkPlus,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  RefreshCw,
+  X,
+} from "lucide-react"
 import {
   Account,
+  AssetId,
   ASSET_DEFINITIONS,
   Dividend,
   Holding,
@@ -30,6 +41,17 @@ import { useMediaQuery } from "../hooks/useMediaQuery"
 import HoldingExpandedDetail, {
   HoldingExpandedDetailContent,
 } from "./holdings/HoldingExpandedDetail"
+import HoldingsToolbar from "./holdings/HoldingsToolbar"
+import {
+  DEFAULT_HOLDINGS_FILTER,
+  HoldingsFilterState,
+  HoldingsSortField,
+  computeHoldingMetrics,
+  extractHoldingsFilterOptions,
+  filterAndSortHoldings,
+  hasActiveHoldingsFilter,
+  summarizeHoldings,
+} from "./holdings/query"
 import { LotGroup, getHoldingIds, parseNonNegativeDecimal } from "./holdings/utils"
 import {
   ACTION_PILL,
@@ -61,13 +83,16 @@ interface HoldingsManagerProps {
   onRefreshAvailableFunds: () => Promise<void>
   onSyncComplete: (status: { lastSyncAt: string; lastSyncErr?: string; syncing: boolean }) => void
   accounts?: Account[]
+  exchangeRates?: Record<string, string>
+  assetFilter?: AssetId | "all"
+  onAssetFilterChange?: (next: AssetId | "all") => void
 }
 
 export default function HoldingsManager({
   portfolioId,
   holdings,
   setHoldings,
-  total: _total,
+  total,
   onAddHolding,
   onUpdateHolding,
   onRemoveHolding,
@@ -77,9 +102,13 @@ export default function HoldingsManager({
   onRefreshAvailableFunds,
   onSyncComplete,
   accounts = [],
+  exchangeRates = {},
+  assetFilter,
+  onAssetFilterChange,
 }: HoldingsManagerProps) {
   const { showToast } = useToast()
   const isDesktop = useMediaQuery("(min-width: 768px)")
+  const [filter, setFilter] = useState<HoldingsFilterState>(DEFAULT_HOLDINGS_FILTER)
   const [isAdding, setIsAdding] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -238,6 +267,98 @@ export default function HoldingsManager({
     setEditingLotId(null)
   }, [])
 
+  const filterOptions = useMemo(
+    () => extractHoldingsFilterOptions(holdings, accounts),
+    [holdings, accounts]
+  )
+  const effectiveFilter = useMemo<HoldingsFilterState>(
+    () => ({
+      ...filter,
+      assetId: assetFilter ?? filter.assetId,
+      currency: filterOptions.currencies.includes(filter.currency) ? filter.currency : "all",
+      accountId: filterOptions.accountOptions.some((a) => a.id === filter.accountId)
+        ? filter.accountId
+        : "all",
+    }),
+    [filter, assetFilter, filterOptions.currencies, filterOptions.accountOptions]
+  )
+  const filteredHoldings = useMemo(
+    () => filterAndSortHoldings(holdings, effectiveFilter, displayCurrency, exchangeRates),
+    [holdings, effectiveFilter, displayCurrency, exchangeRates]
+  )
+  const filteredSummary = useMemo(
+    () => summarizeHoldings(filteredHoldings, displayCurrency, exchangeRates),
+    [filteredHoldings, displayCurrency, exchangeRates]
+  )
+  const isFiltered = hasActiveHoldingsFilter(effectiveFilter)
+  const portfolioTotalD = useMemo(() => toDecimal(total), [total])
+
+  const handleFilterChange = useCallback(
+    (patch: Partial<HoldingsFilterState>) => {
+      if (patch.assetId !== undefined && onAssetFilterChange) {
+        onAssetFilterChange(patch.assetId)
+      }
+      setFilter((prev) => ({ ...prev, ...patch }))
+    },
+    [onAssetFilterChange]
+  )
+
+  const handleResetFilter = useCallback(() => {
+    if (onAssetFilterChange) {
+      onAssetFilterChange("all")
+    }
+    setFilter(DEFAULT_HOLDINGS_FILTER)
+  }, [onAssetFilterChange])
+
+  const handleHeaderSort = useCallback((field: HoldingsSortField) => {
+    setFilter((prev) => {
+      if (prev.sortBy !== field) {
+        return {
+          ...prev,
+          sortBy: field,
+          sortDir: field === "name" || field === "assetId" ? "asc" : "desc",
+        }
+      }
+      if (prev.sortDir === "desc") {
+        return { ...prev, sortDir: "asc" }
+      }
+      return { ...prev, sortBy: "default", sortDir: "desc" }
+    })
+  }, [])
+
+  const renderSortHeader = (field: HoldingsSortField, label: string, alignRight = false) => {
+    const active = effectiveFilter.sortBy === field
+    const ariaSort: "ascending" | "descending" | "none" = active
+      ? effectiveFilter.sortDir === "asc"
+        ? "ascending"
+        : "descending"
+      : "none"
+    return (
+      <th className={cn("px-6 py-3", alignRight && "text-right")} aria-sort={ariaSort}>
+        <button
+          type="button"
+          onClick={() => handleHeaderSort(field)}
+          className={cn(
+            "inline-flex items-center gap-1 whitespace-nowrap font-semibold transition-colors hover:text-[#14161A]",
+            alignRight && "flex-row-reverse",
+            active && "text-[#14161A]"
+          )}
+        >
+          <span>{label}</span>
+          {active ? (
+            effectiveFilter.sortDir === "asc" ? (
+              <ArrowUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <ArrowDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+            )
+          ) : (
+            <ArrowUpDown className="h-3 w-3 shrink-0 opacity-35" aria-hidden="true" />
+          )}
+        </button>
+      </th>
+    )
+  }
+
   // Pre-compute lot groups for each holding (for merged view)
   const lotGroupsByHolding = new Map<string, LotGroup[]>()
   for (const h of holdings) {
@@ -340,7 +461,13 @@ export default function HoldingsManager({
       <div className={cn(CARD_HEADER_CLASS, "flex-wrap")}>
         <div className="flex items-center gap-2.5">
           <h3 className={SECTION_TITLE_CLASS}>资产明细</h3>
-          {holdings.length > 0 && <span className={BADGE_NEUTRAL}>{holdings.length} 项</span>}
+          {holdings.length > 0 && (
+            <span className={BADGE_NEUTRAL}>
+              {isFiltered
+                ? `${filteredHoldings.length}/${holdings.length} 项`
+                : `${holdings.length} 项`}
+            </span>
+          )}
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
           <button
@@ -394,17 +521,36 @@ export default function HoldingsManager({
         />
       )}
 
+      {holdings.length > 0 && (
+        <HoldingsToolbar
+          filter={effectiveFilter}
+          onChange={handleFilterChange}
+          onReset={handleResetFilter}
+          totalCount={holdings.length}
+          filteredCount={filteredHoldings.length}
+          currencies={filterOptions.currencies}
+          accountOptions={filterOptions.accountOptions}
+          assetCounts={filterOptions.assetCounts}
+          showAccountFilter={true}
+          displayCurrency={displayCurrency}
+          filteredSummary={{
+            totalDisplay: filteredSummary.totalDisplay.toString(),
+            allRatesAvailable: filteredSummary.allRatesAvailable,
+          }}
+        />
+      )}
+
       {isDesktop ? (
         <div className="grow overflow-x-auto">
           <table className="w-full text-left">
             <thead className={TABLE_HEAD_CLASS}>
               <tr>
-                <th className="px-6 py-3">资产大类</th>
-                <th className="px-6 py-3">代码/名称</th>
+                {renderSortHeader("assetId", "资产大类")}
+                {renderSortHeader("name", "代码/名称")}
                 <th className="px-6 py-3 text-right">净值 & 份额</th>
-                <th className="px-6 py-3 text-right">净投入</th>
-                <th className="px-6 py-3 text-right">盈亏</th>
-                <th className="px-6 py-3 text-right">当前总市值</th>
+                {renderSortHeader("cost", "净投入", true)}
+                {renderSortHeader("profit", "盈亏", true)}
+                {renderSortHeader("value", "当前总市值", true)}
                 <th className="px-6 py-3 text-right">操作</th>
               </tr>
             </thead>
@@ -415,10 +561,30 @@ export default function HoldingsManager({
                     暂无资产明细，请在上方点击“录入资产”开始构建组合。
                   </td>
                 </tr>
+              ) : filteredHoldings.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-6 py-14 text-center text-sm text-[#9AA2B1]">
+                    <p>没有符合筛选条件的持仓</p>
+                    <button
+                      type="button"
+                      onClick={handleResetFilter}
+                      className={cn(BTN_SECONDARY, "mt-3 h-8 px-3 text-xs")}
+                    >
+                      重置筛选
+                    </button>
+                  </td>
+                </tr>
               ) : (
-                holdings.map((h) => {
+                filteredHoldings.map((h) => {
                   const def = ASSET_DEFINITIONS[h.assetId]
                   const isExpanded = expandedId === h.id
+                  const holdingMetrics = computeHoldingMetrics(h, displayCurrency, exchangeRates)
+                  const weightPct =
+                    portfolioTotalD.gt(0) &&
+                    holdingMetrics.hasDisplayRate &&
+                    holdingMetrics.valueDisplay.gt(0)
+                      ? holdingMetrics.valueDisplay.div(portfolioTotalD).times(100).toNumber()
+                      : null
 
                   return (
                     <React.Fragment key={h.id}>
@@ -574,9 +740,18 @@ export default function HoldingsManager({
                           className="px-6 py-4 text-right font-mono text-sm font-semibold text-[#14161A]"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {editingValueId === h.id
-                            ? renderValuationEditor(h)
-                            : formatCurrencyByCode(h.value, h.currency || "CNY")}
+                          {editingValueId === h.id ? (
+                            renderValuationEditor(h)
+                          ) : (
+                            <div>
+                              <p>{formatCurrencyByCode(h.value, h.currency || "CNY")}</p>
+                              {weightPct !== null && (
+                                <p className="text-[11px] font-normal text-[#9AA2B1]">
+                                  占比 {weightPct.toFixed(1)}%
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td
                           className="whitespace-nowrap px-6 py-4 text-right"
@@ -674,11 +849,29 @@ export default function HoldingsManager({
             <div className="px-4 py-12 text-center text-sm text-[#9AA2B1]">
               暂无资产明细，请在上方点击“录入资产”开始构建组合。
             </div>
+          ) : filteredHoldings.length === 0 ? (
+            <div className="px-4 py-12 text-center text-sm text-[#9AA2B1]">
+              <p>没有符合筛选条件的持仓</p>
+              <button
+                type="button"
+                onClick={handleResetFilter}
+                className={cn(BTN_SECONDARY, "mt-3 h-8 px-3 text-xs")}
+              >
+                重置筛选
+              </button>
+            </div>
           ) : (
-            holdings.map((h) => {
+            filteredHoldings.map((h) => {
               const def = ASSET_DEFINITIONS[h.assetId]
               const isExpanded = expandedId === h.id
               const currency = h.currency || "CNY"
+              const holdingMetrics = computeHoldingMetrics(h, displayCurrency, exchangeRates)
+              const weightPct =
+                portfolioTotalD.gt(0) &&
+                holdingMetrics.hasDisplayRate &&
+                holdingMetrics.valueDisplay.gt(0)
+                  ? holdingMetrics.valueDisplay.div(portfolioTotalD).times(100).toNumber()
+                  : null
               const value = toDecimal(h.value)
               const cost = toDecimal(h.cost)
               const hasFiniteNumbers =
@@ -728,6 +921,9 @@ export default function HoldingsManager({
                       <p className="text-sm font-semibold text-[#14161A]">
                         {formatCurrencyByCode(h.value, currency)}
                       </p>
+                      {weightPct !== null && (
+                        <p className="text-[10px] text-[#9AA2B1]">占比 {weightPct.toFixed(1)}%</p>
+                      )}
                       {hasFiniteNumbers ? (
                         <>
                           <p className={cn("mt-0.5 text-xs font-medium", profitColor)}>

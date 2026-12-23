@@ -225,4 +225,118 @@ describe("HoldingsManager responsive layouts", () => {
     expect(container.querySelector("table")).not.toBeNull()
     expect(screen.getByRole("columnheader", { name: "当前总市值" })).toBeInTheDocument()
   })
+
+  it("supports search, asset pills, currency/PnL filters, empty-filter reset, and FX-normalized sorting", () => {
+    mockMatchMedia(true)
+    const multiCurrency: MergedHolding[] = [
+      ...SAMPLE_HOLDINGS,
+      {
+        id: "h-usd",
+        assetId: "stocks",
+        symbol: "AAPL.US",
+        name: "苹果",
+        market: "US",
+        currency: "USD",
+        shares: "10",
+        price: "100",
+        value: "1000", // 7000 CNY at 7.0 -> highest value!
+        cost: "1200", // loss
+        accountId: "acc-1",
+        accounts: [
+          {
+            holdingId: "h-usd",
+            accountId: "acc-1",
+            accountName: "主账户",
+            shares: "10",
+            cost: "1200",
+            value: "1000",
+          },
+        ],
+      },
+    ]
+
+    const { container } = render(
+      <ToastContext.Provider value={{ showToast }}>
+        <HoldingsManager
+          portfolioId="p-1"
+          holdings={multiCurrency}
+          setHoldings={vi.fn()}
+          total="16200"
+          onAddHolding={vi.fn()}
+          onUpdateHolding={vi.fn()}
+          onRemoveHolding={vi.fn()}
+          onSaveRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+          onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
+          onSyncComplete={vi.fn()}
+          accounts={ACCOUNTS}
+          exchangeRates={{ USD: "7" }}
+        />
+      </ToastContext.Provider>
+    )
+
+    // Sort by market value descending via desktop header click -> AAPL.US (7000 CNY) first
+    const valueHeaderBtn = screen.getByRole("button", { name: "当前总市值" })
+    fireEvent.click(valueHeaderBtn)
+    expect(screen.getByRole("columnheader", { name: "当前总市值" })).toHaveAttribute(
+      "aria-sort",
+      "descending"
+    )
+    const rows = Array.from(container.querySelectorAll("tbody tr"))
+    expect(rows[0].textContent).toContain("AAPL.US")
+    expect(rows[1].textContent).toContain("货币基金")
+    expect(rows[2].textContent).toContain("510300")
+
+    // Filter by search
+    fireEvent.change(screen.getByLabelText("搜索持仓"), { target: { value: "510300" } })
+    expect(screen.getByText("510300")).toBeInTheDocument()
+    expect(screen.queryByText("AAPL.US")).not.toBeInTheDocument()
+
+    // Empty-filter state + reset
+    fireEvent.change(screen.getByLabelText("搜索持仓"), { target: { value: "不存在的代码" } })
+    expect(screen.getByText("没有符合筛选条件的持仓")).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole("button", { name: "重置筛选" })[0])
+    expect(screen.getByText("AAPL.US")).toBeInTheDocument()
+
+    // Filter by currency and PnL
+    fireEvent.change(screen.getByLabelText("筛选币种"), { target: { value: "USD" } })
+    expect(screen.getByText("AAPL.US")).toBeInTheDocument()
+    expect(screen.queryByText("510300")).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText("筛选盈亏"), { target: { value: "profit" } })
+    expect(screen.getByText("没有符合筛选条件的持仓")).toBeInTheDocument()
+  })
+
+  it("respects controlled assetFilter and emits onAssetFilterChange", () => {
+    mockMatchMedia(false)
+    const onAssetFilterChange = vi.fn()
+    render(
+      <ToastContext.Provider value={{ showToast }}>
+        <HoldingsManager
+          portfolioId="p-1"
+          holdings={SAMPLE_HOLDINGS}
+          setHoldings={vi.fn()}
+          total="9200"
+          onAddHolding={vi.fn()}
+          onUpdateHolding={vi.fn()}
+          onRemoveHolding={vi.fn()}
+          onSaveRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+          onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
+          onSyncComplete={vi.fn()}
+          accounts={ACCOUNTS}
+          assetFilter="cash"
+          onAssetFilterChange={onAssetFilterChange}
+        />
+      </ToastContext.Provider>
+    )
+
+    expect(screen.getByText("货币基金")).toBeInTheDocument()
+    expect(screen.queryByText("510300")).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /全部/ }))
+    expect(onAssetFilterChange).toHaveBeenCalledWith("all")
+  })
 })
