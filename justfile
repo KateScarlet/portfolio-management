@@ -56,7 +56,7 @@ lint-backend:
 
 # 前端代码检查
 lint-frontend:
-    cd {{frontend_dir}} && lint lint .
+    cd {{frontend_dir}} && vp lint .
 
 # 代码格式化
 fmt: fmt-backend fmt-frontend

@@ -118,15 +118,25 @@ export default function SummaryDashboard({
     return "text-[#6C757D]"
   }
 
-  let angle = 0
-  const gradientStops = ASSET_IDS.flatMap((id) => {
-    const percent = getPercent(summary.assets[id] || "0", summary.total)
-    const start = angle
-    angle += percent * 3.6
-    return percent > 0
-      ? [`${ASSET_DEFINITIONS[id].color} ${start}deg`, `${ASSET_DEFINITIONS[id].color} ${angle}deg`]
-      : []
-  })
+  const { stops: gradientStops } = ASSET_IDS.reduce<{ angle: number; stops: string[] }>(
+    (acc, id) => {
+      const percent = getPercent(summary.assets[id] || "0", summary.total)
+      const start = acc.angle
+      const end = start + percent * 3.6
+      return {
+        angle: end,
+        stops:
+          percent > 0
+            ? [
+                ...acc.stops,
+                `${ASSET_DEFINITIONS[id].color} ${start}deg`,
+                `${ASSET_DEFINITIONS[id].color} ${end}deg`,
+              ]
+            : acc.stops,
+      }
+    },
+    { angle: 0, stops: [] }
+  )
   const allocationGradient = gradientStops.length
     ? `conic-gradient(${gradientStops.join(", ")})`
     : "#F1F3F5"

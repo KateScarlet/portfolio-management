@@ -152,18 +152,19 @@ func loadWebAuthnUser(gormDB *gorm.DB, userHandle []byte) (*webauthnUser, error)
 	}, nil
 }
 
-func newWebAuthnInstance(cfg *db.Config) (*webauthn.WebAuthn, error) {
-	slog.Info("creating webauthn instance", "rpid", cfg.WebAuthn.RPID, "rpOrigins", cfg.WebAuthn.RPOrigins)
+func newWebAuthnInstance(webAuthnCfg db.WebAuthnConfig) (*webauthn.WebAuthn, error) {
+	slog.Info("creating webauthn instance", "rpid", webAuthnCfg.RPID, "rpOrigins", webAuthnCfg.RPOrigins)
 	return webauthn.New(&webauthn.Config{
 		RPDisplayName: "Portfolio Management",
-		RPID:          cfg.WebAuthn.RPID,
-		RPOrigins:     cfg.WebAuthn.RPOrigins,
+		RPID:          webAuthnCfg.RPID,
+		RPOrigins:     webAuthnCfg.RPOrigins,
 	})
 }
 
 func WebAuthnStatus(cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		c.JSON(consts.StatusOK, map[string]bool{"enabled": cfg.WebAuthn.Enabled})
+		webAuthnCfg := cfg.GetWebAuthn()
+		c.JSON(consts.StatusOK, map[string]bool{"enabled": webAuthnCfg.Enabled})
 	}
 }
 
@@ -175,12 +176,13 @@ func WebAuthnRegisterStart(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		if !cfg.WebAuthn.Enabled || cfg.WebAuthn.RPID == "" {
+		webAuthnCfg := cfg.GetWebAuthn()
+		if !webAuthnCfg.Enabled || webAuthnCfg.RPID == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "WebAuthn未启用"})
 			return
 		}
 
-		w, err := newWebAuthnInstance(cfg)
+		w, err := newWebAuthnInstance(webAuthnCfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "初始化WebAuthn失败"})
 			return
@@ -256,13 +258,14 @@ func WebAuthnRegisterFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		if !cfg.WebAuthn.Enabled || cfg.WebAuthn.RPID == "" {
+		webAuthnCfg := cfg.GetWebAuthn()
+		if !webAuthnCfg.Enabled || webAuthnCfg.RPID == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "WebAuthn未启用"})
 			return
 		}
 
 		sessionID := string(c.Cookie("webauthn_session"))
-		slog.Info("webauthn register finish", "sessionID", sessionID, "rpID", cfg.WebAuthn.RPID, "rpOrigins", cfg.WebAuthn.RPOrigins)
+		slog.Info("webauthn register finish", "sessionID", sessionID, "rpID", webAuthnCfg.RPID, "rpOrigins", webAuthnCfg.RPOrigins)
 		if sessionID == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "会话无效"})
 			return
@@ -281,7 +284,7 @@ func WebAuthnRegisterFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		w, err := newWebAuthnInstance(cfg)
+		w, err := newWebAuthnInstance(webAuthnCfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "初始化WebAuthn失败"})
 			return
@@ -317,7 +320,7 @@ func WebAuthnRegisterFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 
 		credential, err := w.CreateCredential(webUser, *regSession.SessionData, parsedCreation)
 		if err != nil {
-			slog.Error("webauthn register validation failed", "error", err, "rpID", cfg.WebAuthn.RPID, "rpOrigins", cfg.WebAuthn.RPOrigins)
+			slog.Error("webauthn register validation failed", "error", err, "rpID", webAuthnCfg.RPID, "rpOrigins", webAuthnCfg.RPOrigins)
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "注册验证失败: " + err.Error()})
 			return
 		}
@@ -350,12 +353,13 @@ func WebAuthnRegisterFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 
 func WebAuthnLoginStart(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		if !cfg.WebAuthn.Enabled || cfg.WebAuthn.RPID == "" {
+		webAuthnCfg := cfg.GetWebAuthn()
+		if !webAuthnCfg.Enabled || webAuthnCfg.RPID == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "WebAuthn未启用"})
 			return
 		}
 
-		w, err := newWebAuthnInstance(cfg)
+		w, err := newWebAuthnInstance(webAuthnCfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "初始化WebAuthn失败"})
 			return
@@ -391,7 +395,8 @@ func WebAuthnLoginStart(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 
 func WebAuthnLoginFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		if !cfg.WebAuthn.Enabled || cfg.WebAuthn.RPID == "" {
+		webAuthnCfg := cfg.GetWebAuthn()
+		if !webAuthnCfg.Enabled || webAuthnCfg.RPID == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "WebAuthn未启用"})
 			return
 		}
@@ -414,7 +419,7 @@ func WebAuthnLoginFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		w, err := newWebAuthnInstance(cfg)
+		w, err := newWebAuthnInstance(webAuthnCfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "初始化WebAuthn失败"})
 			return
@@ -438,17 +443,15 @@ func WebAuthnLoginFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 
 		user, credential, err := w.ValidatePasskeyLogin(handler, *sessionData, parsedAssertion)
 		if err != nil {
-			slog.Error("webauthn login validation failed", "error", err, "rpID", cfg.WebAuthn.RPID, "rpOrigins", cfg.WebAuthn.RPOrigins)
+			slog.Error("webauthn login validation failed", "error", err, "rpID", webAuthnCfg.RPID, "rpOrigins", webAuthnCfg.RPOrigins)
 			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "Passkey验证失败: " + err.Error()})
 			return
 		}
 
-		var cred models.WebAuthnCredential
-		if err := gormDB.Where("credential_id = ?", credential.ID).First(&cred).Error; err == nil {
-			gormDB.Model(&cred).Updates(map[string]any{
-				"sign_count":   credential.Authenticator.SignCount,
-				"last_used_at": time.Now(),
-			})
+		if credential.Authenticator.CloneWarning {
+			slog.Warn("webauthn clone warning detected", "credentialIDLen", len(credential.ID))
+			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "检测到异常或克隆的 Passkey 凭证"})
+			return
 		}
 
 		var dbUser models.User
@@ -460,6 +463,14 @@ func WebAuthnLoginFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		if err := gormDB.Where("id = ?", webAuthnID).First(&dbUser).Error; err != nil {
 			c.JSON(consts.StatusNotFound, map[string]string{"error": "用户不存在"})
 			return
+		}
+
+		var cred models.WebAuthnCredential
+		if err := gormDB.Where("user_id = ? AND credential_id = ?", webAuthnID, credential.ID).First(&cred).Error; err == nil {
+			gormDB.Model(&cred).Updates(map[string]any{
+				"sign_count":   credential.Authenticator.SignCount,
+				"last_used_at": time.Now(),
+			})
 		}
 
 		token, err := generateToken(&dbUser)
@@ -513,8 +524,12 @@ func WebAuthnDeleteCredential(gormDB *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		id := c.Param("id")
-		result := gormDB.Where("id = ? AND user_id = ?", id, claims.UserID).Delete(&models.WebAuthnCredential{})
+		credID, err := uuid.Parse(c.Param("id"))
+		if err != nil {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的凭证ID"})
+			return
+		}
+		result := gormDB.Where("id = ? AND user_id = ?", credID, claims.UserID).Delete(&models.WebAuthnCredential{})
 		if result.Error != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
 			return

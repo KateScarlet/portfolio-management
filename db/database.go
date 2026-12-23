@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"time"
 
 	"portfolio-management/models"
@@ -43,25 +45,110 @@ func ConfigFile() string {
 	return filepath.Join(BaseDir(), "config", "config.yaml")
 }
 
+type OIDCConfig struct {
+	Enabled      bool   `mapstructure:"enabled"`
+	Issuer       string `mapstructure:"issuer"`
+	ClientID     string `mapstructure:"clientID"`
+	ClientSecret string `mapstructure:"clientSecret"` //nolint:gosec // Config field, not exposed
+	RedirectURL  string `mapstructure:"redirectURL"`
+}
+
+type WebAuthnConfig struct {
+	Enabled   bool     `mapstructure:"enabled"`
+	RPID      string   `mapstructure:"rpid"`
+	RPOrigins []string `mapstructure:"rpOrigins"`
+}
+
 type Config struct {
+	mu           sync.RWMutex
 	JWTSecret    string `mapstructure:"jwtSecret"` //nolint:gosec // Config field, not exposed
 	CookieSecure bool   `mapstructure:"cookieSecure"`
 	Database     struct {
 		Type string `mapstructure:"type"`
 		DSN  string `mapstructure:"dsn"`
 	} `mapstructure:"database"`
-	OIDC struct {
-		Enabled      bool   `mapstructure:"enabled"`
-		Issuer       string `mapstructure:"issuer"`
-		ClientID     string `mapstructure:"clientID"`
-		ClientSecret string `mapstructure:"clientSecret"` //nolint:gosec // Config field, not exposed
-		RedirectURL  string `mapstructure:"redirectURL"`
-	} `mapstructure:"oidc"`
-	WebAuthn struct {
-		Enabled   bool     `mapstructure:"enabled"`
-		RPID      string   `mapstructure:"rpid"`
-		RPOrigins []string `mapstructure:"rpOrigins"`
-	} `mapstructure:"webauthn"`
+	OIDC     OIDCConfig     `mapstructure:"oidc"`
+	WebAuthn WebAuthnConfig `mapstructure:"webauthn"`
+}
+
+func (c *Config) IsCookieSecure() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.CookieSecure
+}
+
+func (c *Config) GetOIDC() OIDCConfig {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.OIDC
+}
+
+func (c *Config) GetWebAuthn() WebAuthnConfig {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := c.WebAuthn
+	if out.RPOrigins != nil {
+		out.RPOrigins = slices.Clone(out.RPOrigins)
+	}
+	return out
+}
+
+func (c *Config) snapshotLocked() configSnapshot {
+	snap := configSnapshot{
+		JWTSecret:    c.JWTSecret,
+		CookieSecure: c.CookieSecure,
+		DatabaseType: c.Database.Type,
+		DatabaseDSN:  c.Database.DSN,
+		OIDC:         c.OIDC,
+		WebAuthn:     c.WebAuthn,
+	}
+	if snap.WebAuthn.RPOrigins != nil {
+		snap.WebAuthn.RPOrigins = slices.Clone(snap.WebAuthn.RPOrigins)
+	}
+	return snap
+}
+
+func (c *Config) UpdateOIDC(fn func(*OIDCConfig)) (OIDCConfig, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snap := c.snapshotLocked()
+	fn(&snap.OIDC)
+	if err := writeConfigSnapshot(snap); err != nil {
+		return OIDCConfig{}, err
+	}
+	c.OIDC = snap.OIDC
+	return c.OIDC, nil
+}
+
+func (c *Config) UpdateWebAuthn(fn func(*WebAuthnConfig)) (WebAuthnConfig, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snap := c.snapshotLocked()
+	fn(&snap.WebAuthn)
+	if snap.WebAuthn.RPOrigins != nil {
+		snap.WebAuthn.RPOrigins = slices.Clone(snap.WebAuthn.RPOrigins)
+	}
+	if err := writeConfigSnapshot(snap); err != nil {
+		return WebAuthnConfig{}, err
+	}
+	c.WebAuthn = snap.WebAuthn
+	out := c.WebAuthn
+	if out.RPOrigins != nil {
+		out.RPOrigins = slices.Clone(out.RPOrigins)
+	}
+	return out, nil
+}
+
+type configSnapshot struct {
+	JWTSecret    string
+	CookieSecure bool
+	DatabaseType string
+	DatabaseDSN  string
+	OIDC         OIDCConfig
+	WebAuthn     WebAuthnConfig
 }
 
 func LoadConfig() *Config {
@@ -88,7 +175,7 @@ func LoadConfig() *Config {
 	}
 
 	if cfg.JWTSecret == "" {
-		cfg.JWTSecret = generateJWTSecret()
+		cfg.JWTSecret = GenerateJWTSecret()
 		if err := SaveConfig(&cfg); err != nil {
 			panic("failed to save config: " + err.Error())
 		}
@@ -97,12 +184,17 @@ func LoadConfig() *Config {
 	return &cfg
 }
 
-func generateJWTSecret() string {
+// GenerateJWTSecret generates a cryptographically random 32-byte hex-encoded secret.
+func GenerateJWTSecret() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		panic("failed to generate JWT secret: " + err.Error())
 	}
 	return hex.EncodeToString(b)
+}
+
+func generateJWTSecret() string {
+	return GenerateJWTSecret()
 }
 
 func Init(cfg *Config) (*gorm.DB, error) {
@@ -194,23 +286,30 @@ func IsSetupMode() bool {
 
 // SaveConfig writes the configuration to config file
 func SaveConfig(cfg *Config) error {
+	cfg.mu.RLock()
+	snap := cfg.snapshotLocked()
+	cfg.mu.RUnlock()
+	return writeConfigSnapshot(snap)
+}
+
+func writeConfigSnapshot(snap configSnapshot) error {
 	if err := os.MkdirAll(ConfigDir(), 0o750); err != nil {
 		return err
 	}
 
 	v := viper.New()
-	v.Set("jwtSecret", cfg.JWTSecret)
-	v.Set("cookieSecure", cfg.CookieSecure)
-	v.Set("database.type", cfg.Database.Type)
-	v.Set("database.dsn", cfg.Database.DSN)
-	v.Set("oidc.enabled", cfg.OIDC.Enabled)
-	v.Set("oidc.issuer", cfg.OIDC.Issuer)
-	v.Set("oidc.clientID", cfg.OIDC.ClientID)
-	v.Set("oidc.clientSecret", cfg.OIDC.ClientSecret)
-	v.Set("oidc.redirectURL", cfg.OIDC.RedirectURL)
-	v.Set("webauthn.enabled", cfg.WebAuthn.Enabled)
-	v.Set("webauthn.rpid", cfg.WebAuthn.RPID)
-	v.Set("webauthn.rpOrigins", cfg.WebAuthn.RPOrigins)
+	v.Set("jwtSecret", snap.JWTSecret)
+	v.Set("cookieSecure", snap.CookieSecure)
+	v.Set("database.type", snap.DatabaseType)
+	v.Set("database.dsn", snap.DatabaseDSN)
+	v.Set("oidc.enabled", snap.OIDC.Enabled)
+	v.Set("oidc.issuer", snap.OIDC.Issuer)
+	v.Set("oidc.clientID", snap.OIDC.ClientID)
+	v.Set("oidc.clientSecret", snap.OIDC.ClientSecret)
+	v.Set("oidc.redirectURL", snap.OIDC.RedirectURL)
+	v.Set("webauthn.enabled", snap.WebAuthn.Enabled)
+	v.Set("webauthn.rpid", snap.WebAuthn.RPID)
+	v.Set("webauthn.rpOrigins", snap.WebAuthn.RPOrigins)
 	v.SetConfigFile(ConfigFile())
 	v.SetConfigType("yaml")
 	return v.WriteConfig()

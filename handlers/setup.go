@@ -92,11 +92,17 @@ func SetupComplete(h *server.Hertz) app.HandlerFunc {
 		cfg := &db.Config{}
 		cfg.Database.Type = body.DatabaseType
 		cfg.Database.DSN = body.DatabaseDSN
+		cfg.JWTSecret = db.GenerateJWTSecret()
 
 		database, err := db.Init(cfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "初始化数据库失败: " + err.Error()})
 			return
+		}
+		if sqlDB, dbErr := database.DB(); dbErr == nil {
+			defer func() {
+				_ = sqlDB.Close()
+			}()
 		}
 
 		// Keep administrator creation uncommitted until the config file has been

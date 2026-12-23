@@ -2,8 +2,8 @@
 Environment=TZ=Asia/Shanghai
 Image=portfolio-management.build
 PublishPort=3000:3000
-Volume=portfolio-management-config:/app/bin/config
-Volume=portfolio-management-data:/app/bin/data
+Volume=portfolio-management-config:/app/config
+Volume=portfolio-management-data:/app/data
 
 [Service]
 Restart=always

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
@@ -51,6 +52,7 @@ func CreateAccount(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
+		body.Name = strings.TrimSpace(body.Name)
 		if body.Name == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "账户名称不能为空"})
 			return
@@ -100,7 +102,12 @@ func UpdateAccount(db *gorm.DB) app.HandlerFunc {
 
 		updates := map[string]any{}
 		if body.Name != nil {
-			updates["name"] = *body.Name
+			trimmed := strings.TrimSpace(*body.Name)
+			if trimmed == "" {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "账户名称不能为空"})
+				return
+			}
+			updates["name"] = trimmed
 		}
 		if body.Description != nil {
 			updates["description"] = *body.Description

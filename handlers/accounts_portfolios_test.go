@@ -399,6 +399,24 @@ func TestPortfolios_ValidationAndDefaultProtection(t *testing.T) {
 		t.Fatalf("empty update: expected 400, got %d", emptyUpdateCtx.Response.StatusCode())
 	}
 
+	wsPortfolioCtx := newResourceCtx("PATCH", "/api/portfolios/"+testPortfolioID.String(), map[string]any{"name": "   "})
+	wsPortfolioCtx.Params = param.Params{{Key: "id", Value: testPortfolioID.String()}}
+	UpdatePortfolio(db)(context.Background(), wsPortfolioCtx)
+	if wsPortfolioCtx.Response.StatusCode() != 400 {
+		t.Fatalf("whitespace portfolio update: expected 400, got %d", wsPortfolioCtx.Response.StatusCode())
+	}
+
+	acc := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Broker"}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatal(err)
+	}
+	wsAccountCtx := newResourceCtx("PATCH", "/api/accounts/"+acc.ID.String(), map[string]any{"name": "  \t "})
+	wsAccountCtx.Params = param.Params{{Key: "id", Value: acc.ID.String()}}
+	UpdateAccount(db)(context.Background(), wsAccountCtx)
+	if wsAccountCtx.Response.StatusCode() != 400 {
+		t.Fatalf("whitespace account update: expected 400, got %d", wsAccountCtx.Response.StatusCode())
+	}
+
 	deleteCtx := newResourceCtx("DELETE", "/api/portfolios/"+testPortfolioID.String(), nil)
 	deleteCtx.Params = param.Params{{Key: "id", Value: testPortfolioID.String()}}
 	DeletePortfolio(db)(context.Background(), deleteCtx)

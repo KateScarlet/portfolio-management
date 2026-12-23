@@ -20,6 +20,11 @@ func TestNormalizeSymbol(t *testing.T) {
 		{"300750", "CN", "300750.SZ"},
 		{"510300", "CN", "510300.SH"},
 		{"600519.SH", "CN", "600519.SH"}, // already normalized
+		{"600519.SS", "CN", "600519.SH"},
+		{"830799.BJ", "CN", "830799.BJ"},
+		{"bj830799", "CN", "830799.BJ"},
+		{"920001", "CN", "920001.BJ"},
+		{"430047", "CN", "430047.BJ"},
 
 		// HK
 		{"00700", "HK", "0700.HK"},
@@ -95,18 +100,21 @@ func TestNormalizeForSource(t *testing.T) {
 		// Tencent
 		{"600519.SH", "CN", "tencent", "sh600519"},
 		{"000001.SZ", "CN", "tencent", "sz000001"},
+		{"830799.BJ", "CN", "tencent", "bj830799"},
 		{"0700.HK", "HK", "tencent", "hk00700"},
 		{"2800.HK", "HK", "tencent", "hk02800"},
 
 		// Sina
 		{"600519.SH", "CN", "sina", "sh600519"},
 		{"000001.SZ", "CN", "sina", "sz000001"},
+		{"830799.BJ", "CN", "sina", "bj830799"},
 		{"0700.HK", "HK", "sina", "hk00700"},
 		{"AAPL.US", "US", "sina", "gb_aapl"},
 
 		// Eastmoney
 		{"600519.SH", "CN", "eastmoney", "1.600519"},
 		{"000001.SZ", "CN", "eastmoney", "0.000001"},
+		{"830799.BJ", "CN", "eastmoney", "0.830799"},
 		{"au9999.CN", "COMMODITY_CN", "eastmoney", "au9999"},
 		{"001811.CNOF", "FUND", "eastmoney", "001811"},
 		{"AAPL.US", "US", "eastmoney", "105.AAPL"},

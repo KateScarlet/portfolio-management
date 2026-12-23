@@ -267,6 +267,9 @@ func fetchCommodityQuote(symbol string) (*marketsource.Quote, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid price precision for commodity %s: %w", symbol, err)
 	}
+	if !price.IsPositive() {
+		return nil, fmt.Errorf("non-positive price for commodity %s", symbol)
+	}
 	unit := symbolUnit[lower]
 
 	slog.Info("eastmoney price fetched from API", "symbol", symbol, "price", price)
@@ -312,6 +315,9 @@ func fetchAShareQuote(symbol string) (*marketsource.Quote, error) {
 	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
 	if err != nil {
 		return nil, fmt.Errorf("invalid price precision for A-share %s: %w", symbol, err)
+	}
+	if !price.IsPositive() {
+		return nil, fmt.Errorf("non-positive price for A-share %s", symbol)
 	}
 
 	slog.Info("eastmoney A-share price fetched from API", "symbol", symbol, "price", price)
@@ -361,6 +367,9 @@ func fetchUSStockQuote(symbol string) (*marketsource.Quote, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid price precision for US stock %s: %w", symbol, err)
 	}
+	if !price.IsPositive() {
+		return nil, fmt.Errorf("non-positive price for US stock %s", symbol)
+	}
 
 	slog.Info("eastmoney US stock price fetched from API", "symbol", symbol, "price", price)
 	return &marketsource.Quote{
@@ -405,6 +414,9 @@ func fetchHKStockQuote(symbol string) (*marketsource.Quote, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid price precision for HK stock %s: %w", symbol, err)
 	}
+	if !price.IsPositive() {
+		return nil, fmt.Errorf("non-positive price for HK stock %s", symbol)
+	}
 
 	slog.Info("eastmoney HK stock price fetched from API", "symbol", symbol, "price", price)
 	return &marketsource.Quote{
@@ -443,7 +455,10 @@ func fetchFundQuote(code string) (*marketsource.Quote, error) {
 
 	r, err := httpClient.R().
 		SetHeader("Referer", "https://fund.eastmoney.com/").
-		Get(fmt.Sprintf("https://api.fund.eastmoney.com/f10/lsjz?fundCode=%s&pageIndex=1&pageSize=1", queryCode))
+		SetQueryParam("fundCode", queryCode).
+		SetQueryParam("pageIndex", "1").
+		SetQueryParam("pageSize", "1").
+		Get("https://api.fund.eastmoney.com/f10/lsjz")
 	if err != nil {
 		return nil, fmt.Errorf("eastmoney lsjz request failed: %w", err)
 	}
@@ -460,9 +475,9 @@ func fetchFundQuote(code string) (*marketsource.Quote, error) {
 	}
 
 	item := resp.Data.LSJZList[0]
-	price, _ := decimal.NewFromString(item.DWJZ)
-	if price.IsZero() {
-		return nil, fmt.Errorf("no NAV for fund %s", code)
+	price, err := decimal.NewFromString(item.DWJZ)
+	if err != nil || !price.IsPositive() {
+		return nil, fmt.Errorf("invalid NAV for fund %s: %q", code, item.DWJZ)
 	}
 
 	// Get fund name from FundValuationLast API
@@ -493,7 +508,9 @@ type fundValuationResponse struct {
 
 func fetchFundName(queryCode string) string {
 	r, err := httpClient.R().
-		Get(fmt.Sprintf("https://fundcomapi.eastmoney.com/mm/newCore/FundValuationLast?FCODES=%s&FIELDS=FCODE,SHORTNAME", queryCode))
+		SetQueryParam("FCODES", queryCode).
+		SetQueryParam("FIELDS", "FCODE,SHORTNAME").
+		Get("https://fundcomapi.eastmoney.com/mm/newCore/FundValuationLast")
 	if err != nil {
 		slog.Debug("eastmoney: failed to fetch fund name", "code", queryCode, "error", err)
 		return queryCode

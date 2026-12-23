@@ -3,6 +3,7 @@ package yahoo
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -64,7 +65,7 @@ func fetchQuote(symbol, market string) (*marketsource.Quote, error) {
 		SetQueryParam("range", "1d").
 		SetQueryParam("interval", "1d").
 		SetResult(&result).
-		Get(fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s", querySymbol))
+		Get(fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s", url.PathEscape(querySymbol)))
 	if err != nil {
 		return nil, fmt.Errorf("yahoo finance request failed: %w", err)
 	}
@@ -77,8 +78,9 @@ func fetchQuote(symbol, market string) (*marketsource.Quote, error) {
 	}
 
 	meta := result.Chart.Result[0].Meta
-	if meta.RegularMarketPrice == 0 {
-		return nil, fmt.Errorf("no price for symbol %s", symbol)
+	price := decimal.NewFromFloat(meta.RegularMarketPrice)
+	if !price.IsPositive() {
+		return nil, fmt.Errorf("invalid non-positive price for symbol %s", symbol)
 	}
 
 	name := meta.ShortName
@@ -88,8 +90,6 @@ func fetchQuote(symbol, market string) (*marketsource.Quote, error) {
 	if name == "" {
 		name = meta.Symbol
 	}
-
-	price := decimal.NewFromFloat(meta.RegularMarketPrice)
 
 	slog.Info("price fetched from API", "symbol", symbol, "querySymbol", querySymbol)
 	return &marketsource.Quote{
@@ -112,7 +112,7 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 		SetQueryParam("range", "1d").
 		SetQueryParam("interval", "1d").
 		SetResult(&result).
-		Get(fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s", fxSymbol))
+		Get(fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s", url.PathEscape(fxSymbol)))
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("exchange rate request failed: %w", err)
 	}
@@ -125,8 +125,8 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 	}
 
 	rate := decimal.NewFromFloat(result.Chart.Result[0].Meta.RegularMarketPrice)
-	if rate.IsZero() {
-		return decimal.Zero, fmt.Errorf("zero exchange rate for %s", pair)
+	if !rate.IsPositive() {
+		return decimal.Zero, fmt.Errorf("invalid non-positive exchange rate for %s", pair)
 	}
 
 	slog.Info("exchange rate fetched from API", "pair", pair)

@@ -342,11 +342,6 @@ func TestMarketSources(router *marketsource.Router) app.HandlerFunc {
 			}
 		}
 
-		if len(jobs) == 0 {
-			c.JSON(consts.StatusOK, map[string]any{"results": map[string]any{}})
-			return
-		}
-
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")

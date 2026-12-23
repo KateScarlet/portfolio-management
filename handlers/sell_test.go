@@ -399,3 +399,31 @@ func createTestHoldingWithCurrency(t *testing.T, db *gorm.DB, currency string, s
 	}
 	return id.String()
 }
+
+func TestSellHolding_RejectsShareBasedSellForManualHolding(t *testing.T) {
+	db := setupTestDB(t)
+	h := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		AssetId: "cash", Symbol: "", Name: "Manual", Currency: "CNY",
+		Shares: decimal.NewFromInt(10), Value: decimal.NewFromInt(1000), Cost: decimal.NewFromInt(1000),
+	}
+	if err := db.Create(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.HoldingLot{
+		ID: uuid.New(), HoldingID: h.ID, Type: "buy", Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Shares: decimal.NewFromInt(10), Cost: decimal.NewFromInt(1000), ValueAdded: decimal.NewFromInt(1000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/sell", map[string]any{
+		"shares": "2",
+		"price":  "100",
+	})
+	c.Params = append(c.Params, param.Param{Key: "id", Value: h.ID.String()})
+	SellHolding(db)(context.Background(), c)
+	if c.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 for share-based sell on manual holding, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+}

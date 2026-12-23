@@ -9,10 +9,11 @@ import {
   toDecimal,
 } from "../utils"
 import ConfirmDialog from "./ConfirmDialog"
+import { useToast } from "./toast-context"
 
 interface HistoryPanelProps {
   history: PortfolioRecord[]
-  onDeleteRecord: (id: string) => void
+  onDeleteRecord: (id: string) => void | Promise<void>
   colorScheme: ColorScheme
   displayCurrency: string
 }
@@ -23,6 +24,7 @@ export default function HistoryPanel({
   colorScheme,
   displayCurrency,
 }: HistoryPanelProps) {
+  const { showToast } = useToast()
   const [deletingRecord, setDeletingRecord] = useState<PortfolioRecord | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
 
@@ -53,6 +55,7 @@ export default function HistoryPanel({
           </thead>
           <tbody className="divide-y divide-[#F8F9FA] bg-white text-[#1A1A1A]">
             {history.map((record) => {
+              const recordCurrency = record.currency || displayCurrency
               const principal = record.principal
               const profit = toDecimal(record.total).minus(principal)
               const returnRate = toDecimal(principal).isPositive()
@@ -71,21 +74,21 @@ export default function HistoryPanel({
                       <span className="mr-1 inline-block w-3 text-center text-[10px]">
                         {isExpanded ? "▾" : "▸"}
                       </span>
-                      {format(record.timestamp, "MM/dd, HH:mm")}
+                      {format(new Date(record.timestamp), "MM/dd, HH:mm")}
                     </td>
                     <td className="px-6 py-4 font-mono text-sm font-medium">
-                      {formatCurrencyByCode(record.total, displayCurrency)}
+                      {formatCurrencyByCode(record.total, recordCurrency)}
                     </td>
                     <td className="px-6 py-4 font-mono text-sm text-[#495057]">
                       {toDecimal(principal).isPositive()
-                        ? formatCurrencyByCode(principal, displayCurrency)
+                        ? formatCurrencyByCode(principal, recordCurrency)
                         : "-"}
                     </td>
                     <td className="px-6 py-4 font-mono text-sm">
                       {toDecimal(principal).isPositive() ? (
                         <span className={getProfitColor(isPositive, colorScheme)}>
                           {isPositive ? "+" : ""}
-                          {formatCurrencyByCode(profit.toString(), displayCurrency)}
+                          {formatCurrencyByCode(profit.toString(), recordCurrency)}
                           <br />
                           <span className="text-[10px] opacity-80">
                             {isPositive ? "+" : ""}
@@ -97,16 +100,16 @@ export default function HistoryPanel({
                       )}
                     </td>
                     <td className="px-6 py-4 text-xs font-mono text-[#ADB5BD]">
-                      {formatCurrencyByCode(record.assets.stocks || 0, displayCurrency)}
+                      {formatCurrencyByCode(record.assets.stocks || 0, recordCurrency)}
                     </td>
                     <td className="px-6 py-4 text-xs font-mono text-[#ADB5BD]">
-                      {formatCurrencyByCode(record.assets.bonds || 0, displayCurrency)}
+                      {formatCurrencyByCode(record.assets.bonds || 0, recordCurrency)}
                     </td>
                     <td className="px-6 py-4 text-xs font-mono text-[#ADB5BD]">
-                      {formatCurrencyByCode(record.assets.commodities || 0, displayCurrency)}
+                      {formatCurrencyByCode(record.assets.commodities || 0, recordCurrency)}
                     </td>
                     <td className="px-6 py-4 text-xs font-mono text-[#ADB5BD]">
-                      {formatCurrencyByCode(record.assets.cash || 0, displayCurrency)}
+                      {formatCurrencyByCode(record.assets.cash || 0, recordCurrency)}
                     </td>
                     <td className="px-6 py-4 text-right">
                       <button
@@ -186,9 +189,13 @@ export default function HistoryPanel({
       {deletingRecord && (
         <ConfirmDialog
           title="删除记录"
-          message={`确定删除 ${format(deletingRecord.timestamp, "MM/dd HH:mm")} 的快照记录？此操作不可撤销。`}
-          onConfirm={() => {
-            onDeleteRecord(deletingRecord.id)
+          message={`确定删除 ${format(new Date(deletingRecord.timestamp), "MM/dd HH:mm")} 的快照记录？此操作不可撤销。`}
+          onConfirm={async () => {
+            try {
+              await onDeleteRecord(deletingRecord.id)
+            } catch (e) {
+              showToast(e instanceof Error ? e.message : "删除记录失败", "error")
+            }
             setDeletingRecord(null)
           }}
           onCancel={() => setDeletingRecord(null)}

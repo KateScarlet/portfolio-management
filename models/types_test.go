@@ -3,6 +3,8 @@ package models
 import (
 	"encoding/json/v2"
 	"testing"
+	"time"
+	"uuid"
 
 	"github.com/shopspring/decimal"
 )
@@ -245,5 +247,65 @@ func TestHoldingSnapshotColumn_ScanAndValue(t *testing.T) {
 func TestDividendTableName(t *testing.T) {
 	if got := (Dividend{}).TableName(); got != "dividend_events" {
 		t.Fatalf("expected dividend_events, got %q", got)
+	}
+}
+
+func TestValidateLotsTimeline(t *testing.T) {
+	day1 := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 1, 11, 0, 0, 0, 0, time.UTC)
+
+	// Same-day buy and sell passes because buys sort before sells on equal dates.
+	sameDay := []HoldingLot{
+		{Date: day1, Type: "sell", Shares: decimal.NewFromInt(5)},
+		{Date: day1, Type: "buy", Shares: decimal.NewFromInt(10)},
+	}
+	if err := ValidateLotsTimeline("AAPL", sameDay); err != nil {
+		t.Fatalf("expected same-day buy+sell to pass, got %v", err)
+	}
+
+	// Backdated sell exceeding shares held on that date fails even if final shares >= 0.
+	backdated := []HoldingLot{
+		{Date: day1, Type: "sell", Shares: decimal.NewFromInt(5)},
+		{Date: day2, Type: "buy", Shares: decimal.NewFromInt(10)},
+	}
+	if err := ValidateLotsTimeline("AAPL", backdated); err == nil {
+		t.Fatal("expected backdated sell to fail timeline validation")
+	}
+
+	// Manual holding negative running value fails.
+	manualNeg := []HoldingLot{
+		{Date: day1, Type: "buy", ValueAdded: decimal.NewFromInt(100)},
+		{Date: day2, Type: "sell", ValueAdded: decimal.NewFromInt(150)},
+	}
+	if err := ValidateLotsTimeline("", manualNeg); err == nil {
+		t.Fatal("expected manual holding negative running value to fail")
+	}
+}
+
+func TestRecalcSellLotCosts(t *testing.T) {
+	day1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	day3 := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+
+	sellID := uuid.New()
+	preservedSellID := uuid.New()
+	lots := []HoldingLot{
+		{ID: uuid.New(), Date: day1, Type: "buy", Shares: decimal.NewFromInt(10), Cost: decimal.NewFromInt(1000)},
+		{ID: sellID, Date: day2, Type: "sell", Shares: decimal.NewFromInt(4), Cost: decimal.NewFromInt(100)}, // stale
+		{ID: preservedSellID, Date: day3, Type: "sell", Shares: decimal.NewFromInt(2), Cost: decimal.NewFromInt(999)},
+	}
+
+	changed := RecalcSellLotCosts("AAPL", lots, preservedSellID)
+	if len(changed) != 1 || changed[0].ID != sellID || !changed[0].Cost.Equal(decimal.NewFromInt(400)) {
+		t.Fatalf("expected only sellID updated to 400, got %+v", changed)
+	}
+	if !lots[2].Cost.Equal(decimal.NewFromInt(999)) {
+		t.Fatalf("expected preserved sell lot cost=999, got %s", lots[2].Cost)
+	}
+
+	// Recompute without preserveCostLotID updates the second sell lot proportionally (remaining 600 / 6 * 2 = 200).
+	changed2 := RecalcSellLotCosts("AAPL", lots, uuid.Nil())
+	if len(changed2) != 1 || changed2[0].ID != preservedSellID || !changed2[0].Cost.Equal(decimal.NewFromInt(200)) {
+		t.Fatalf("expected preservedSellID recalculated to 200, got %+v", changed2)
 	}
 }

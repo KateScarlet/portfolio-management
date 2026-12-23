@@ -131,4 +131,75 @@ describe("SellModal", () => {
       expect.any(String)
     )
   })
+
+  it("sells manual holding by value even when shares > 0 and rejects invalid fee or zero price", async () => {
+    vi.clearAllMocks()
+    const manualHolding: Holding = {
+      id: "holding-manual",
+      portfolioId: "portfolio-1",
+      assetId: "cash",
+      symbol: "",
+      name: "Manual Fund",
+      market: "",
+      currency: "CNY",
+      shares: "10",
+      price: "0",
+      value: "1000",
+      cost: "1000",
+      accountId: "account-1",
+    }
+    vi.mocked(api.sellHolding).mockResolvedValue({
+      soldHolding: manualHolding,
+      availableFunds: "490",
+    })
+
+    render(
+      <SellModal
+        portfolioId="portfolio-1"
+        holding={manualHolding}
+        displayCurrency="CNY"
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(/卖出金额/)).toBeInTheDocument()
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "500" } })
+    fireEvent.change(inputs[1], { target: { value: "500" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认卖出" }))
+    expect(api.sellHolding).not.toHaveBeenCalled()
+
+    fireEvent.change(inputs[1], { target: { value: "10" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认卖出" }))
+    await waitFor(() => expect(api.sellHolding).toHaveBeenCalled())
+    expect(api.sellHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      "holding-manual",
+      "0",
+      "0",
+      "10",
+      "500",
+      expect.any(String)
+    )
+  })
+
+  it("rejects zero sell price for share-based holding", () => {
+    vi.clearAllMocks()
+    render(
+      <SellModal
+        portfolioId="portfolio-1"
+        holding={tinyHolding}
+        displayCurrency="USD"
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "0.00000001" } })
+    fireEvent.change(inputs[1], { target: { value: "0" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认卖出" }))
+    expect(api.sellHolding).not.toHaveBeenCalled()
+  })
 })

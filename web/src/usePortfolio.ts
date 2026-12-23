@@ -34,7 +34,7 @@ export function usePortfolio(
         if (!cancelled) setLoading(false)
       }
     }
-    fetch()
+    void fetch()
     return () => {
       cancelled = true
     }
@@ -75,6 +75,7 @@ export function usePortfolio(
         await refetchHoldings()
       } catch (e) {
         console.error("Failed to update holding", e)
+        throw e
       }
     },
     [portfolioId, refetchHoldings]
@@ -88,6 +89,7 @@ export function usePortfolio(
         await refetchHoldings()
       } catch (e) {
         console.error("Failed to remove holding", e)
+        throw e
       }
     },
     [portfolioId, refetchHoldings]
@@ -100,6 +102,7 @@ export function usePortfolio(
       setHistory((prev) => [result, ...prev])
     } catch (e) {
       console.error("Failed to save record", e)
+      throw e
     }
   }, [portfolioId, displayCurrency])
 
@@ -111,6 +114,7 @@ export function usePortfolio(
         setHistory((prev) => prev.filter((r) => r.id !== id))
       } catch (e) {
         console.error("Failed to delete record", e)
+        throw e
       }
     },
     [portfolioId]
@@ -119,6 +123,7 @@ export function usePortfolio(
   return {
     holdings,
     setHoldings,
+    refetchHoldings,
     assets,
     history,
     loading,

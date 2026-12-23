@@ -69,3 +69,18 @@ export function getProfitColor(isPositive: boolean, colorScheme: ColorScheme): s
   }
   return isPositive ? "text-emerald-600" : "text-orange-600"
 }
+
+export function toLocalDateInputValue(value?: string | Date): string {
+  const date = value ? new Date(value) : new Date()
+  const valid = Number.isNaN(date.getTime()) ? new Date() : date
+  const y = valid.getFullYear()
+  const m = String(valid.getMonth() + 1).padStart(2, "0")
+  const d = String(valid.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
+
+export function localDateInputToISOString(dateStr?: string): string {
+  if (!dateStr) return new Date().toISOString()
+  const parsed = new Date(`${dateStr}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString()
+}

@@ -46,12 +46,31 @@ func syncKey(userID, portfolioID uuid.UUID) string {
 	return userID.String() + ":" + portfolioID.String()
 }
 
-func New(db *gorm.DB, router *marketsource.Router) *PriceScheduler {
+type Option func(*PriceScheduler)
+
+func WithNotifier(n *Notifier) Option {
+	return func(s *PriceScheduler) {
+		s.notifier = n
+	}
+}
+
+func WithEventBus(eb *EventBus) Option {
+	return func(s *PriceScheduler) {
+		s.eventBus = eb
+	}
+}
+
+func New(db *gorm.DB, router *marketsource.Router, opts ...Option) *PriceScheduler {
 	s := &PriceScheduler{
 		db:     db,
 		router: router,
 		states: make(map[string]*syncState),
 		stopCh: make(chan struct{}),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
 	}
 	s.Start()
 	return s
@@ -182,8 +201,8 @@ func (s *PriceScheduler) stopSchedule(userID, portfolioID uuid.UUID) {
 // StopPortfolio stops scheduled syncs and cleans up state for a deleted portfolio.
 func (s *PriceScheduler) StopPortfolio(userID, portfolioID uuid.UUID) {
 	s.stopSchedule(userID, portfolioID)
-	if s.notifier != nil {
-		s.notifier.CleanupPortfolio(userID, portfolioID)
+	if n := s.getNotifier(); n != nil {
+		n.CleanupPortfolio(userID, portfolioID)
 	}
 }
 
@@ -205,10 +224,11 @@ func (s *PriceScheduler) StopUser(userID uuid.UUID) {
 			stoppedCount++
 		}
 	}
+	n := s.notifier
 	s.mu.Unlock()
 
-	if s.notifier != nil {
-		s.notifier.CleanupUser(userID)
+	if n != nil {
+		n.CleanupUser(userID)
 	}
 	if stoppedCount > 0 {
 		slog.Info("stopped user portfolio syncs", "userId", userID.String(), "count", stoppedCount)
@@ -388,12 +408,12 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 		s.publishEvent(userID, portfolioID, EventPriceUpdated, PriceUpdatedData{Holdings: holdingUpdates})
 	}
 
-	if s.notifier != nil {
+	if n := s.getNotifier(); n != nil {
 		var notifyHoldings []models.Holding
 		if err := s.db.Where("portfolio_id = ?", portfolioID).Find(&notifyHoldings).Error; err != nil {
 			slog.Error("failed to re-query holdings for notification", "portfolioId", portfolioID, "error", err)
 		} else {
-			s.notifier.NotifyAfterSync(userID, portfolioID, notifyHoldings, syncedPrices)
+			n.NotifyAfterSync(userID, portfolioID, notifyHoldings, syncedPrices)
 		}
 	}
 }
@@ -462,18 +482,35 @@ func (s *PriceScheduler) UpdateSchedule(userID, portfolioID uuid.UUID) {
 }
 
 func (s *PriceScheduler) SetNotifier(n *Notifier) {
+	s.mu.Lock()
 	s.notifier = n
+	s.mu.Unlock()
+}
+
+func (s *PriceScheduler) getNotifier() *Notifier {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.notifier
 }
 
 func (s *PriceScheduler) SetEventBus(eb *EventBus) {
+	s.mu.Lock()
 	s.eventBus = eb
+	s.mu.Unlock()
+}
+
+func (s *PriceScheduler) getEventBus() *EventBus {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.eventBus
 }
 
 func (s *PriceScheduler) publishEvent(userID, portfolioID uuid.UUID, eventType string, data any) {
-	if s.eventBus == nil {
+	eb := s.getEventBus()
+	if eb == nil {
 		return
 	}
-	s.eventBus.Publish(userID, Event{
+	eb.Publish(userID, Event{
 		Type:        eventType,
 		PortfolioID: portfolioID.String(),
 		Data:        data,

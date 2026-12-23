@@ -3,7 +3,9 @@ package models
 import (
 	"database/sql/driver"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"sort"
 	"time"
 	"uuid"
 
@@ -145,6 +147,7 @@ type PortfolioRecord struct {
 	Holdings    HoldingSnapshotColumn `gorm:"type:text;not null;default:'[]';comment:持仓快照(JSON数组)" json:"holdings"`
 	Total       decimal.Decimal       `gorm:"type:decimal;default:0;comment:组合总资产" json:"total"`
 	Principal   decimal.Decimal       `gorm:"type:decimal;default:0;comment:投入本金(买入成本+买入手续费)" json:"principal"`
+	Currency    string                `gorm:"size:10;default:'CNY';comment:快照计价货币" json:"currency"`
 }
 
 type Setting struct {
@@ -277,6 +280,102 @@ func CostBasis(lots []HoldingLot) decimal.Decimal {
 		}
 	}
 	return total
+}
+
+func sortLotIndicesChronologically(lots []HoldingLot) []int {
+	indices := make([]int, len(lots))
+	for i := range lots {
+		indices[i] = i
+	}
+	sort.SliceStable(indices, func(i, j int) bool {
+		a := lots[indices[i]]
+		b := lots[indices[j]]
+		if !a.Date.Equal(b.Date) {
+			return a.Date.Before(b.Date)
+		}
+		aSell := a.Type == "sell"
+		bSell := b.Type == "sell"
+		if aSell != bSell {
+			return !aSell
+		}
+		return false
+	})
+	return indices
+}
+
+// ValidateLotsTimeline verifies that running shares (and running value for manual holdings)
+// never become negative at any point along the chronological lot timeline.
+func ValidateLotsTimeline(symbol string, lots []HoldingLot) error {
+	indices := sortLotIndicesChronologically(lots)
+	runningShares := decimal.Zero
+	runningValue := decimal.Zero
+
+	for _, idx := range indices {
+		lot := lots[idx]
+		if lot.Type == "sell" {
+			runningShares = runningShares.Sub(lot.Shares)
+			if runningShares.IsNegative() {
+				return errors.New("交易时间线上存在卖出股数超过当时持仓的情况")
+			}
+			if symbol == "" {
+				runningValue = runningValue.Sub(lot.ValueAdded)
+				if runningValue.IsNegative() {
+					return errors.New("交易时间线上存在卖出金额超过当时持仓市值的情况")
+				}
+			}
+		} else {
+			runningShares = runningShares.Add(lot.Shares)
+			runningValue = runningValue.Add(lot.ValueAdded)
+		}
+	}
+	return nil
+}
+
+// RecalcSellLotCosts recalculates proportional cost basis on sell lots in chronological order.
+// If preserveCostLotID is non-nil, that lot's existing Cost is preserved.
+// Returns the subset of lots whose Cost changed.
+func RecalcSellLotCosts(symbol string, lots []HoldingLot, preserveCostLotID uuid.UUID) []HoldingLot {
+	indices := sortLotIndicesChronologically(lots)
+	runningBasis := decimal.Zero
+	runningShares := decimal.Zero
+	runningValue := decimal.Zero
+	var changed []HoldingLot
+
+	for _, idx := range indices {
+		lot := &lots[idx]
+		if lot.Type == "sell" {
+			var newCost decimal.Decimal
+			if preserveCostLotID != uuid.Nil() && lot.ID == preserveCostLotID {
+				newCost = lot.Cost
+			} else if lot.Shares.IsPositive() && runningShares.IsPositive() {
+				if lot.Shares.GreaterThanOrEqual(runningShares) {
+					newCost = runningBasis
+				} else {
+					newCost = runningBasis.Div(runningShares).Mul(lot.Shares)
+				}
+			} else if symbol == "" && lot.ValueAdded.IsPositive() && runningValue.IsPositive() {
+				if lot.ValueAdded.GreaterThanOrEqual(runningValue) {
+					newCost = runningBasis
+				} else {
+					newCost = runningBasis.Div(runningValue).Mul(lot.ValueAdded)
+				}
+			} else {
+				newCost = decimal.Zero
+			}
+			if !lot.Cost.Equal(newCost) {
+				lot.Cost = newCost
+				changed = append(changed, *lot)
+			}
+			runningBasis = runningBasis.Sub(newCost)
+			runningShares = runningShares.Sub(lot.Shares)
+			runningValue = runningValue.Sub(lot.ValueAdded)
+		} else {
+			runningBasis = runningBasis.Add(lot.Cost)
+			runningShares = runningShares.Add(lot.Shares)
+			runningValue = runningValue.Add(lot.ValueAdded)
+		}
+	}
+	return changed
 }
 
 // TotalFees returns the sum of all lot fees for this holding.

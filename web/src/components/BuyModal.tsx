@@ -2,6 +2,7 @@ import { useState } from "react"
 import Decimal from "decimal.js"
 import { Account, Holding } from "../types"
 import * as api from "../api"
+import { localDateInputToISOString, toLocalDateInputValue } from "../utils"
 import { useToast } from "./toast-context"
 
 interface BuyModalProps {
@@ -14,6 +15,7 @@ interface BuyModalProps {
 }
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000"
+const STANDARD_CURRENCIES = ["CNY", "USD", "HKD", "EUR", "GBP", "JPY"]
 
 export default function BuyModal({
   portfolioId,
@@ -31,7 +33,7 @@ export default function BuyModal({
   const [buyPrice, setBuyPrice] = useState(holding.price ? holding.price.toString() : "")
   const [costCurrency, setCostCurrency] = useState(holding.currency || "CNY")
   const [buyFee, setBuyFee] = useState("")
-  const [buyDate, setBuyDate] = useState(new Date().toISOString().split("T")[0])
+  const [buyDate, setBuyDate] = useState(() => toLocalDateInputValue())
   const [accountId, setAccountId] = useState(
     selectedAccountId ||
       validHoldingAccountId ||
@@ -46,6 +48,11 @@ export default function BuyModal({
 
   const [submitting, setSubmitting] = useState(false)
   const { showToast } = useToast()
+
+  const currencyOptions =
+    holding.currency && !STANDARD_CURRENCIES.includes(holding.currency)
+      ? [...STANDARD_CURRENCIES, holding.currency]
+      : STANDARD_CURRENCIES
 
   const tryDecimal = (value: string): Decimal | null => {
     const trimmed = value.trim()
@@ -64,10 +71,7 @@ export default function BuyModal({
       showToast("请输入有效的手续费", "error")
       return
     }
-    const parsedDate = buyDate ? new Date(buyDate) : new Date()
-    const dateMs = Number.isNaN(parsedDate.getTime())
-      ? new Date().toISOString()
-      : parsedDate.toISOString()
+    const dateMs = localDateInputToISOString(buyDate)
 
     if (isSymbolBased) {
       const sharesNum = tryDecimal(buyShares)
@@ -81,25 +85,27 @@ export default function BuyModal({
         return
       }
 
-      let finalCostPrice = priceNum
-      const targetCurrency = holding.currency || "CNY"
-      if (costCurrency !== targetCurrency) {
-        try {
-          const fxData = await api.fetchExchangeRate(`${costCurrency}${targetCurrency}`)
-          const rate = fxData?.rate ? tryDecimal(fxData.rate) : null
+      setSubmitting(true)
+      try {
+        let finalCostPrice = priceNum
+        let finalFee = feeNum
+        const targetCurrency = holding.currency || "CNY"
+        if (costCurrency !== targetCurrency) {
+          let rate: Decimal | null = null
+          try {
+            const fxData = await api.fetchExchangeRate(`${costCurrency}${targetCurrency}`)
+            rate = fxData?.rate ? tryDecimal(fxData.rate) : null
+          } catch {
+            rate = null
+          }
           if (!rate || !rate.isPositive()) {
             showToast(`汇率获取失败 (${costCurrency}/${targetCurrency})，请稍后重试`, "error")
             return
           }
           finalCostPrice = priceNum.times(rate)
-        } catch {
-          showToast(`汇率获取失败 (${costCurrency}/${targetCurrency})，请稍后重试`, "error")
-          return
+          finalFee = feeNum.times(rate)
         }
-      }
 
-      setSubmitting(true)
-      try {
         const holdingPrice = tryDecimal(String(holding.price ?? "0")) ?? new Decimal(0)
         const result = await api.createHolding(portfolioId, {
           assetId: holding.assetId,
@@ -112,7 +118,7 @@ export default function BuyModal({
           costPrice: finalCostPrice.toString(),
           value: sharesNum.times(holdingPrice).toString(),
           cost: sharesNum.times(finalCostPrice).toString(),
-          fee: feeNum.toString(),
+          fee: finalFee.toString(),
           date: dateMs,
           accountId,
         })
@@ -218,9 +224,11 @@ export default function BuyModal({
                     onChange={(e) => setCostCurrency(e.target.value)}
                     className="px-2 py-2 border border-r-0 border-[#E9ECEF] rounded-l-lg text-xs bg-gray-50 focus:outline-none focus:border-[#1A1A1A] w-17.5"
                   >
-                    <option value="CNY">CNY</option>
-                    <option value="USD">USD</option>
-                    <option value="HKD">HKD</option>
+                    {currencyOptions.map((cur) => (
+                      <option key={cur} value={cur}>
+                        {cur}
+                      </option>
+                    ))}
                   </select>
                   <input
                     type="number"

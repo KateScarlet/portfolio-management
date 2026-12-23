@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
@@ -335,6 +337,12 @@ func TransferBetween(db *gorm.DB) app.HandlerFunc {
 		}
 
 		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := lockAvailableFundsInOrder(tx, user.UserID, []fundLockKey{
+				{portfolioID: portfolioID, currency: body.Currency},
+				{portfolioID: targetPortfolioID, currency: body.Currency},
+			}); err != nil {
+				return err
+			}
 			if err := deductAvailableFund(tx, user.UserID, portfolioID, body.Currency, body.Amount); err != nil {
 				return err
 			}
@@ -442,6 +450,12 @@ func ConvertCurrency(db *gorm.DB) app.HandlerFunc {
 		}
 
 		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := lockAvailableFundsInOrder(tx, user.UserID, []fundLockKey{
+				{portfolioID: portfolioID, currency: body.FromCurrency},
+				{portfolioID: portfolioID, currency: body.ToCurrency},
+			}); err != nil {
+				return err
+			}
 			if err := deductAvailableFund(tx, user.UserID, portfolioID, body.FromCurrency, body.FromAmount); err != nil {
 				return err
 			}
@@ -473,6 +487,35 @@ func ConvertCurrency(db *gorm.DB) app.HandlerFunc {
 
 		c.JSON(consts.StatusCreated, map[string]string{"status": "ok"})
 	}
+}
+
+type fundLockKey struct {
+	portfolioID uuid.UUID
+	currency    string
+}
+
+func lockAvailableFundsInOrder(tx *gorm.DB, userID uuid.UUID, keys []fundLockKey) error {
+	slices.SortFunc(keys, func(a, b fundLockKey) int {
+		if c := strings.Compare(a.portfolioID.String(), b.portfolioID.String()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.currency, b.currency)
+	})
+	for i, k := range keys {
+		if i > 0 && keys[i] == keys[i-1] {
+			continue
+		}
+		var rows []models.AvailableFund
+		err := tx.Model(&models.AvailableFund{}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("user_id = ? AND portfolio_id = ? AND currency = ?", userID, k.portfolioID, k.currency).
+			Select("id").
+			Find(&rows).Error
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func addAvailableFund(tx *gorm.DB, userID, portfolioID uuid.UUID, currency string, amount decimal.Decimal) error {

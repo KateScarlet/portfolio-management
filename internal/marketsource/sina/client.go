@@ -3,6 +3,7 @@ package sina
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -40,7 +41,7 @@ func (c *Client) FetchQuote(symbol, market string) (*marketsource.Quote, error) 
 	querySymbol := marketsource.NormalizeForSource(symbol, market, "sina")
 
 	resp, err := httpClient.R().
-		Get(fmt.Sprintf("https://hq.sinajs.cn/list=%s", querySymbol))
+		Get(fmt.Sprintf("https://hq.sinajs.cn/list=%s", url.QueryEscape(querySymbol)))
 	if err != nil {
 		return nil, fmt.Errorf("sina request failed: %w", err)
 	}
@@ -66,7 +67,7 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 	querySymbol := "fx_s" + strings.ToLower(pair)
 
 	resp, err := httpClient.R().
-		Get(fmt.Sprintf("https://hq.sinajs.cn/list=%s", querySymbol))
+		Get(fmt.Sprintf("https://hq.sinajs.cn/list=%s", url.QueryEscape(querySymbol)))
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("sina forex request failed: %w", err)
 	}

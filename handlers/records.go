@@ -162,6 +162,7 @@ func CreateRecord(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			Holdings:    snapshotHoldings,
 			Total:       total,
 			Principal:   principal,
+			Currency:    displayCurrency,
 		}
 
 		if err := gorm.G[models.PortfolioRecord](db).Create(ctx, &record); err != nil {

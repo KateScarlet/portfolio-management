@@ -23,6 +23,7 @@ import BuyModal from "./BuyModal"
 import SellModal from "./SellModal"
 import ConfirmDialog from "./ConfirmDialog"
 import AssetIcon from "./AssetIcon"
+import { useToast } from "./toast-context"
 
 interface Props {
   selectedAccount: Account | null
@@ -32,6 +33,7 @@ interface Props {
   accounts: Account[]
   onAddHolding: (holding: Omit<Holding, "id">) => Promise<void>
   onRefreshAvailableFunds: () => Promise<void>
+  onHoldingsChange?: () => Promise<void>
 }
 
 export default function AccountView({
@@ -42,7 +44,9 @@ export default function AccountView({
   accounts,
   onAddHolding,
   onRefreshAvailableFunds,
+  onHoldingsChange,
 }: Props) {
+  const { showToast } = useToast()
   const [holdings, setHoldings] = useState<HoldingWithAccount[] | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [isAdding, setIsAdding] = useState(false)
@@ -58,9 +62,10 @@ export default function AccountView({
       setHoldings(data)
     } catch (e) {
       console.error("Failed to load account holdings", e)
+      showToast(e instanceof Error ? e.message : "加载账户持仓失败", "error")
       setHoldings([])
     }
-  }, [selectedAccountId])
+  }, [selectedAccountId, showToast])
 
   useEffect(() => {
     let cancelled = false
@@ -69,45 +74,54 @@ export default function AccountView({
       .then((data) => {
         if (!cancelled) setHoldings(data)
       })
-      .catch(() => {
-        if (!cancelled) setHoldings([])
+      .catch((e) => {
+        if (!cancelled) {
+          showToast(e instanceof Error ? e.message : "加载账户持仓失败", "error")
+          setHoldings([])
+        }
       })
     return () => {
       cancelled = true
     }
-  }, [selectedAccountId])
+  }, [selectedAccountId, showToast])
 
   const handleAddHolding = useCallback(
     async (h: Omit<Holding, "id">) => {
       await onAddHolding(h)
       await loadHoldings()
-      onRefreshAvailableFunds()
+      await onRefreshAvailableFunds()
     },
     [onAddHolding, loadHoldings, onRefreshAvailableFunds]
   )
 
   const handleBuyConfirm = useCallback(async () => {
     await loadHoldings()
-    onRefreshAvailableFunds()
-  }, [loadHoldings, onRefreshAvailableFunds])
+    await onRefreshAvailableFunds()
+    await onHoldingsChange?.()
+  }, [loadHoldings, onRefreshAvailableFunds, onHoldingsChange])
 
   const handleSellConfirm = useCallback(async () => {
     await loadHoldings()
-    onRefreshAvailableFunds()
-  }, [loadHoldings, onRefreshAvailableFunds])
+    await onRefreshAvailableFunds()
+    await onHoldingsChange?.()
+  }, [loadHoldings, onRefreshAvailableFunds, onHoldingsChange])
 
   // Group holdings by account when viewing all accounts
   const showGrouped = !selectedAccount && holdings && holdings.length > 0
   const accountGroups = showGrouped
     ? (() => {
-        const groups = new Map<string, HoldingWithAccount[]>()
+        const groups = new Map<
+          string,
+          { key: string; accountName: string; holdings: HoldingWithAccount[] }
+        >()
         for (const h of holdings) {
-          const key = h.accountName || "未分配"
-          const list = groups.get(key)
-          if (list) list.push(h)
-          else groups.set(key, [h])
+          const key = h.accountId || "unassigned"
+          const accountName = h.accountName || "未分配"
+          const group = groups.get(key)
+          if (group) group.holdings.push(h)
+          else groups.set(key, { key, accountName, holdings: [h] })
         }
-        return Array.from(groups.entries())
+        return Array.from(groups.values())
       })()
     : []
 
@@ -118,7 +132,13 @@ export default function AccountView({
     const cost = toDecimal(h.cost)
     const profit = value.minus(cost)
     const returnRate = cost.isPositive() ? profit.div(cost) : new Decimal(0)
-    const profitColor = getProfitColor(profit.isPositive(), colorScheme)
+    const profitColor = profit.isZero()
+      ? "text-[#6C757D]"
+      : getProfitColor(profit.isPositive(), colorScheme)
+    const hasCost = Boolean(h.cost && !cost.isZero())
+    const hasDividends = toDecimal(h.totalDividends || "0").isPositive()
+    const hasActivity =
+      (h.lots && h.lots.length > 0) || !value.isZero() || !cost.isZero() || hasDividends
 
     return (
       <React.Fragment key={h.id}>
@@ -186,10 +206,10 @@ export default function AccountView({
             )}
           </td>
           <td className="px-6 py-5 text-right font-mono text-sm text-[#495057]">
-            {h.cost && !toDecimal(h.cost).isZero() ? (
+            {hasCost || hasDividends ? (
               <div>
-                <p>{formatCurrencyByCode(h.cost, h.currency || "CNY")}</p>
-                {toDecimal(h.totalDividends || "0").isPositive() && (
+                <p>{hasCost ? formatCurrencyByCode(h.cost, h.currency || "CNY") : "-"}</p>
+                {hasDividends && (
                   <p className="text-[10px] text-yellow-600">
                     累计分红 {formatCurrencyByCode(h.totalDividends || "0", h.currency || "CNY")}
                   </p>
@@ -210,13 +230,15 @@ export default function AccountView({
                   {profit.isPositive() ? "+" : ""}
                   {formatPercent(returnRate.toNumber())}
                 </p>
-              ) : (
+              ) : hasActivity ? (
                 <p className="text-[10px] text-emerald-600">
                   已回本
                   {cost.isNegative()
                     ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), h.currency || "CNY")}`
                     : ""}
                 </p>
+              ) : (
+                <p className="text-[10px] text-[#ADB5BD]">-</p>
               )}
             </div>
           </td>
@@ -361,21 +383,21 @@ export default function AccountView({
                     </td>
                   </tr>
                 ) : showGrouped ? (
-                  accountGroups.map(([accountName, groupHoldings]) => (
-                    <React.Fragment key={accountName}>
+                  accountGroups.map((group) => (
+                    <React.Fragment key={group.key}>
                       <tr>
                         <td colSpan={colSpan} className="px-6 py-3 bg-[#F8F9FA]">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-semibold text-[#1A1A1A]">
-                              {accountName}
+                              {group.accountName}
                             </span>
                             <span className="text-[10px] text-[#6C757D]">
-                              {groupHoldings.length} 个持仓
+                              {group.holdings.length} 个持仓
                             </span>
                           </div>
                         </td>
                       </tr>
-                      {groupHoldings.map((h) => renderHoldingRow(h))}
+                      {group.holdings.map((h) => renderHoldingRow(h))}
                     </React.Fragment>
                   ))
                 ) : (
@@ -415,9 +437,11 @@ export default function AccountView({
             try {
               await api.deleteHolding(deletingHolding.portfolioId!, deletingHolding.id)
               await loadHoldings()
-              onRefreshAvailableFunds()
+              await onRefreshAvailableFunds()
+              await onHoldingsChange?.()
             } catch (e) {
               console.error("Failed to delete holding", e)
+              showToast(e instanceof Error ? e.message : "删除资产失败", "error")
             }
             setDeletingHolding(null)
           }}

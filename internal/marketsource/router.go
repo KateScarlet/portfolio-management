@@ -146,6 +146,13 @@ func (r *Router) ClearAllCaches() {
 	r.userCache.DeleteAll()
 }
 
+// Close stops background expiration goroutines for all router caches.
+func (r *Router) Close() {
+	r.quoteCache.Stop()
+	r.rateCache.Stop()
+	r.userCache.Stop()
+}
+
 // ClearUserCaches clears cached quotes, exchange rates, and source config for a single user.
 func (r *Router) ClearUserCaches(userID uuid.UUID) {
 	prefix := userID.String() + ":"
@@ -168,7 +175,14 @@ func (r *Router) TestSource(source, market, symbol string) (*Quote, error) {
 	if !ok {
 		return nil, fmt.Errorf("source %s not found", source)
 	}
-	return src.FetchQuote(symbol, market)
+	q, err := src.FetchQuote(symbol, market)
+	if err != nil {
+		return nil, err
+	}
+	if q == nil || !q.Price.IsPositive() {
+		return nil, fmt.Errorf("invalid non-positive price for %s", symbol)
+	}
+	return q, nil
 }
 
 // TestExchangeSource tests a specific source's exchange rate directly.
@@ -177,7 +191,14 @@ func (r *Router) TestExchangeSource(source, pair string) (decimal.Decimal, error
 	if !ok {
 		return decimal.Zero, fmt.Errorf("source %s not found", source)
 	}
-	return src.FetchExchangeRate(pair)
+	rate, err := src.FetchExchangeRate(pair)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if !rate.IsPositive() {
+		return decimal.Zero, fmt.Errorf("invalid non-positive exchange rate for %s", pair)
+	}
+	return rate, nil
 }
 
 func (r *Router) SourceNames() map[string]string {
@@ -199,22 +220,22 @@ func (r *Router) AvailableSources() map[string][]string {
 }
 
 func (r *Router) GetUserConfig(userID uuid.UUID) map[string][]string {
-	if userID != (uuid.UUID{}) {
-		if cfg := r.loadUserConfig(userID); cfg != nil {
-			result := make(map[string][]string, len(cfg))
-			for k, v := range cfg {
-				cp := make([]string, len(v))
-				copy(cp, v)
-				result[k] = cp
-			}
-			return result
-		}
-	}
 	result := make(map[string][]string, len(r.defaults))
 	for k, v := range r.defaults {
 		cp := make([]string, len(v))
 		copy(cp, v)
 		result[k] = cp
+	}
+	if userID != (uuid.UUID{}) {
+		if cfg := r.loadUserConfig(userID); cfg != nil {
+			for k, v := range cfg {
+				if len(v) > 0 {
+					cp := make([]string, len(v))
+					copy(cp, v)
+					result[k] = cp
+				}
+			}
+		}
 	}
 	return result
 }
@@ -236,12 +257,12 @@ func (r *Router) UpdateUserConfig(userID uuid.UUID, config map[string][]string) 
 
 	// Try to find existing record first
 	var existing models.Setting
-	result := r.db.Where("key = ? AND user_id = ? AND portfolio_id = ?", "marketSources", userID, uuid.UUID{}).First(&existing)
+	result := r.db.Where(`"key" = ? AND user_id = ? AND portfolio_id = ?`, "marketSources", userID, uuid.UUID{}).First(&existing)
 	if result.Error == nil {
-		// Update existing record
-		result = r.db.Model(&existing).Update("value", string(data))
-	} else {
-		// Create new record
+		result = r.db.Model(&models.Setting{}).
+			Where(`"key" = ? AND user_id = ? AND portfolio_id = ?`, "marketSources", userID, uuid.UUID{}).
+			Update("value", string(data))
+	} else if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		result = r.db.Create(&setting)
 	}
 	if result.Error != nil {

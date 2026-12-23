@@ -8,6 +8,8 @@ import {
   formatShares,
   formatCurrencyByCode,
   getProfitColor,
+  toLocalDateInputValue,
+  localDateInputToISOString,
 } from "./utils"
 
 describe("cn", () => {
@@ -175,5 +177,20 @@ describe("getProfitColor", () => {
 
   it("returns orange for negative in green-up scheme", () => {
     expect(getProfitColor(false, "green-up")).toBe("text-orange-600")
+  })
+})
+
+describe("local date helpers", () => {
+  it("formats local calendar date without UTC shifting", () => {
+    const d = new Date(2026, 0, 5, 23, 59, 0)
+    expect(toLocalDateInputValue(d)).toBe("2026-01-05")
+  })
+
+  it("converts YYYY-MM-DD to ISO string preserving local calendar day", () => {
+    const iso = localDateInputToISOString("2026-07-04")
+    const parsed = new Date(iso)
+    expect(parsed.getFullYear()).toBe(2026)
+    expect(parsed.getMonth()).toBe(6)
+    expect(parsed.getDate()).toBe(4)
   })
 })

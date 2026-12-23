@@ -184,4 +184,50 @@ describe("FundOperationDialog", () => {
     expect(selects[1].querySelector('option[value="USD"]')).toBeInTheDocument()
     expect(screen.getByTitle("目标币种没有可用资金，无法互换")).toBeDisabled()
   })
+
+  it("discards stale FX response after switching target currency", async () => {
+    let resolveFirst!: (value: { rate: string }) => void
+    let resolveSecond!: (value: { rate: string }) => void
+    vi.mocked(api.fetchExchangeRate)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve
+          })
+      )
+
+    render(
+      <FundOperationDialog
+        type="convert"
+        portfolios={[]}
+        availableFunds={[{ currency: "USD", amount: "100" }]}
+        currentPortfolioId="portfolio-1"
+        currentCurrency="USD"
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    const selects = screen.getAllByRole("combobox")
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "10" } })
+    fireEvent.click(screen.getByRole("button", { name: "获取最新汇率" }))
+
+    fireEvent.change(selects[1], { target: { value: "EUR" } })
+    fireEvent.click(screen.getByRole("button", { name: "获取最新汇率" }))
+
+    resolveFirst({ rate: "7.5" })
+    await waitFor(() => expect(api.fetchExchangeRate).toHaveBeenCalledTimes(2))
+    expect(inputs[2]).toHaveValue(null)
+
+    resolveSecond({ rate: "0.9" })
+    await waitFor(() => expect(inputs[2]).toHaveValue(0.9))
+    expect(inputs[1]).toHaveValue(9)
+  })
 })

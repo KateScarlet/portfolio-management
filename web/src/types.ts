@@ -21,6 +21,11 @@ export interface FundTransaction {
     | "sell"
     | "dividend_cash"
     | "dividend_reinvest"
+    | "delete"
+    | "delete_refund"
+    | "delete_deduct"
+    | "adjust_refund"
+    | "adjust_deduct"
   amount: string
   currency: string
   targetPortfolioId?: string
@@ -145,11 +150,12 @@ export interface HoldingSnapshot {
 
 export interface PortfolioRecord {
   id: string
-  timestamp: number
+  timestamp: string | number
   assets: Record<AssetId, string>
   holdings: HoldingSnapshot[]
   total: string
   principal: string
+  currency?: string
 }
 
 export type ColorScheme = "green-up" | "red-up"

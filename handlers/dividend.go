@@ -343,8 +343,14 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 			if err != nil {
 				return err
 			}
+			if err := models.ValidateLotsTimeline(holding.Symbol, lots); err != nil {
+				return &httpError{status: consts.StatusConflict, msg: err.Error()}
+			}
 			holding.TotalDividends = holding.TotalDividends.Add(newNetAmount.Sub(dividend.NetAmount))
 			models.RecalcFromLots(&holding, lots)
+			if holding.Shares.IsNegative() || (holding.Symbol == "" && holding.Value.IsNegative()) {
+				return &httpError{status: consts.StatusConflict, msg: "操作会导致持仓数量或市值为负数"}
+			}
 			if err := tx.Model(&holding).Updates(map[string]any{
 				"shares": holding.Shares, "value": holding.Value, "cost": holding.Cost, "cost_price": holding.CostPrice,
 				"total_dividends": holding.TotalDividends,
@@ -433,7 +439,13 @@ func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 			if err != nil {
 				return err
 			}
+			if err := models.ValidateLotsTimeline(holding.Symbol, lots); err != nil {
+				return &httpError{status: consts.StatusConflict, msg: err.Error()}
+			}
 			models.RecalcFromLots(&holding, lots)
+			if holding.Shares.IsNegative() || (holding.Symbol == "" && holding.Value.IsNegative()) {
+				return &httpError{status: consts.StatusConflict, msg: "操作会导致持仓数量或市值为负数"}
+			}
 			if err := tx.Model(&holding).Updates(map[string]any{
 				"shares": holding.Shares, "value": holding.Value, "cost": holding.Cost, "cost_price": holding.CostPrice,
 				"total_dividends": holding.TotalDividends,

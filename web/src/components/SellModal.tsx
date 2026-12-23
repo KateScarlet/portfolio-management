@@ -1,6 +1,11 @@
 import { useState } from "react"
 import { Account, Holding, MergedHolding, MergedHoldingAccount } from "../types"
-import { formatCurrencyByCode, toDecimal } from "../utils"
+import {
+  formatCurrencyByCode,
+  localDateInputToISOString,
+  toDecimal,
+  toLocalDateInputValue,
+} from "../utils"
 import * as api from "../api"
 import { useToast } from "./toast-context"
 
@@ -43,15 +48,15 @@ export default function SellModal({
   const initialAccount = mergedAccounts.find((a) => a.accountId === initialAccountId)
   const initialMaxShares = initialAccount ? initialAccount.shares : holding.shares || "0"
   const initialMaxValue = initialAccount ? initialAccount.value : holding.value || "0"
+  const initialIsShareBased = Boolean(holding.symbol) && toDecimal(initialMaxShares).isPositive()
   const holdingCurrency = holding.currency || displayCurrency
 
   const [sellPrice, setSellPrice] = useState(
-    toDecimal(initialMaxShares).isPositive()
-      ? (holding.price || "0").toString()
-      : initialMaxValue.toString()
+    initialIsShareBased ? (holding.price || "0").toString() : initialMaxValue.toString()
   )
   const [sellFee, setSellFee] = useState("")
-  const [sellDate, setSellDate] = useState(new Date().toISOString().split("T")[0])
+  const [sellDate, setSellDate] = useState(() => toLocalDateInputValue())
+  const [submitting, setSubmitting] = useState(false)
 
   const { showToast } = useToast()
 
@@ -59,9 +64,9 @@ export default function SellModal({
   const selectedAccount = mergedAccounts.find((a) => a.accountId === accountId)
   const maxShares = selectedAccount ? selectedAccount.shares : holding.shares || "0"
   const maxValue = selectedAccount ? selectedAccount.value : holding.value || "0"
-  const isShareBased = toDecimal(maxShares).isPositive()
+  const isShareBased = Boolean(holding.symbol) && toDecimal(maxShares).isPositive()
   const [sellShares, setSellShares] = useState(
-    toDecimal(initialMaxShares).isPositive() ? initialMaxShares.toString() : ""
+    initialIsShareBased ? initialMaxShares.toString() : ""
   )
 
   // 当账户切换时，重置卖出份额/金额
@@ -70,8 +75,9 @@ export default function SellModal({
     const newAccount = mergedAccounts.find((a) => a.accountId === newAccountId)
     const newMaxShares = newAccount ? newAccount.shares : holding.shares || "0"
     const newMaxValue = newAccount ? newAccount.value : holding.value || "0"
-    if (toDecimal(newMaxShares).isPositive()) {
+    if (Boolean(holding.symbol) && toDecimal(newMaxShares).isPositive()) {
       setSellShares(newMaxShares.toString())
+      setSellPrice((holding.price || "0").toString())
     } else {
       setSellShares("")
       setSellPrice(newMaxValue.toString())
@@ -79,10 +85,15 @@ export default function SellModal({
   }
 
   const confirmSell = async () => {
-    const feeStr = sellFee || "0"
-    const dateMs = sellDate ? new Date(sellDate).toISOString() : new Date().toISOString()
+    const parsedFee = sellFee.trim() ? parseDecimalInput(sellFee.trim()) : toDecimal(0)
+    if (!parsedFee || parsedFee.isNegative()) {
+      showToast("请输入有效的手续费", "error")
+      return
+    }
+    const feeStr = parsedFee.toString()
+    const dateMs = localDateInputToISOString(sellDate)
 
-    if (isShareBased && (holding.symbol || holding.price)) {
+    if (isShareBased) {
       const sShares = parseDecimalInput(sellShares)
       const sPrice = parseDecimalInput(sellPrice)
       if (!sShares?.isPositive()) {
@@ -93,14 +104,19 @@ export default function SellModal({
         showToast(`卖出份额不能超过持有量 ${maxShares}`, "error")
         return
       }
-      if (!sPrice || sPrice.isNegative()) {
+      if (!sPrice?.isPositive()) {
         showToast("请输入有效的卖出价格", "error")
+        return
+      }
+      if (parsedFee.isPositive() && !parsedFee.lessThan(sShares.times(sPrice))) {
+        showToast("手续费不能超过卖出收入", "error")
         return
       }
 
       const targetHoldingId =
         mergedAccounts.length > 0 ? selectedAccount?.holdingId || holding.id : holding.id
 
+      setSubmitting(true)
       try {
         const result = await api.sellHolding(
           portfolioId,
@@ -116,6 +132,8 @@ export default function SellModal({
       } catch (e) {
         console.error("Failed to sell holding", e)
         showToast(e instanceof Error ? e.message : "卖出失败，请重试", "error")
+      } finally {
+        setSubmitting(false)
       }
     } else {
       const sValue = parseDecimalInput(sellPrice)
@@ -130,10 +148,15 @@ export default function SellModal({
         )
         return
       }
+      if (parsedFee.isPositive() && !parsedFee.lessThan(sValue)) {
+        showToast("手续费不能超过卖出收入", "error")
+        return
+      }
 
       const targetHoldingId =
         mergedAccounts.length > 0 ? selectedAccount?.holdingId || holding.id : holding.id
 
+      setSubmitting(true)
       try {
         const result = await api.sellHolding(
           portfolioId,
@@ -149,6 +172,8 @@ export default function SellModal({
       } catch (e) {
         console.error("Failed to sell holding", e)
         showToast(e instanceof Error ? e.message : "卖出失败，请重试", "error")
+      } finally {
+        setSubmitting(false)
       }
     }
   }
@@ -174,7 +199,7 @@ export default function SellModal({
               >
                 {mergedAccounts.map((a) => (
                   <option key={a.accountId} value={a.accountId}>
-                    {toDecimal(a.shares).isPositive()
+                    {Boolean(holding.symbol) && toDecimal(a.shares).isPositive()
                       ? `${a.accountName} (${a.shares}股)`
                       : `${a.accountName} (${formatCurrencyByCode(a.value, holdingCurrency)})`}
                   </option>
@@ -258,9 +283,10 @@ export default function SellModal({
           </button>
           <button
             onClick={confirmSell}
-            className="px-4 py-2 text-sm font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-xl transition-colors shadow-sm"
+            disabled={submitting}
+            className="px-4 py-2 text-sm font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-xl transition-colors shadow-sm disabled:opacity-50"
           >
-            确认卖出
+            {submitting ? "提交中..." : "确认卖出"}
           </button>
         </div>
       </div>

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"strings"
 	"uuid"
 
 	"portfolio-management/db"
@@ -18,19 +19,19 @@ import (
 	"gorm.io/gorm"
 )
 
-func getProvider(ctx context.Context, cfg *db.Config) (*oidc.Provider, error) {
-	return oidc.NewProvider(ctx, cfg.OIDC.Issuer)
+func getProvider(ctx context.Context, oidcCfg db.OIDCConfig) (*oidc.Provider, error) {
+	return oidc.NewProvider(ctx, oidcCfg.Issuer)
 }
 
-func newOAuth2Config(ctx context.Context, cfg *db.Config) (*oauth2.Config, error) {
-	provider, err := getProvider(ctx, cfg)
+func newOAuth2Config(ctx context.Context, oidcCfg db.OIDCConfig) (*oauth2.Config, error) {
+	provider, err := getProvider(ctx, oidcCfg)
 	if err != nil {
 		return nil, err
 	}
 	return &oauth2.Config{
-		ClientID:     cfg.OIDC.ClientID,
-		ClientSecret: cfg.OIDC.ClientSecret,
-		RedirectURL:  cfg.OIDC.RedirectURL,
+		ClientID:     oidcCfg.ClientID,
+		ClientSecret: oidcCfg.ClientSecret,
+		RedirectURL:  oidcCfg.RedirectURL,
 		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
 		Endpoint:     provider.Endpoint(),
 	}, nil
@@ -38,7 +39,8 @@ func newOAuth2Config(ctx context.Context, cfg *db.Config) (*oauth2.Config, error
 
 func OIDCLogin(cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		if !cfg.OIDC.Enabled {
+		oidcCfg := cfg.GetOIDC()
+		if !oidcCfg.Enabled {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "SSO未启用"})
 			return
 		}
@@ -50,7 +52,7 @@ func OIDCLogin(cfg *db.Config) app.HandlerFunc {
 		}
 		setAuthCookie(c, "oidc_state", state, 600, cfg)
 
-		oauth2Config, err := newOAuth2Config(ctx, cfg)
+		oauth2Config, err := newOAuth2Config(ctx, oidcCfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "连接OIDC Provider失败"})
 			return
@@ -62,7 +64,8 @@ func OIDCLogin(cfg *db.Config) app.HandlerFunc {
 
 func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		if !cfg.OIDC.Enabled {
+		oidcCfg := cfg.GetOIDC()
+		if !oidcCfg.Enabled {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "SSO未启用"})
 			return
 		}
@@ -82,7 +85,7 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		oauth2Config, err := newOAuth2Config(ctx, cfg)
+		oauth2Config, err := newOAuth2Config(ctx, oidcCfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "连接OIDC Provider失败"})
 			return
@@ -93,14 +96,14 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		provider, err := getProvider(ctx, cfg)
+		provider, err := getProvider(ctx, oidcCfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "连接OIDC Provider失败"})
 			return
 		}
 
 		oidcConfig := &oidc.Config{
-			ClientID: cfg.OIDC.ClientID,
+			ClientID: oidcCfg.ClientID,
 		}
 		verifier := provider.Verifier(oidcConfig)
 		rawIDToken, ok := token.Extra("id_token").(string)
@@ -126,7 +129,11 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		sub := claims.Sub
+		sub := strings.TrimSpace(claims.Sub)
+		if sub == "" {
+			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "ID Token 缺少 sub 声明"})
+			return
+		}
 		username := claims.PreferredUser
 		if username == "" {
 			username = claims.Email
@@ -150,20 +157,29 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 				SSOProvider: "oidc",
 				SSOId:       sub,
 			}
-			if err := gormDB.Create(&user).Error; err != nil {
-				c.JSON(consts.StatusConflict, map[string]string{"error": "创建用户失败，用户名 '" + username + "' 可能已被占用: " + err.Error()})
-				return
-			}
-			if err := ensureDefaultPortfolio(gormDB, user.ID); err != nil {
-				slog.Error("failed to create default portfolio for OIDC user", "error", err, "userId", user.ID)
-				gormDB.Delete(&user)
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "创建默认组合失败"})
-				return
-			}
-			if err := ensureDefaultAccount(gormDB, user.ID); err != nil {
-				slog.Error("failed to create default account for OIDC user", "error", err, "userId", user.ID)
-				gormDB.Delete(&user)
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "创建默认账户失败"})
+			txErr := gormDB.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Create(&user).Error; err != nil {
+					if isDuplicateKeyError(err) {
+						return &httpError{status: consts.StatusConflict, msg: "创建用户失败，用户名 '" + username + "' 可能已被占用: " + err.Error()}
+					}
+					return &httpError{status: consts.StatusConflict, msg: "创建用户失败: " + err.Error()}
+				}
+				if err := ensureDefaultPortfolioTx(tx, user.ID); err != nil {
+					slog.Error("failed to create default portfolio for OIDC user", "error", err, "userId", user.ID)
+					return &httpError{status: consts.StatusInternalServerError, msg: "创建默认组合失败"}
+				}
+				if err := ensureDefaultAccountTx(tx, user.ID); err != nil {
+					slog.Error("failed to create default account for OIDC user", "error", err, "userId", user.ID)
+					return &httpError{status: consts.StatusInternalServerError, msg: "创建默认账户失败"}
+				}
+				return nil
+			})
+			if txErr != nil {
+				if he, ok := errors.AsType[*httpError](txErr); ok {
+					c.JSON(he.status, map[string]string{"error": he.msg})
+				} else {
+					c.JSON(consts.StatusInternalServerError, map[string]string{"error": "创建用户失败"})
+				}
 				return
 			}
 		case err != nil:
@@ -172,8 +188,9 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		case user.Username != username:
 			if err := gormDB.Model(&user).Update("username", username).Error; err != nil {
 				slog.Error("failed to update OIDC username", "error", err, "userId", user.ID)
+			} else {
+				user.Username = username
 			}
-			user.Username = username
 		}
 
 		tokenStr, err := generateToken(&user)
@@ -189,18 +206,20 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 
 func OIDCStatus(cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		c.JSON(consts.StatusOK, map[string]bool{"enabled": cfg.OIDC.Enabled})
+		oidcCfg := cfg.GetOIDC()
+		c.JSON(consts.StatusOK, map[string]bool{"enabled": oidcCfg.Enabled})
 	}
 }
 
 func GetOIDCConfig(cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
+		oidcCfg := cfg.GetOIDC()
 		c.JSON(consts.StatusOK, map[string]any{
-			"enabled":      cfg.OIDC.Enabled,
-			"issuer":       cfg.OIDC.Issuer,
-			"clientID":     cfg.OIDC.ClientID,
-			"clientSecret": cfg.OIDC.ClientSecret,
-			"redirectURL":  cfg.OIDC.RedirectURL,
+			"enabled":      oidcCfg.Enabled,
+			"issuer":       oidcCfg.Issuer,
+			"clientID":     oidcCfg.ClientID,
+			"clientSecret": oidcCfg.ClientSecret,
+			"redirectURL":  oidcCfg.RedirectURL,
 		})
 	}
 }
@@ -219,34 +238,35 @@ func UpdateOIDCConfig(cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		if body.Enabled != nil {
-			cfg.OIDC.Enabled = *body.Enabled
-		}
-		if body.Issuer != nil {
-			cfg.OIDC.Issuer = *body.Issuer
-		}
-		if body.ClientID != nil {
-			cfg.OIDC.ClientID = *body.ClientID
-		}
-		if body.ClientSecret != nil {
-			cfg.OIDC.ClientSecret = *body.ClientSecret
-		}
-		if body.RedirectURL != nil {
-			cfg.OIDC.RedirectURL = *body.RedirectURL
-		}
-
-		if err := db.SaveConfig(cfg); err != nil {
+		updated, err := cfg.UpdateOIDC(func(oidcCfg *db.OIDCConfig) {
+			if body.Enabled != nil {
+				oidcCfg.Enabled = *body.Enabled
+			}
+			if body.Issuer != nil {
+				oidcCfg.Issuer = *body.Issuer
+			}
+			if body.ClientID != nil {
+				oidcCfg.ClientID = *body.ClientID
+			}
+			if body.ClientSecret != nil {
+				oidcCfg.ClientSecret = *body.ClientSecret
+			}
+			if body.RedirectURL != nil {
+				oidcCfg.RedirectURL = *body.RedirectURL
+			}
+		})
+		if err != nil {
 			slog.Error("failed to save OIDC config", "error", err)
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "保存配置失败"})
 			return
 		}
 
 		c.JSON(consts.StatusOK, map[string]any{
-			"enabled":      cfg.OIDC.Enabled,
-			"issuer":       cfg.OIDC.Issuer,
-			"clientID":     cfg.OIDC.ClientID,
-			"clientSecret": cfg.OIDC.ClientSecret,
-			"redirectURL":  cfg.OIDC.RedirectURL,
+			"enabled":      updated.Enabled,
+			"issuer":       updated.Issuer,
+			"clientID":     updated.ClientID,
+			"clientSecret": updated.ClientSecret,
+			"redirectURL":  updated.RedirectURL,
 		})
 	}
 }
@@ -261,13 +281,14 @@ func generateState() (string, error) {
 
 func GetWebAuthnConfig(cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		rpOrigins := cfg.WebAuthn.RPOrigins
+		webAuthnCfg := cfg.GetWebAuthn()
+		rpOrigins := webAuthnCfg.RPOrigins
 		if rpOrigins == nil {
 			rpOrigins = []string{}
 		}
 		c.JSON(consts.StatusOK, map[string]any{
-			"enabled":   cfg.WebAuthn.Enabled,
-			"rpid":      cfg.WebAuthn.RPID,
+			"enabled":   webAuthnCfg.Enabled,
+			"rpid":      webAuthnCfg.RPID,
 			"rpOrigins": rpOrigins,
 		})
 	}
@@ -285,29 +306,30 @@ func UpdateWebAuthnConfig(cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		if body.Enabled != nil {
-			cfg.WebAuthn.Enabled = *body.Enabled
-		}
-		if body.RPID != nil {
-			cfg.WebAuthn.RPID = *body.RPID
-		}
-		if body.RPOrigins != nil {
-			cfg.WebAuthn.RPOrigins = *body.RPOrigins
-		}
-
-		if err := db.SaveConfig(cfg); err != nil {
+		updated, err := cfg.UpdateWebAuthn(func(webAuthnCfg *db.WebAuthnConfig) {
+			if body.Enabled != nil {
+				webAuthnCfg.Enabled = *body.Enabled
+			}
+			if body.RPID != nil {
+				webAuthnCfg.RPID = *body.RPID
+			}
+			if body.RPOrigins != nil {
+				webAuthnCfg.RPOrigins = *body.RPOrigins
+			}
+		})
+		if err != nil {
 			slog.Error("failed to save WebAuthn config", "error", err)
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "保存配置失败"})
 			return
 		}
 
-		rpOrigins := cfg.WebAuthn.RPOrigins
+		rpOrigins := updated.RPOrigins
 		if rpOrigins == nil {
 			rpOrigins = []string{}
 		}
 		c.JSON(consts.StatusOK, map[string]any{
-			"enabled":   cfg.WebAuthn.Enabled,
-			"rpid":      cfg.WebAuthn.RPID,
+			"enabled":   updated.Enabled,
+			"rpid":      updated.RPID,
 			"rpOrigins": rpOrigins,
 		})
 	}

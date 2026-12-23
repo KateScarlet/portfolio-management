@@ -548,6 +548,10 @@ export async function testMarketSourcesStream(
     const decoder = new TextDecoder()
     let buffer = ""
     let eventType = ""
+    let completed = false
+    let totalCount = 0
+    let successCount = 0
+    let failCount = 0
 
     const processLines = (lines: string[]) => {
       for (const rawLine of lines) {
@@ -561,8 +565,15 @@ export async function testMarketSourcesStream(
           try {
             const parsed = JSON.parse(data)
             if (eventType === "source-test-result") {
+              totalCount += 1
+              if (parsed.result?.success) {
+                successCount += 1
+              } else {
+                failCount += 1
+              }
               options.onResult(parsed.key, parsed.source, parsed.market, parsed.result)
             } else if (eventType === "source-test-complete") {
+              completed = true
               options.onComplete(parsed)
             }
           } catch {
@@ -585,6 +596,9 @@ export async function testMarketSourcesStream(
     buffer += decoder.decode()
     if (buffer.length > 0) {
       processLines(buffer.split("\n"))
+    }
+    if (!completed) {
+      options.onComplete({ total: totalCount, success: successCount, failed: failCount })
     }
   } catch (err) {
     options.onError(err instanceof Error ? err : new Error(String(err)))

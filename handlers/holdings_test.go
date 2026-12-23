@@ -1175,3 +1175,92 @@ func TestUpdateLotAndDeleteLot_RejectNegativeFieldsAndNegativeValue(t *testing.T
 		t.Fatalf("expected 400 when deleting buy lot causes negative manual holding value, got %d: %s", cDel.Response.StatusCode(), cDel.Response.Body())
 	}
 }
+
+func TestDeleteHolding_InvalidUUID(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	c := newUserCtx("DELETE", "/api/portfolios/"+testPortfolioID.String()+"/holdings/not-a-uuid", nil)
+	c.Params = append(c.Params, param.Param{Key: "id", Value: "not-a-uuid"})
+	DeleteHolding(db)(context.Background(), c)
+	if c.Response.StatusCode() != 404 {
+		t.Fatalf("expected 404 for invalid holding UUID, got %d", c.Response.StatusCode())
+	}
+}
+
+func TestCreateHolding_ValidationEdgeCases(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			name: "negative price",
+			body: map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "1", "price": "-10", "cost": "10", "value": "10"},
+		},
+		{
+			name: "negative value",
+			body: map[string]any{"assetId": "cash", "name": "Cash", "cost": "10", "value": "-5"},
+		},
+		{
+			name: "register only with positive value",
+			body: map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "0", "price": "100", "cost": "0", "value": "100", "fee": "0"},
+		},
+		{
+			name: "register only with positive fee",
+			body: map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "0", "price": "100", "cost": "0", "value": "0", "fee": "5"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newUserCtx("POST", "/api/holdings", tc.body)
+			CreateHolding(db)(context.Background(), c)
+			if c.Response.StatusCode() != 400 {
+				t.Fatalf("expected 400 for %s, got %d: %s", tc.name, c.Response.StatusCode(), c.Response.Body())
+			}
+		})
+	}
+}
+
+func TestUpdateLot_SellFeeExceedsProceeds(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	var defaultAccount models.Account
+	if err := db.Where("user_id = ? AND is_default = ?", testUserID, true).First(&defaultAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, Currency: "CNY", Amount: decimal.NewFromInt(10000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "stocks", Symbol: "AAPL", Currency: "CNY",
+		Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Value: decimal.NewFromInt(500), Cost: decimal.NewFromInt(500),
+	}
+	buyLot := models.HoldingLot{
+		ID: uuid.New(), HoldingID: h.ID, Type: "buy", Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Shares: decimal.NewFromInt(10), CostPrice: decimal.NewFromInt(100), Cost: decimal.NewFromInt(1000), ValueAdded: decimal.NewFromInt(1000),
+	}
+	sellLot := models.HoldingLot{
+		ID: uuid.New(), HoldingID: h.ID, Type: "sell", Date: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
+		Shares: decimal.NewFromInt(5), CostPrice: decimal.NewFromInt(100), Cost: decimal.NewFromInt(500), ValueAdded: decimal.NewFromInt(500), Fee: decimal.NewFromInt(5),
+	}
+	if err := db.Create(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&buyLot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&sellLot).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := newUserCtx("PATCH", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/lots/"+sellLot.ID.String(), map[string]any{
+		"fee": "500",
+	})
+	c.Params = append(c.Params, param.Param{Key: "hid", Value: h.ID.String()}, param.Param{Key: "lid", Value: sellLot.ID.String()})
+	UpdateLot(db)(context.Background(), c)
+	if c.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 when sell fee >= proceeds, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+}

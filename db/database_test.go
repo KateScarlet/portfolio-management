@@ -149,3 +149,98 @@ func containsSubstr(s, substr string) bool {
 	}
 	return false
 }
+
+func TestConfig_ConcurrentOIDCAndWebAuthn(t *testing.T) {
+	dir := t.TempDir()
+	SetBaseDir(dir)
+	defer SetBaseDir("")
+
+	cfg := &Config{JWTSecret: "secret"}
+	cfg.WebAuthn.RPOrigins = []string{"https://example.com"}
+
+	var done = make(chan struct{})
+	errCh := make(chan error, 40)
+
+	// Writers
+	go func() {
+		defer func() { done <- struct{}{} }()
+		for i := range 20 {
+			if _, err := cfg.UpdateOIDC(func(o *OIDCConfig) {
+				o.Enabled = i%2 == 0
+				o.Issuer = "https://issuer.example.com"
+			}); err != nil {
+				errCh <- err
+			}
+		}
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		for i := range 20 {
+			if _, err := cfg.UpdateWebAuthn(func(w *WebAuthnConfig) {
+				w.Enabled = i%2 == 0
+				w.RPOrigins = []string{"https://app.example.com"}
+			}); err != nil {
+				errCh <- err
+			}
+		}
+	}()
+	// Readers
+	go func() {
+		defer func() { done <- struct{}{} }()
+		for range 40 {
+			_ = cfg.GetOIDC()
+			wa := cfg.GetWebAuthn()
+			if len(wa.RPOrigins) > 0 {
+				wa.RPOrigins[0] = "mutated"
+			}
+		}
+	}()
+
+	for range 3 {
+		<-done
+	}
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("unexpected concurrent update error: %v", err)
+	}
+	if got := cfg.GetWebAuthn().RPOrigins; len(got) != 1 || got[0] != "https://app.example.com" {
+		t.Fatalf("expected cloned RPOrigins unaffected by caller mutation, got %v", got)
+	}
+}
+
+func TestConfig_FailedSavePreservesMemoryState(t *testing.T) {
+	dir := t.TempDir()
+	// Create a regular file at "config" path so MkdirAll/write fails cleanly
+	if err := os.WriteFile(filepath.Join(dir, "config"), []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	SetBaseDir(dir)
+	defer SetBaseDir("")
+
+	cfg := &Config{
+		JWTSecret: "secret",
+		OIDC:      OIDCConfig{Enabled: false, Issuer: "https://old.example.com"},
+		WebAuthn:  WebAuthnConfig{Enabled: false, RPID: "old.example.com", RPOrigins: []string{"https://old.example.com"}},
+	}
+
+	if _, err := cfg.UpdateOIDC(func(o *OIDCConfig) {
+		o.Enabled = true
+		o.Issuer = "https://new.example.com"
+	}); err == nil {
+		t.Fatal("expected UpdateOIDC to fail when config path is not a directory")
+	}
+	if got := cfg.GetOIDC(); got.Enabled || got.Issuer != "https://old.example.com" {
+		t.Fatalf("expected in-memory OIDC config unchanged, got %+v", got)
+	}
+
+	if _, err := cfg.UpdateWebAuthn(func(w *WebAuthnConfig) {
+		w.Enabled = true
+		w.RPID = "new.example.com"
+		w.RPOrigins = []string{"https://new.example.com"}
+	}); err == nil {
+		t.Fatal("expected UpdateWebAuthn to fail when config path is not a directory")
+	}
+	if got := cfg.GetWebAuthn(); got.Enabled || got.RPID != "old.example.com" || len(got.RPOrigins) != 1 || got.RPOrigins[0] != "https://old.example.com" {
+		t.Fatalf("expected in-memory WebAuthn config unchanged, got %+v", got)
+	}
+}

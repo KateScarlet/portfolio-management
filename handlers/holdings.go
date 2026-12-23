@@ -16,6 +16,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -295,8 +296,21 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "手续费不能为负数"})
 			return
 		}
+		if input.Price.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "价格不能为负数"})
+			return
+		}
+		if input.Value.IsNegative() {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "市值不能为负数"})
+			return
+		}
+		input.TotalDividends = decimal.Zero
 
 		isRegisterOnly := input.Shares.IsZero() && input.Cost.IsZero()
+		if isRegisterOnly && (input.Value.IsPositive() || input.Fee.IsPositive()) {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "仅登记资产时市值和手续费必须为 0"})
+			return
+		}
 
 		var created bool
 		var result models.Holding
@@ -319,9 +333,13 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 			var existing models.Holding
 			var res *gorm.DB
 			if input.Symbol != "" {
-				res = tx.Where("portfolio_id = ? AND symbol = ? AND account_id = ? AND symbol != ''", portfolioID, input.Symbol, input.AccountID).First(&existing)
+				res = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("portfolio_id = ? AND symbol = ? AND account_id = ? AND symbol != ''", portfolioID, input.Symbol, input.AccountID).
+					First(&existing)
 			} else {
-				res = tx.Where("portfolio_id = ? AND name = ? AND asset_id = ? AND account_id = ? AND symbol = ''", portfolioID, input.Name, input.AssetId, input.AccountID).First(&existing)
+				res = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("portfolio_id = ? AND name = ? AND asset_id = ? AND account_id = ? AND symbol = ''", portfolioID, input.Name, input.AssetId, input.AccountID).
+					First(&existing)
 			}
 
 			if res.Error == nil {
@@ -348,7 +366,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 						msg:    fmt.Sprintf("该资产已存在且所属市场为 %s，不能与 %s 合并", existing.Market, input.Market),
 					}
 				}
-				// Load existing lots, append new lot, replace all
+				// Load existing lots and append new lot without replacing historical rows
 				existingLots, err := models.LoadLots(tx, existing.ID)
 				if err != nil {
 					return err
@@ -376,7 +394,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				if err := tx.Save(&existing).Error; err != nil {
 					return err
 				}
-				if err := models.ReplaceLots(tx, existing.ID, existingLots); err != nil {
+				if err := models.CreateLot(tx, &newLot); err != nil {
 					return err
 				}
 				resultLots = existingLots
@@ -584,7 +602,25 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 
-			if hasNewValue && holding.Symbol != "" {
+			effectiveSymbol := holding.Symbol
+			if symRaw, ok := safeUpdates["symbol"]; ok {
+				effectiveSymbol = fmt.Sprint(symRaw)
+			}
+			effectiveMarket := holding.Market
+			if marketRaw, ok := safeUpdates["market"]; ok {
+				effectiveMarket = fmt.Sprint(marketRaw)
+			}
+			if effectiveSymbol != "" && effectiveMarket != "" {
+				normalized := marketsource.NormalizeSymbol(effectiveSymbol, effectiveMarket)
+				_, hasSym := safeUpdates["symbol"]
+				_, hasMkt := safeUpdates["market"]
+				if hasSym || hasMkt || normalized != holding.Symbol {
+					safeUpdates["symbol"] = normalized
+				}
+				effectiveSymbol = normalized
+			}
+
+			if hasNewValue && effectiveSymbol != "" {
 				return &httpError{status: consts.StatusBadRequest, msg: "不能直接更新股票类持仓的价值"}
 			}
 
@@ -594,15 +630,11 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				}
 			}
 
-			effectiveSymbol := holding.Symbol
-			if symRaw, ok := safeUpdates["symbol"]; ok {
-				effectiveSymbol = fmt.Sprint(symRaw)
-			}
 			if hasNewPrice && effectiveSymbol != "" {
 				safeUpdates["value"] = holding.Shares.Mul(newPrice)
 			}
 
-			if hasNewValue && holding.Symbol == "" {
+			if hasNewValue && effectiveSymbol == "" {
 				loadedLots, err := models.LoadLots(tx, holding.ID)
 				if err != nil {
 					return err
@@ -638,6 +670,12 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 
 			if len(safeUpdates) > 0 {
 				if err := tx.Model(&holding).Updates(safeUpdates).Error; err != nil {
+					if errors.Is(err, gorm.ErrDuplicatedKey) {
+						return &httpError{status: consts.StatusConflict, msg: "目标账户中已存在相同的持仓"}
+					}
+					if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+						return &httpError{status: consts.StatusConflict, msg: "目标账户中已存在相同的持仓"}
+					}
 					return err
 				}
 			}
@@ -690,11 +728,17 @@ func DeleteHolding(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		id := c.Param("id")
+		holdingID, err := uuid.Parse(c.Param("id"))
+		if err != nil {
+			c.JSON(consts.StatusNotFound, map[string]string{"error": "Holding not found"})
+			return
+		}
 
 		err = db.Transaction(func(tx *gorm.DB) error {
 			var holding models.Holding
-			if err := tx.Where("portfolio_id = ?", portfolioID).First(&holding, "id = ?", id).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).
+				First(&holding, "id = ?", holdingID).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return &httpError{status: consts.StatusNotFound, msg: "Holding not found"}
 				}
@@ -717,10 +761,11 @@ func DeleteHolding(db *gorm.DB) app.HandlerFunc {
 					ID:          uuid.New(),
 					UserID:      user.UserID,
 					PortfolioID: portfolioID,
-					Type:        "delete",
+					Type:        "delete_refund",
 					Amount:      refundAmount,
 					Currency:    currency,
 					HoldingID:   &holding.ID,
+					Note:        "删除持仓退回净投入",
 				}).Error; err != nil {
 					return err
 				}
@@ -733,8 +778,14 @@ func DeleteHolding(db *gorm.DB) app.HandlerFunc {
 					return err
 				}
 				if err := tx.Create(&models.FundTransaction{
-					ID: uuid.New(), UserID: user.UserID, PortfolioID: portfolioID,
-					Type: "delete", Amount: refundAmount.Abs(), Currency: currency, HoldingID: &holding.ID,
+					ID:          uuid.New(),
+					UserID:      user.UserID,
+					PortfolioID: portfolioID,
+					Type:        "delete_deduct",
+					Amount:      refundAmount.Abs(),
+					Currency:    currency,
+					HoldingID:   &holding.ID,
+					Note:        "删除持仓扣回已回收资金",
 				}).Error; err != nil {
 					return err
 				}
@@ -757,8 +808,12 @@ func DeleteHolding(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 
-			if err := tx.Delete(&holding).Error; err != nil {
-				return err
+			delRes := tx.Delete(&holding)
+			if delRes.Error != nil {
+				return delRes.Error
+			}
+			if delRes.RowsAffected == 0 {
+				return &httpError{status: consts.StatusNotFound, msg: "Holding not found"}
 			}
 
 			return nil
@@ -905,18 +960,19 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 
 			var fundDelta decimal.Decimal
 			if existingLot.Type == "sell" {
-				oldRealized := existingLot.ValueAdded.Sub(existingLot.Fee)
-				newRealized := oldRealized
+				newValueAdded := existingLot.ValueAdded
 				if input.ValueAdded != nil {
-					newRealized = input.ValueAdded.Sub(existingLot.Fee)
+					newValueAdded = *input.ValueAdded
 				}
+				newFee := existingLot.Fee
 				if input.Fee != nil {
-					if input.ValueAdded != nil {
-						newRealized = input.ValueAdded.Sub(*input.Fee)
-					} else {
-						newRealized = existingLot.ValueAdded.Sub(*input.Fee)
-					}
+					newFee = *input.Fee
 				}
+				if newFee.IsPositive() && !newFee.LessThan(newValueAdded) {
+					return &httpError{status: consts.StatusBadRequest, msg: "手续费不能超过卖出收入"}
+				}
+				oldRealized := existingLot.ValueAdded.Sub(existingLot.Fee)
+				newRealized := newValueAdded.Sub(newFee)
 				fundDelta = newRealized.Sub(oldRealized)
 			} else {
 				oldCost := existingLot.Cost.Add(existingLot.Fee)
@@ -943,10 +999,11 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 					ID:          uuid.New(),
 					UserID:      user.UserID,
 					PortfolioID: portfolioID,
-					Type:        "delete",
+					Type:        "adjust_refund",
 					Amount:      fundDelta,
 					Currency:    currency,
 					HoldingID:   &holdingID,
+					Note:        "调整交易记录退回资金",
 				}).Error; err != nil {
 					return err
 				}
@@ -959,10 +1016,11 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 					ID:          uuid.New(),
 					UserID:      user.UserID,
 					PortfolioID: portfolioID,
-					Type:        "delete",
+					Type:        "adjust_deduct",
 					Amount:      abs,
 					Currency:    currency,
 					HoldingID:   &holdingID,
+					Note:        "调整交易记录补扣资金",
 				}).Error; err != nil {
 					return err
 				}
@@ -974,6 +1032,21 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 			remainingLots, err = models.LoadLots(tx, holding.ID)
 			if err != nil {
 				return err
+			}
+			if err := models.ValidateLotsTimeline(holding.Symbol, remainingLots); err != nil {
+				return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
+			}
+			preserveID := uuid.Nil()
+			if existingLot.Type == "sell" && input.Cost != nil {
+				preserveID = existingLot.ID
+			}
+			changedLots := models.RecalcSellLotCosts(holding.Symbol, remainingLots, preserveID)
+			for i := range changedLots {
+				if err := tx.Model(&models.HoldingLot{}).
+					Where("id = ? AND holding_id = ?", changedLots[i].ID, holding.ID).
+					Update("cost", changedLots[i].Cost).Error; err != nil {
+					return err
+				}
 			}
 			models.RecalcFromLots(&holding, remainingLots)
 			if holding.Shares.IsNegative() {
@@ -1079,10 +1152,11 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 					ID:          uuid.New(),
 					UserID:      user.UserID,
 					PortfolioID: portfolioID,
-					Type:        "delete",
+					Type:        "delete_refund",
 					Amount:      fundDelta,
 					Currency:    currency,
 					HoldingID:   &holdingID,
+					Note:        "删除交易记录退回资金",
 				}).Error; err != nil {
 					return err
 				}
@@ -1094,10 +1168,11 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 					ID:          uuid.New(),
 					UserID:      user.UserID,
 					PortfolioID: portfolioID,
-					Type:        "delete",
+					Type:        "delete_deduct",
 					Amount:      fundDelta.Abs(),
 					Currency:    currency,
 					HoldingID:   &holdingID,
+					Note:        "删除交易记录扣回资金",
 				}).Error; err != nil {
 					return err
 				}
@@ -1109,6 +1184,17 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 			remainingLots, err = models.LoadLots(tx, holding.ID)
 			if err != nil {
 				return err
+			}
+			if err := models.ValidateLotsTimeline(holding.Symbol, remainingLots); err != nil {
+				return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
+			}
+			changedLots := models.RecalcSellLotCosts(holding.Symbol, remainingLots, uuid.Nil())
+			for i := range changedLots {
+				if err := tx.Model(&models.HoldingLot{}).
+					Where("id = ? AND holding_id = ?", changedLots[i].ID, holding.ID).
+					Update("cost", changedLots[i].Cost).Error; err != nil {
+					return err
+				}
 			}
 			models.RecalcFromLots(&holding, remainingLots)
 			if holding.Shares.IsNegative() {

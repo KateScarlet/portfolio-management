@@ -375,3 +375,36 @@ func TestRouter_PerUserCachesAndClearUserCaches(t *testing.T) {
 		t.Fatalf("expected only userA caches cleared, got quotes=%d rates=%d", src.quoteCalls.Load(), src.exchangeCalls.Load())
 	}
 }
+
+func TestRouter_TestSourceAndExchangeRejectNonPositive(t *testing.T) {
+	quoteSrc := &zeroQuoteSource{name: "yahoo", markets: []string{"US"}}
+	rateSrc := &zeroRateSource{name: "sina", markets: []string{"EXCHANGE"}}
+	r := NewRouter(nil, map[string]MarketSource{
+		"yahoo": quoteSrc,
+		"sina":  rateSrc,
+	})
+	defer r.Close()
+
+	if _, err := r.TestSource("yahoo", "US", "AAPL.US"); err == nil {
+		t.Fatal("expected TestSource to reject zero price")
+	}
+	if _, err := r.TestExchangeSource("sina", "USDCNY"); err == nil {
+		t.Fatal("expected TestExchangeSource to reject zero rate")
+	}
+}
+
+func TestRouter_GetUserConfigReturnsDefaultsAndCloseIsIdempotent(t *testing.T) {
+	src := &mockSource{name: "eastmoney", markets: []string{"US"}}
+	r := NewRouter(nil, map[string]MarketSource{"eastmoney": src})
+
+	cfg := r.GetUserConfig(uuid.New())
+	if len(cfg) == 0 {
+		t.Fatal("expected default market source config to be non-empty")
+	}
+	if len(cfg["US"]) == 0 {
+		t.Fatalf("expected US default sources, got %+v", cfg)
+	}
+
+	r.Close()
+	r.Close()
+}

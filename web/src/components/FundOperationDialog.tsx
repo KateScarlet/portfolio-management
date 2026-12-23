@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react"
+import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -124,6 +124,19 @@ export default function FundOperationDialog({
   const hasNoSourceFunds = usesAvailableCurrencies && currencyOptions.length === 0
   const hasNoTargetPortfolio = type === "transfer" && otherPortfolios.length === 0
 
+  const rateRequestIdRef = useRef(0)
+  const amountRef = useRef(amount)
+
+  useEffect(() => {
+    amountRef.current = amount
+  }, [amount])
+
+  useEffect(() => {
+    return () => {
+      rateRequestIdRef.current += 1
+    }
+  }, [])
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !submitting) onClose()
@@ -144,22 +157,27 @@ export default function FundOperationDialog({
 
   const fetchRate = useCallback(async () => {
     if (type !== "convert" || !currency || !toCurrency || currency === toCurrency) return
+    const requestId = ++rateRequestIdRef.current
     setFetchingRate(true)
     setFormError("")
     try {
       const res = await api.fetchExchangeRate(`${currency}${toCurrency}`)
+      if (requestId !== rateRequestIdRef.current) return
       if (res?.rate) {
         setExchangeRate(res.rate)
-        updateConvertedAmount(amount, res.rate)
+        updateConvertedAmount(amountRef.current, res.rate)
       } else {
         setFormError("暂时无法获取该币种的汇率，请手动输入")
       }
     } catch {
+      if (requestId !== rateRequestIdRef.current) return
       setFormError("汇率获取失败，请稍后重试或手动输入")
     } finally {
-      setFetchingRate(false)
+      if (requestId === rateRequestIdRef.current) {
+        setFetchingRate(false)
+      }
     }
-  }, [type, currency, toCurrency, amount])
+  }, [type, currency, toCurrency])
 
   const handleAmountChange = (value: string) => {
     setAmount(value)
@@ -184,6 +202,8 @@ export default function FundOperationDialog({
   }
 
   const handleSourceCurrencyChange = (value: string) => {
+    rateRequestIdRef.current += 1
+    setFetchingRate(false)
     setCurrency(value)
     setFormError("")
     if (value === toCurrency) {
@@ -194,6 +214,8 @@ export default function FundOperationDialog({
   }
 
   const handleTargetCurrencyChange = (value: string) => {
+    rateRequestIdRef.current += 1
+    setFetchingRate(false)
     setToCurrency(value)
     setFormError("")
     setExchangeRate("")
@@ -202,6 +224,8 @@ export default function FundOperationDialog({
 
   const handleSwap = () => {
     if (!availableCurrencies.includes(toCurrency)) return
+    rateRequestIdRef.current += 1
+    setFetchingRate(false)
     setCurrency(toCurrency)
     setToCurrency(currency)
     setAmount(toAmount)

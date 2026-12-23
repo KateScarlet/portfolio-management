@@ -128,6 +128,41 @@ func TestAuthRequired_WrongSecret(t *testing.T) {
 	}
 }
 
+func TestAuthRequired_RejectsNonHS256Alg(t *testing.T) {
+	claims := &JWTClaims{
+		UserID:   uuid.MustParse("00000000-0000-0000-0000-000000000001"),
+		Username: "alice",
+		Role:     "user",
+	}
+	claims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(1 * time.Hour))
+
+	hs384Token, err := jwt.NewWithClaims(jwt.SigningMethodHS384, claims).SignedString(JWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noneToken, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		token string
+	}{
+		{"HS384", hs384Token},
+		{"none", noneToken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newRequestContext()
+			c.Request.Header.Set("Authorization", "Bearer "+tc.token)
+			AuthRequired()(context.Background(), c)
+			if c.Response.StatusCode() != http.StatusUnauthorized {
+				t.Errorf("expected 401 for %s token, got %d", tc.name, c.Response.StatusCode())
+			}
+		})
+	}
+}
+
 func TestAuthRequired_FromCookie(t *testing.T) {
 	c := newRequestContext()
 	token := makeToken(uuid.MustParse("00000000-0000-0000-0000-000000000001"), "alice", "user", false)

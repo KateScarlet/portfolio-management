@@ -33,11 +33,13 @@ func NormalizeSymbol(symbol, market string) string {
 }
 
 func stripPrefixes(s string, market string) string {
-	// sh/sz prefix (e.g., sh600519 -> 600519) — only for CN market
+	// sh/sz/bj prefix (e.g., sh600519 -> 600519) — only for CN market
 	if market == "CN" {
 		if strings.HasPrefix(s, "SH") && len(s) > 2 {
 			s = s[2:]
 		} else if strings.HasPrefix(s, "SZ") && len(s) > 2 {
+			s = s[2:]
+		} else if strings.HasPrefix(s, "BJ") && len(s) > 2 {
 			s = s[2:]
 		}
 	}
@@ -53,12 +55,18 @@ func stripPrefixes(s string, market string) string {
 }
 
 func normalizeAShare(s string) string {
+	if before, ok := strings.CutSuffix(s, ".SS"); ok {
+		return before + ".SH"
+	}
 	// Already has exchange suffix
-	if strings.HasSuffix(s, ".SH") || strings.HasSuffix(s, ".SZ") {
+	if strings.HasSuffix(s, ".SH") || strings.HasSuffix(s, ".SZ") || strings.HasSuffix(s, ".BJ") {
 		return s
 	}
-	// 6-digit code: determine exchange by first digit
+	// 6-digit code: determine exchange by prefix
 	if isDigitCode(s) {
+		if strings.HasPrefix(s, "92") || s[0] == '4' || s[0] == '8' {
+			return s + ".BJ"
+		}
 		if s[0] == '6' || s[0] == '5' || s[0] == '7' || s[0] == '9' {
 			return s + ".SH"
 		}
@@ -191,9 +199,13 @@ func normalizeForTencent(symbol, market string) string {
 	case "CN":
 		code := strings.TrimSuffix(symbol, ".SH")
 		code = strings.TrimSuffix(code, ".SZ")
+		code = strings.TrimSuffix(code, ".BJ")
 		// Determine prefix from original suffix
 		if strings.HasSuffix(symbol, ".SH") {
 			return "sh" + code
+		}
+		if strings.HasSuffix(symbol, ".BJ") {
+			return "bj" + code
 		}
 		return "sz" + code
 	case "HK":
@@ -215,8 +227,12 @@ func normalizeForSina(symbol, market string) string {
 	case "CN":
 		code := strings.TrimSuffix(symbol, ".SH")
 		code = strings.TrimSuffix(code, ".SZ")
+		code = strings.TrimSuffix(code, ".BJ")
 		if strings.HasSuffix(symbol, ".SH") {
 			return "sh" + code
+		}
+		if strings.HasSuffix(symbol, ".BJ") {
+			return "bj" + code
 		}
 		return "sz" + code
 	case "HK":
@@ -238,6 +254,7 @@ func normalizeForEastmoney(symbol, market string) string {
 	case "CN":
 		code := strings.TrimSuffix(symbol, ".SH")
 		code = strings.TrimSuffix(code, ".SZ")
+		code = strings.TrimSuffix(code, ".BJ")
 		if strings.HasSuffix(symbol, ".SH") {
 			return "1." + code
 		}

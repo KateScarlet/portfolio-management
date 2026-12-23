@@ -28,7 +28,7 @@ export function useExchangeRates(
 
     let cancelled = false
 
-    Promise.all(
+    void Promise.all(
       unique.map(async (cur) => {
         try {
           const res = await api.fetchExchangeRate(`${cur}${displayCurrency}`)

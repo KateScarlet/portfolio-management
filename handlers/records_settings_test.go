@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -138,6 +140,9 @@ func TestCreateRecord_FromHoldings(t *testing.T) {
 	}
 	if !record.Holdings[0].Cost.Equal(decimal.NewFromInt(900)) {
 		t.Errorf("expected holding cost 900, got %s", record.Holdings[0].Cost)
+	}
+	if record.Currency != "CNY" {
+		t.Errorf("expected default record currency CNY, got %q", record.Currency)
 	}
 }
 
@@ -800,5 +805,32 @@ func TestConvertCurrency_AllowsTinyNonZeroRemainder(t *testing.T) {
 	}
 	if !cny.Amount.Equal(toAmount) {
 		t.Fatalf("expected CNY amount %s, got %s", toAmount, cny.Amount)
+	}
+}
+
+type mockSSEWriter struct {
+	buf bytes.Buffer
+}
+
+func (m *mockSSEWriter) Write(p []byte) (int, error) { return m.buf.Write(p) }
+func (m *mockSSEWriter) Flush() error                { return nil }
+func (m *mockSSEWriter) Finalize() error             { return nil }
+
+func TestMarketSources_EmptyJobsSendsCompleteSSE(t *testing.T) {
+	c := newUserCtx("POST", "/api/settings/market-sources/test", map[string][]string{})
+	w := &mockSSEWriter{}
+	c.Response.HijackWriter(w)
+	TestMarketSources(testRouter())(context.Background(), c)
+
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), w.buf.String())
+	}
+	contentType := string(c.Response.Header.ContentType())
+	if !strings.Contains(contentType, "text/event-stream") {
+		t.Fatalf("expected text/event-stream content type, got %q", contentType)
+	}
+	body := w.buf.String()
+	if !strings.Contains(body, "event: source-test-complete") || !strings.Contains(body, `"total":0`) {
+		t.Fatalf("expected SSE source-test-complete with total:0, got %q", body)
 	}
 }

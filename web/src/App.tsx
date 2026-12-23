@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import Decimal from "decimal.js"
 import { ChartPie } from "lucide-react"
 import { usePortfolio } from "./usePortfolio"
@@ -6,6 +6,7 @@ import { useExchangeRates } from "./useExchangeRates"
 import { useSSE } from "./hooks/useSSE"
 import {
   Account,
+  AssetId,
   Settings,
   SyncStatus,
   UserInfo,
@@ -37,6 +38,15 @@ import AccountManager from "./components/AccountManager"
 
 const STORAGE_KEY = "selectedPortfolioId"
 const ACCOUNT_STORAGE_KEY = "selectedAccountId"
+
+function getStoredViewMode(): "portfolio" | "account" {
+  try {
+    const value = localStorage.getItem("viewMode")
+    return value === "account" || value === "portfolio" ? value : "portfolio"
+  } catch {
+    return "portfolio"
+  }
+}
 
 function getStoredPortfolioId(): string | null {
   try {
@@ -85,16 +95,18 @@ export default function App() {
   const [portfolios, setPortfolios] = useState<Portfolio[]>([])
   const [currentPortfolio, setCurrentPortfolioState] = useState<Portfolio | null>(null)
   const [showPortfolioManager, setShowPortfolioManager] = useState(false)
-  const [viewMode, setViewMode] = useState<"portfolio" | "account">(
-    () => (localStorage.getItem("viewMode") as "portfolio" | "account") || "portfolio"
-  )
+  const [viewMode, setViewMode] = useState<"portfolio" | "account">(() => getStoredViewMode())
   const [accounts, setAccounts] = useState<Account[]>([])
   const [currentAccount, setCurrentAccount] = useState<Account | null>(null)
   const [showAccountManager, setShowAccountManager] = useState(false)
   const accountsLoadedRef = useRef(false)
 
   useEffect(() => {
-    localStorage.setItem("viewMode", viewMode)
+    try {
+      localStorage.setItem("viewMode", viewMode)
+    } catch {
+      // Ignore localStorage errors
+    }
   }, [viewMode])
 
   useEffect(() => {
@@ -127,20 +139,20 @@ export default function App() {
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState("")
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
-  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
+  const [syncStatusState, setSyncStatusState] = useState<{
+    portfolioId: string
+    status: SyncStatus
+  } | null>(null)
+  const syncStatus =
+    currentPortfolio && syncStatusState?.portfolioId === currentPortfolio.id
+      ? syncStatusState.status
+      : null
   const [availableFunds, setAvailableFunds] = useState<AvailableFund[]>([])
   const [fundTransactions, setFundTransactions] = useState<FundTransaction[]>([])
-  const [trackedCurrencies, setTrackedCurrencies] = useState<string[]>([])
-  const exchangeRates = useExchangeRates(
-    availableFunds,
-    trackedCurrencies,
-    settings.displayCurrency
-  )
 
   const {
     holdings,
     setHoldings,
-    assets,
     history,
     loading,
     addHolding,
@@ -148,22 +160,51 @@ export default function App() {
     removeHolding,
     saveRecord,
     deleteRecord,
-  } = usePortfolio(currentPortfolio?.id || null, settings.displayCurrency, exchangeRates)
+    refetchHoldings,
+  } = usePortfolio(currentPortfolio?.id || null, settings.displayCurrency)
 
-  useEffect(() => {
-    const next = [
-      ...new Set([
-        ...holdings.map((h) => h.currency).filter(Boolean),
-        ...fundTransactions
-          .filter((tx) => tx.type === "transfer_in" || tx.type === "transfer_out")
-          .map((tx) => tx.currency)
-          .filter(Boolean),
-      ]),
-    ].sort()
-    setTrackedCurrencies((prev) =>
-      prev.length === next.length && prev.every((c, i) => c === next[i]) ? prev : next
-    )
-  }, [holdings, fundTransactions])
+  const trackedCurrenciesKey = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...holdings.map((h) => h.currency).filter(Boolean),
+          ...fundTransactions
+            .filter((tx) => tx.type === "transfer_in" || tx.type === "transfer_out")
+            .map((tx) => tx.currency)
+            .filter(Boolean),
+        ]),
+      ]
+        .sort()
+        .join(","),
+    [holdings, fundTransactions]
+  )
+
+  const trackedCurrencies = useMemo(
+    () => (trackedCurrenciesKey ? trackedCurrenciesKey.split(",") : []),
+    [trackedCurrenciesKey]
+  )
+
+  const exchangeRates = useExchangeRates(
+    availableFunds,
+    trackedCurrencies,
+    settings.displayCurrency
+  )
+
+  const assets = useMemo(() => {
+    const result: Record<AssetId, string> = {
+      stocks: "0",
+      bonds: "0",
+      cash: "0",
+      commodities: "0",
+    }
+    holdings.forEach((h) => {
+      if (h.currency !== settings.displayCurrency && !exchangeRates[h.currency]) return
+      const rate = h.currency === settings.displayCurrency ? "1" : exchangeRates[h.currency]
+      const convertedValue = toDecimal(h.value).times(rate)
+      result[h.assetId] = toDecimal(result[h.assetId]).plus(convertedValue).toString()
+    })
+    return result
+  }, [holdings, settings.displayCurrency, exchangeRates])
 
   const totalFundsDisplay = availableFunds.reduce((sum, f) => {
     const rate = exchangeRates[f.currency]
@@ -176,24 +217,39 @@ export default function App() {
 
       switch (event.type) {
         case "sync.started":
-          setSyncStatus((prev) => (prev ? { ...prev, syncing: true } : null))
+          setSyncStatusState((prev) => ({
+            portfolioId: event.portfolioId,
+            status: {
+              lastSyncAt: prev?.portfolioId === event.portfolioId ? prev.status.lastSyncAt : "",
+              lastSyncErr: "",
+              syncing: true,
+            },
+          }))
           break
 
         case "sync.completed": {
           const data = event.data as SyncCompletedData
-          setSyncStatus({
-            syncing: false,
-            lastSyncAt: data.lastSyncAt,
-            lastSyncErr: "",
+          setSyncStatusState({
+            portfolioId: event.portfolioId,
+            status: {
+              syncing: false,
+              lastSyncAt: data.lastSyncAt,
+              lastSyncErr: "",
+            },
           })
           break
         }
 
         case "sync.failed": {
           const data = event.data as SyncFailedData
-          setSyncStatus((prev) =>
-            prev ? { ...prev, syncing: false, lastSyncErr: data.error } : null
-          )
+          setSyncStatusState((prev) => ({
+            portfolioId: event.portfolioId,
+            status: {
+              lastSyncAt: prev?.portfolioId === event.portfolioId ? prev.status.lastSyncAt : "",
+              lastSyncErr: data.error,
+              syncing: false,
+            },
+          }))
           break
         }
 
@@ -356,7 +412,7 @@ export default function App() {
         console.error("Failed to load portfolios", e)
       }
     }
-    fetchPortfolios()
+    void fetchPortfolios()
     return () => {
       cancelled = true
     }
@@ -373,7 +429,7 @@ export default function App() {
         console.error("Failed to load accounts", e)
       }
     }
-    fetchAccounts()
+    void fetchAccounts()
     return () => {
       cancelled = true
     }
@@ -502,7 +558,7 @@ export default function App() {
   const handleAddHolding = useCallback(
     async (holding: Omit<Holding, "id">) => {
       await addHolding(holding)
-      handleRefreshAvailableFunds()
+      await handleRefreshAvailableFunds()
     },
     [addHolding, handleRefreshAvailableFunds]
   )
@@ -510,16 +566,17 @@ export default function App() {
   const handleRemoveHolding = useCallback(
     async (id: string) => {
       await removeHolding(id)
-      handleRefreshAvailableFunds()
+      await handleRefreshAvailableFunds()
     },
     [removeHolding, handleRefreshAvailableFunds]
   )
 
   const handleTriggerSync = useCallback(async () => {
     if (!currentPortfolio) return
+    const pid = currentPortfolio.id
     try {
-      const status = await api.triggerSync(currentPortfolio.id)
-      setSyncStatus(status)
+      const status = await api.triggerSync(pid)
+      setSyncStatusState({ portfolioId: pid, status })
     } catch (e) {
       console.error("Failed to trigger sync", e)
     }
@@ -527,9 +584,10 @@ export default function App() {
 
   const handleSyncComplete = useCallback(
     (status: { lastSyncAt: string; lastSyncErr?: string; syncing: boolean }) => {
-      setSyncStatus(status)
+      if (!currentPortfolio) return
+      setSyncStatusState({ portfolioId: currentPortfolio.id, status })
     },
-    []
+    [currentPortfolio]
   )
 
   const handleLogout = useCallback(async () => {
@@ -688,18 +746,27 @@ export default function App() {
           )}
         </div>
         <div className="hidden sm:flex items-center gap-4">
-          {syncStatus && syncStatus.lastSyncAt && (
-            <button
-              onClick={handleTriggerSync}
-              disabled={syncStatus.syncing}
-              className="text-[10px] text-[#6C757D] hover:text-[#1A1A1A] transition-colors disabled:opacity-50"
-              title="手动同步价格"
-            >
-              {syncStatus.syncing
-                ? "同步中..."
-                : `上次同步: ${new Date(syncStatus.lastSyncAt).toLocaleTimeString()}`}
-            </button>
-          )}
+          {syncStatus &&
+            (syncStatus.syncing || syncStatus.lastSyncAt || syncStatus.lastSyncErr) && (
+              <button
+                onClick={handleTriggerSync}
+                disabled={syncStatus.syncing}
+                className={`text-[10px] transition-colors disabled:opacity-50 ${
+                  syncStatus.lastSyncErr
+                    ? "text-red-600 hover:text-red-700"
+                    : "text-[#6C757D] hover:text-[#1A1A1A]"
+                }`}
+                title={
+                  syncStatus.lastSyncErr ? `同步失败: ${syncStatus.lastSyncErr}` : "手动同步价格"
+                }
+              >
+                {syncStatus.syncing
+                  ? "同步中..."
+                  : syncStatus.lastSyncErr
+                    ? `同步失败: ${syncStatus.lastSyncErr}`
+                    : `上次同步: ${new Date(syncStatus.lastSyncAt).toLocaleTimeString()}`}
+              </button>
+            )}
           <button
             type="button"
             onClick={handleShowSummary}
@@ -743,6 +810,7 @@ export default function App() {
               accounts={accounts}
               onAddHolding={handleAddHolding}
               onRefreshAvailableFunds={handleRefreshAvailableFunds}
+              onHoldingsChange={refetchHoldings}
             />
           </div>
         ) : (

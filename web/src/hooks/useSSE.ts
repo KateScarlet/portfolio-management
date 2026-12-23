@@ -22,6 +22,10 @@ export function useSSE({ onEvent, enabled = true }: UseSSEOptions) {
   }, [onEvent])
 
   const connect = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current)
+      reconnectTimerRef.current = null
+    }
     if (esRef.current) {
       esRef.current.close()
     }
@@ -29,26 +33,23 @@ export function useSSE({ onEvent, enabled = true }: UseSSEOptions) {
     const es = new EventSource("/api/events")
     esRef.current = es
 
+    const parseAndDispatch = (e: Event) => {
+      try {
+        onEventRef.current(JSON.parse((e as MessageEvent).data))
+      } catch (err) {
+        console.error("Failed to parse SSE event payload", err)
+      }
+    }
+
     es.addEventListener("connected", () => {
       setConnected(true)
       retryCountRef.current = 0
     })
 
-    es.addEventListener("sync.started", (e) => {
-      onEventRef.current(JSON.parse((e as MessageEvent).data))
-    })
-
-    es.addEventListener("sync.completed", (e) => {
-      onEventRef.current(JSON.parse((e as MessageEvent).data))
-    })
-
-    es.addEventListener("sync.failed", (e) => {
-      onEventRef.current(JSON.parse((e as MessageEvent).data))
-    })
-
-    es.addEventListener("price.updated", (e) => {
-      onEventRef.current(JSON.parse((e as MessageEvent).data))
-    })
+    es.addEventListener("sync.started", parseAndDispatch)
+    es.addEventListener("sync.completed", parseAndDispatch)
+    es.addEventListener("sync.failed", parseAndDispatch)
+    es.addEventListener("price.updated", parseAndDispatch)
 
     es.onerror = () => {
       setConnected(false)

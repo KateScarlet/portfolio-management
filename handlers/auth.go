@@ -14,8 +14,10 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const cookieMaxAge = 7 * 24 * 3600
@@ -23,11 +25,17 @@ const cookieMaxAge = 7 * 24 * 3600
 var ErrUserNotFound = errors.New("user not found")
 
 func setAuthCookie(c *app.RequestContext, name, value string, maxAge int, cfg *db.Config) {
-	secure := false
-	if cfg != nil {
-		secure = cfg.CookieSecure
+	c.SetCookie(name, value, maxAge, "/", "", 2, cfg.IsCookieSecure(), true)
+}
+
+func isDuplicateKeyError(err error) bool {
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
 	}
-	c.SetCookie(name, value, maxAge, "/", "", 2, secure, true)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+		return true
+	}
+	return false
 }
 
 func Login(db *gorm.DB, cfg *db.Config) app.HandlerFunc {
@@ -147,18 +155,27 @@ func Register(db *gorm.DB) app.HandlerFunc {
 			Role:     body.Role,
 		}
 
-		if err := gorm.G[models.User](db).Create(ctx, &user); err != nil {
-			c.JSON(consts.StatusConflict, map[string]string{"error": "用户名已存在"})
-			return
-		}
-
-		if err := ensureDefaultPortfolio(db, user.ID); err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "创建默认组合失败"})
-			return
-		}
-
-		if err := ensureDefaultAccount(db, user.ID); err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "创建默认账户失败"})
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := gorm.G[models.User](tx).Create(ctx, &user); err != nil {
+				if isDuplicateKeyError(err) {
+					return &httpError{status: consts.StatusConflict, msg: "用户名已存在"}
+				}
+				return err
+			}
+			if err := ensureDefaultPortfolioTx(tx, user.ID); err != nil {
+				return &httpError{status: consts.StatusInternalServerError, msg: "创建默认组合失败"}
+			}
+			if err := ensureDefaultAccountTx(tx, user.ID); err != nil {
+				return &httpError{status: consts.StatusInternalServerError, msg: "创建默认账户失败"}
+			}
+			return nil
+		})
+		if err != nil {
+			if he, ok := errors.AsType[*httpError](err); ok {
+				c.JSON(he.status, map[string]string{"error": he.msg})
+			} else {
+				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "创建用户失败"})
+			}
 			return
 		}
 
@@ -279,19 +296,40 @@ func CreateUserForSetup(db *gorm.DB, username, password, role string) error {
 		Role:     role,
 	}
 
-	if err := gorm.G[models.User](db).Create(context.Background(), &user); err != nil {
-		return err
-	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := gorm.G[models.User](tx).Create(context.Background(), &user); err != nil {
+			return err
+		}
+		if err := ensureDefaultPortfolioTx(tx, user.ID); err != nil {
+			return err
+		}
+		return ensureDefaultAccountTx(tx, user.ID)
+	})
+}
 
-	if err := ensureDefaultPortfolio(db, user.ID); err != nil {
+func lockUserForDefaults(tx *gorm.DB, userID uuid.UUID) error {
+	var user models.User
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", userID).First(&user).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-	return ensureDefaultAccount(db, user.ID)
+	return nil
 }
 
 func ensureDefaultAccount(db *gorm.DB, userID uuid.UUID) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		return ensureDefaultAccountTx(tx, userID)
+	})
+}
+
+func ensureDefaultAccountTx(tx *gorm.DB, userID uuid.UUID) error {
+	if err := lockUserForDefaults(tx, userID); err != nil {
+		return err
+	}
 	var count int64
-	db.Model(&models.Account{}).Where("user_id = ?", userID).Count(&count)
+	if err := tx.Model(&models.Account{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+		return err
+	}
 	if count > 0 {
 		return nil
 	}
@@ -302,18 +340,29 @@ func ensureDefaultAccount(db *gorm.DB, userID uuid.UUID) error {
 		IsDefault: true,
 	}
 	ctx := context.Background()
-	if err := gorm.G[models.Account](db).Create(ctx, &account); err != nil {
+	if err := gorm.G[models.Account](tx).Create(ctx, &account); err != nil {
 		return err
 	}
-	if _, err := gorm.G[models.Holding](db).Where("user_id = ? AND account_id IS NULL", userID).Update(ctx, "account_id", account.ID); err != nil {
+	if _, err := gorm.G[models.Holding](tx).Where("user_id = ? AND account_id IS NULL", userID).Update(ctx, "account_id", account.ID); err != nil {
 		return err
 	}
 	return nil
 }
 
 func ensureDefaultPortfolio(db *gorm.DB, userID uuid.UUID) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		return ensureDefaultPortfolioTx(tx, userID)
+	})
+}
+
+func ensureDefaultPortfolioTx(tx *gorm.DB, userID uuid.UUID) error {
+	if err := lockUserForDefaults(tx, userID); err != nil {
+		return err
+	}
 	var count int64
-	db.Model(&models.Portfolio{}).Where("user_id = ?", userID).Count(&count)
+	if err := tx.Model(&models.Portfolio{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+		return err
+	}
 	if count > 0 {
 		return nil
 	}
@@ -324,16 +373,16 @@ func ensureDefaultPortfolio(db *gorm.DB, userID uuid.UUID) error {
 		IsDefault: true,
 	}
 	ctx := context.Background()
-	if err := gorm.G[models.Portfolio](db).Create(ctx, &portfolio); err != nil {
+	if err := gorm.G[models.Portfolio](tx).Create(ctx, &portfolio); err != nil {
 		return err
 	}
-	if _, err := gorm.G[models.Holding](db).Where("user_id = ? AND portfolio_id IS NULL", userID).Update(ctx, "portfolio_id", portfolio.ID); err != nil {
+	if _, err := gorm.G[models.Holding](tx).Where("user_id = ? AND portfolio_id IS NULL", userID).Update(ctx, "portfolio_id", portfolio.ID); err != nil {
 		return err
 	}
-	if _, err := gorm.G[models.PortfolioRecord](db).Where("user_id = ? AND portfolio_id IS NULL", userID).Update(ctx, "portfolio_id", portfolio.ID); err != nil {
+	if _, err := gorm.G[models.PortfolioRecord](tx).Where("user_id = ? AND portfolio_id IS NULL", userID).Update(ctx, "portfolio_id", portfolio.ID); err != nil {
 		return err
 	}
-	if _, err := gorm.G[models.Setting](db).Where("user_id = ? AND portfolio_id IS NULL", userID).Update(ctx, "portfolio_id", portfolio.ID); err != nil {
+	if _, err := gorm.G[models.Setting](tx).Where("user_id = ? AND portfolio_id IS NULL", userID).Update(ctx, "portfolio_id", portfolio.ID); err != nil {
 		return err
 	}
 	return nil

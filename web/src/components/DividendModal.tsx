@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import Decimal from "decimal.js"
 import { Dividend, Holding, MergedHolding, MergedHoldingAccount } from "../types"
 import * as api from "../api"
+import { localDateInputToISOString, toLocalDateInputValue } from "../utils"
 import { useToast } from "./toast-context"
 
 interface DividendModalProps {
@@ -10,12 +11,6 @@ interface DividendModalProps {
   dividend?: Dividend
   onConfirm: (savedDividend: Dividend) => void | Promise<void>
   onClose: () => void
-}
-
-function localDateValue(value?: string): string {
-  const date = value ? new Date(value) : new Date()
-  const offset = date.getTimezoneOffset() * 60_000
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10)
 }
 
 function parseDecimal(value: string): Decimal | null {
@@ -42,7 +37,7 @@ export default function DividendModal({
   const [grossAmount, setGrossAmount] = useState(dividend?.grossAmount ?? "")
   const [taxAmount, setTaxAmount] = useState(dividend?.taxAmount ?? "0")
   const [type, setType] = useState<"cash" | "reinvest">(dividend?.type ?? "cash")
-  const [paymentDate, setPaymentDate] = useState(localDateValue(dividend?.paymentDate))
+  const [paymentDate, setPaymentDate] = useState(() => toLocalDateInputValue(dividend?.paymentDate))
   const [reinvestmentPrice, setReinvestmentPrice] = useState(
     dividend?.reinvestmentPrice && new Decimal(dividend.reinvestmentPrice).isPositive()
       ? dividend.reinvestmentPrice
@@ -83,7 +78,7 @@ export default function DividendModal({
       grossAmount: gross.toString(),
       taxAmount: tax.toString(),
       type,
-      paymentDate: new Date(`${paymentDate}T00:00:00`).toISOString(),
+      paymentDate: localDateInputToISOString(paymentDate),
       reinvestmentPrice: type === "reinvest" ? price!.toString() : "0",
       note: note.trim() || undefined,
     }

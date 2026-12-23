@@ -100,6 +100,9 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			costBasis := models.CostBasis(lots)
 			switch {
 			case input.Shares.IsPositive():
+				if holding.Symbol == "" {
+					return &httpError{status: consts.StatusBadRequest, msg: "手工持仓必须使用金额卖出，不能使用股数卖出"}
+				}
 				if input.Shares.GreaterThan(holding.Shares) {
 					return &httpError{status: consts.StatusBadRequest, msg: "卖出股数超过持仓"}
 				}
@@ -168,10 +171,23 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 				sellLot.ValueAdded = input.Shares.Mul(input.Price)
 			} else {
 				sellLot.ValueAdded = input.Value
+				if holding.Shares.IsPositive() && holding.Value.IsPositive() {
+					if input.Value.GreaterThanOrEqual(holding.Value) {
+						sellLot.Shares = holding.Shares
+					} else {
+						sellLot.Shares = holding.Shares.Mul(input.Value).Div(holding.Value)
+					}
+				}
 			}
 
 			lots = append(lots, sellLot)
+			if err := models.ValidateLotsTimeline(holding.Symbol, lots); err != nil {
+				return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
+			}
 			models.RecalcFromLots(&holding, lots)
+			if holding.Shares.IsNegative() || (holding.Symbol == "" && holding.Value.IsNegative()) {
+				return &httpError{status: consts.StatusBadRequest, msg: "卖出后持仓数量或市值为负数"}
+			}
 
 			updates := map[string]any{
 				"shares":    holding.Shares,

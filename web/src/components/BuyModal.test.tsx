@@ -156,4 +156,40 @@ describe("BuyModal", () => {
       })
     )
   })
+
+  it("offers EUR/GBP/JPY and converts fee by FX rate across currencies", async () => {
+    vi.clearAllMocks()
+    vi.mocked(api.fetchExchangeRate).mockResolvedValue({ rate: "0.14" })
+    vi.mocked(api.createHolding).mockResolvedValue(baseHolding)
+
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={baseHolding}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole("option", { name: "EUR" })).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: "GBP" })).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: "JPY" })).toBeInTheDocument()
+
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "2" } })
+    fireEvent.change(inputs[1], { target: { value: "100" } })
+    fireEvent.change(inputs[2], { target: { value: "10" } })
+    fireEvent.change(screen.getByDisplayValue("USD"), { target: { value: "CNY" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+
+    await waitFor(() => expect(api.createHolding).toHaveBeenCalled())
+    expect(api.createHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        costPrice: "14",
+        cost: "28",
+        fee: "1.4",
+      })
+    )
+  })
 })

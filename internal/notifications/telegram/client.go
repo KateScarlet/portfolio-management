@@ -3,6 +3,8 @@ package telegram
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -12,15 +14,23 @@ type Client struct {
 	chatID int64
 }
 
+func parseChatID(chatID string) (int64, error) {
+	cid, err := strconv.ParseInt(strings.TrimSpace(chatID), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid chat ID %q: %w", chatID, err)
+	}
+	return cid, nil
+}
+
 func NewClient(token, chatID string) (*Client, error) {
 	bot, err := tgbotapi.NewBotAPI(token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create bot: %w", err)
 	}
 
-	var cid int64
-	if _, scanErr := fmt.Sscanf(chatID, "%d", &cid); scanErr != nil {
-		return nil, fmt.Errorf("invalid chat ID %q: %w", chatID, scanErr)
+	cid, err := parseChatID(chatID)
+	if err != nil {
+		return nil, err
 	}
 
 	return &Client{bot: bot, chatID: cid}, nil
@@ -74,9 +84,9 @@ func TestConnection(token, chatID string) (string, error) {
 		return "", fmt.Errorf("invalid bot token: %w", err)
 	}
 
-	var cid int64
-	if _, scanErr := fmt.Sscanf(chatID, "%d", &cid); scanErr != nil {
-		return "", fmt.Errorf("invalid chat ID: %w", scanErr)
+	cid, err := parseChatID(chatID)
+	if err != nil {
+		return "", err
 	}
 
 	msg := tgbotapi.NewMessage(cid, "✅ Telegram 通知已连接成功！")

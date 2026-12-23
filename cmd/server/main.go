@@ -80,18 +80,21 @@ func main() {
 		"sina":      &sina.Client{},
 		"coingecko": &coingecko.Client{},
 	})
+	defer router.Close()
 
-	priceScheduler := scheduler.New(database, router)
 	notifier := scheduler.NewNotifier(database, router)
-	priceScheduler.SetNotifier(notifier)
-
 	eventBus := scheduler.NewEventBus()
-	priceScheduler.SetEventBus(eventBus)
+	priceScheduler := scheduler.New(
+		database,
+		router,
+		scheduler.WithNotifier(notifier),
+		scheduler.WithEventBus(eventBus),
+	)
 	sseHandler := handlers.NewSSEHandler(eventBus)
 
 	h.POST("/api/auth/login", handlers.Login(database, cfg))
 	h.POST("/api/auth/logout", handlers.Logout(cfg))
-	h.GET("/api/auth/me", middleware.AuthRequired(), handlers.Me(database))
+	h.GET("/api/auth/me", middleware.AuthRequired(database), handlers.Me(database))
 
 	h.GET("/api/auth/oidc", handlers.OIDCLogin(cfg))
 	h.GET("/api/auth/oidc/callback", handlers.OIDCCallback(database, cfg))
@@ -102,14 +105,14 @@ func main() {
 	h.POST("/api/webauthn/login/finish", handlers.WebAuthnLoginFinish(database, cfg))
 
 	oidcAdmin := h.Group("/api/oidc")
-	oidcAdmin.Use(middleware.AuthRequired(), middleware.AdminRequired())
+	oidcAdmin.Use(middleware.AuthRequired(database), middleware.AdminRequired())
 	oidcAdmin.GET("/config", handlers.GetOIDCConfig(cfg))
 	oidcAdmin.PUT("/config", handlers.UpdateOIDCConfig(cfg))
 	oidcAdmin.GET("/webauthn-config", handlers.GetWebAuthnConfig(cfg))
 	oidcAdmin.PUT("/webauthn-config", handlers.UpdateWebAuthnConfig(cfg))
 
 	api := h.Group("/api")
-	api.Use(middleware.AuthRequired())
+	api.Use(middleware.AuthRequired(database))
 
 	api.GET("/events", sseHandler.Handle)
 	api.GET("/price/:symbol", handlers.GetPrice(router))

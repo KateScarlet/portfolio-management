@@ -3,6 +3,7 @@ package tencent
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -39,7 +40,7 @@ func (c *Client) FetchQuote(symbol, market string) (*marketsource.Quote, error) 
 	querySymbol := marketsource.NormalizeForSource(symbol, market, "tencent")
 
 	resp, err := httpClient.R().
-		Get(fmt.Sprintf("https://qt.gtimg.cn/q=%s", querySymbol))
+		Get(fmt.Sprintf("https://qt.gtimg.cn/q=%s", url.QueryEscape(querySymbol)))
 	if err != nil {
 		return nil, fmt.Errorf("tencent request failed: %w", err)
 	}

@@ -1374,7 +1374,7 @@ function PasskeyManager() {
         if (!cancelled) setLoading(false)
       }
     }
-    load()
+    void load()
     return () => {
       cancelled = true
     }
@@ -1389,7 +1389,7 @@ function PasskeyManager() {
       const credential = await startRegistration({ optionsJSON: options })
       await api.webAuthnRegisterFinish(credential)
       setNewName("")
-      loadCredentials()
+      await loadCredentials()
     } catch (e) {
       setError(e instanceof Error ? e.message : "注册Passkey失败")
     } finally {
@@ -1400,7 +1400,7 @@ function PasskeyManager() {
   const handleDelete = async (id: string) => {
     try {
       await api.webAuthnDeleteCredential(id)
-      loadCredentials()
+      await loadCredentials()
     } catch (e) {
       console.error("Failed to delete credential", e)
     }

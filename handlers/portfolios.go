@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"strings"
 	"uuid"
 
 	"portfolio-management/internal/scheduler"
@@ -39,11 +40,17 @@ func CreatePortfolio(db *gorm.DB) app.HandlerFunc {
 		}
 
 		var body struct {
-			Name        string `json:"name" vd:"len($)>0"`
+			Name        string `json:"name"`
 			Description string `json:"description"`
 		}
 		if err := c.BindAndValidate(&body); err != nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		body.Name = strings.TrimSpace(body.Name)
+		if body.Name == "" {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "投资组合名称不能为空"})
 			return
 		}
 
@@ -90,7 +97,12 @@ func UpdatePortfolio(db *gorm.DB) app.HandlerFunc {
 
 		updates := map[string]any{}
 		if body.Name != nil {
-			updates["name"] = *body.Name
+			trimmed := strings.TrimSpace(*body.Name)
+			if trimmed == "" {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "投资组合名称不能为空"})
+				return
+			}
+			updates["name"] = trimmed
 		}
 		if body.Description != nil {
 			updates["description"] = *body.Description
