@@ -17,15 +17,15 @@ import (
 )
 
 func convertHoldingsCurrency(holdings []models.Holding, lotsMap map[uuid.UUID][]models.HoldingLot, targetCurrency string, router *marketsource.Router, userID uuid.UUID) error {
+	conv := router.NewRateConverter(userID, targetCurrency)
 	for i := range holdings {
 		h := &holdings[i]
 		if h.Currency == "" || h.Currency == targetCurrency {
 			continue
 		}
-		pair := h.Currency + targetCurrency
-		rate, err := router.ExchangeRate(userID, pair)
+		rate, err := conv.Rate(h.Currency)
 		if err != nil {
-			return fmt.Errorf("获取 %s 汇率失败: %w", pair, err)
+			return err
 		}
 		h.Price = h.Price.Mul(rate)
 		h.Value = h.Value.Mul(rate)

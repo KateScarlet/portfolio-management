@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"portfolio-management/internal/analytics"
@@ -61,27 +60,12 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			return
 		}
 
-		rateCache := make(map[string]decimal.Decimal)
-		getRate := func(fromCurrency string) (decimal.Decimal, error) {
-			if fromCurrency == "" || fromCurrency == displayCurrency {
-				return decimal.NewFromInt(1), nil
-			}
-			pair := fromCurrency + displayCurrency
-			if rate, cached := rateCache[pair]; cached {
-				return rate, nil
-			}
-			rate, err := router.ExchangeRate(user.UserID, pair)
-			if err != nil {
-				return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: %w", pair, err)
-			}
-			rateCache[pair] = rate
-			return rate, nil
-		}
+		conv := router.NewRateConverter(user.UserID, displayCurrency)
 
 		points := make([]analytics.ValuationPoint, 0, len(records)+1)
 		for i := range records {
 			r := &records[i]
-			rate, err := getRate(r.Currency)
+			rate, err := conv.Rate(r.Currency)
 			if err != nil {
 				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
@@ -103,12 +87,11 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 		livePrincipal := decimal.Zero
 		for i := range txs {
 			tx := &txs[i]
-			rate, err := getRate(tx.Currency)
+			amt, err := conv.Convert(tx.Amount, tx.Currency)
 			if err != nil {
 				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
-			amt := tx.Amount.Mul(rate)
 			if tx.Type == "transfer_out" {
 				amt = amt.Neg()
 			}
@@ -131,27 +114,23 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			if h.Value.IsZero() {
 				continue
 			}
-			rate, err := getRate(h.Currency)
+			val, err := conv.Convert(h.Value, h.Currency)
 			if err != nil {
 				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
-			val := h.Value.Mul(rate)
 			liveAssets[h.AssetId] = liveAssets[h.AssetId].Add(val)
 			liveTotal = liveTotal.Add(val)
 		}
 
 		for i := range funds {
 			f := &funds[i]
-			if f.Amount.IsZero() {
-				continue
-			}
-			rate, err := getRate(f.Currency)
+			amt, err := conv.Convert(f.Amount, f.Currency)
 			if err != nil {
 				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
-			liveTotal = liveTotal.Add(f.Amount.Mul(rate))
+			liveTotal = liveTotal.Add(amt)
 		}
 
 		now := time.Now().UTC()

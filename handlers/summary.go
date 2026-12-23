@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"fmt"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
@@ -105,35 +104,16 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			}
 		}
 
-		rateCache := make(map[string]decimal.Decimal)
-		getRate := func(currency string) (decimal.Decimal, error) {
-			if currency == "" || currency == displayCurrency {
-				return decimal.NewFromInt(1), nil
-			}
-			pair := currency + displayCurrency
-			if rate, ok := rateCache[pair]; ok {
-				return rate, nil
-			}
-			rate, err := router.ExchangeRate(user.UserID, pair)
-			if err != nil {
-				return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: %w", pair, err)
-			}
-			rateCache[pair] = rate
-			return rate, nil
-		}
+		conv := router.NewRateConverter(user.UserID, displayCurrency)
 
 		for _, p := range portfolios {
 			assets := models.AssetMapColumn{"stocks": decimal.Zero, "bonds": decimal.Zero, "cash": decimal.Zero, "commodities": decimal.Zero}
 			total := decimal.Zero
 			for _, h := range holdingsByPortfolio[p.ID] {
-				val := h.Value
-				if h.Currency != "" && h.Currency != displayCurrency && !h.Value.IsZero() {
-					rate, err := getRate(h.Currency)
-					if err != nil {
-						c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-						return
-					}
-					val = val.Mul(rate)
+				val, err := conv.Convert(h.Value, h.Currency)
+				if err != nil {
+					c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+					return
 				}
 				assets[h.AssetId] = assets[h.AssetId].Add(val)
 				total = total.Add(val)
@@ -141,33 +121,22 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 
 			fundsTotal := decimal.Zero
 			for _, f := range fundsByPortfolio[p.ID] {
-				if f.Amount.IsZero() {
-					continue
-				}
-				amt := f.Amount
-				if f.Currency != "" && f.Currency != displayCurrency {
-					rate, err := getRate(f.Currency)
-					if err != nil {
-						c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-						return
-					}
-					amt = amt.Mul(rate)
+				amt, err := conv.Convert(f.Amount, f.Currency)
+				if err != nil {
+					c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+					return
 				}
 				fundsTotal = fundsTotal.Add(amt)
 			}
 
 			principal := decimal.Zero
 			for currency, amount := range principalByPortfolioCurrency[p.ID] {
-				if currency == displayCurrency || amount.IsZero() {
-					principal = principal.Add(amount)
-					continue
-				}
-				rate, err := getRate(currency)
+				amt, err := conv.Convert(amount, currency)
 				if err != nil {
 					c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
 					return
 				}
-				principal = principal.Add(amount.Mul(rate))
+				principal = principal.Add(amt)
 			}
 
 			portfolioTotal := total.Add(fundsTotal)

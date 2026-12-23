@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -31,19 +30,12 @@ func calcAvailableFundsTotal(ctx context.Context, db *gorm.DB, userID, portfolio
 		return decimal.Zero, err
 	}
 
+	conv := router.NewRateConverter(userID, targetCurrency)
 	total := decimal.Zero
 	for _, f := range funds {
-		if f.Amount.IsZero() {
-			continue
-		}
-		amt := f.Amount
-		if f.Currency != "" && f.Currency != targetCurrency {
-			pair := f.Currency + targetCurrency
-			rate, err := router.ExchangeRate(userID, pair)
-			if err != nil {
-				return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: %w", pair, err)
-			}
-			amt = amt.Mul(rate)
+		amt, err := conv.Convert(f.Amount, f.Currency)
+		if err != nil {
+			return decimal.Zero, err
 		}
 		total = total.Add(amt)
 	}
@@ -73,17 +65,14 @@ func calcPrincipalByQuery(query *gorm.DB, userID uuid.UUID, targetCurrency strin
 		}
 	}
 
+	conv := router.NewRateConverter(userID, targetCurrency)
 	total := decimal.Zero
 	for currency, amount := range byCurrency {
-		if currency == targetCurrency || amount.IsZero() {
-			total = total.Add(amount)
-			continue
-		}
-		rate, err := router.ExchangeRate(userID, currency+targetCurrency)
+		amt, err := conv.Convert(amount, currency)
 		if err != nil {
-			return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: %w", currency+targetCurrency, err)
+			return decimal.Zero, err
 		}
-		total = total.Add(amount.Mul(rate))
+		total = total.Add(amt)
 	}
 	return total, nil
 }

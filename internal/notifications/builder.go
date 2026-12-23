@@ -73,34 +73,25 @@ func resolveDisplayCurrency(settings map[string]string) string {
 	return "CNY"
 }
 
-func fxRate(router *marketsource.Router, userID uuid.UUID, fromCurrency, targetCurrency string, cache map[string]decimal.Decimal, strictFX bool) (decimal.Decimal, bool, error) {
-	if fromCurrency == "" || fromCurrency == targetCurrency {
-		return decimal.NewFromInt(1), true, nil
-	}
-	pair := fromCurrency + targetCurrency
-	if rate, ok := cache[pair]; ok {
-		return rate, true, nil
-	}
-	rate, err := router.ExchangeRate(userID, pair)
+func fxRate(conv *marketsource.RateConverter, fromCurrency string, strictFX bool) (decimal.Decimal, bool, error) {
+	rate, err := conv.Rate(fromCurrency)
 	if err != nil {
 		if strictFX {
-			return decimal.Zero, false, fmt.Errorf("fetch exchange rate %s: %w", pair, err)
+			return decimal.Zero, false, err
 		}
 		return decimal.NewFromInt(1), false, nil
 	}
-	cache[pair] = rate
 	return rate, true, nil
 }
 
 func computeAssetsAndTotal(
 	db *gorm.DB,
-	router *marketsource.Router,
+	conv *marketsource.RateConverter,
 	userID, portfolioID uuid.UUID,
-	displayCurrency string,
 	holdings []models.Holding,
-	rateCache map[string]decimal.Decimal,
 	strictFX bool,
 ) (map[string]decimal.Decimal, decimal.Decimal, []models.Holding, error) {
+	displayCurrency := conv.TargetCurrency()
 	// Always copy the caller's slice so currency conversion never mutates caller state.
 	converted := make([]models.Holding, len(holdings))
 	copy(converted, holdings)
@@ -108,7 +99,7 @@ func computeAssetsAndTotal(
 	for i := range converted {
 		h := &converted[i]
 		if h.Currency != "" && h.Currency != displayCurrency && (!h.Value.IsZero() || !h.Cost.IsZero()) {
-			rate, ok, err := fxRate(router, userID, h.Currency, displayCurrency, rateCache, strictFX)
+			rate, ok, err := fxRate(conv, h.Currency, strictFX)
 			if err != nil {
 				return nil, decimal.Zero, nil, err
 			}
@@ -139,7 +130,7 @@ func computeAssetsAndTotal(
 	for _, f := range funds {
 		amt := f.Amount
 		if f.Currency != "" && f.Currency != displayCurrency && !amt.IsZero() {
-			rate, ok, err := fxRate(router, userID, f.Currency, displayCurrency, rateCache, strictFX)
+			rate, ok, err := fxRate(conv, f.Currency, strictFX)
 			if err != nil {
 				return nil, decimal.Zero, nil, err
 			}
@@ -168,8 +159,8 @@ func BuildDriftSnapshot(
 		return DriftSnapshot{}, fmt.Errorf("load holdings for drift: %w", err)
 	}
 
-	rateCache := make(map[string]decimal.Decimal)
-	assets, total, _, err := computeAssetsAndTotal(db, router, userID, portfolioID, displayCurrency, holdings, rateCache, strictFX)
+	conv := router.NewRateConverter(userID, displayCurrency)
+	assets, total, _, err := computeAssetsAndTotal(db, conv, userID, portfolioID, holdings, strictFX)
 	if err != nil {
 		return DriftSnapshot{}, err
 	}
@@ -209,9 +200,9 @@ func BuildSummaryData(
 	strictFX bool,
 ) (SummaryData, error) {
 	displayCurrency := resolveDisplayCurrency(settings)
-	rateCache := make(map[string]decimal.Decimal)
+	conv := router.NewRateConverter(userID, displayCurrency)
 
-	assets, total, convertedHoldings, err := computeAssetsAndTotal(db, router, userID, portfolioID, displayCurrency, holdings, rateCache, strictFX)
+	assets, total, convertedHoldings, err := computeAssetsAndTotal(db, conv, userID, portfolioID, holdings, strictFX)
 	if err != nil {
 		return SummaryData{}, err
 	}
@@ -234,7 +225,7 @@ func BuildSummaryData(
 			principal = principal.Add(amount)
 			continue
 		}
-		rate, ok, err := fxRate(router, userID, currency, displayCurrency, rateCache, strictFX)
+		rate, ok, err := fxRate(conv, currency, strictFX)
 		if err != nil {
 			return SummaryData{}, err
 		}

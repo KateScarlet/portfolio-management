@@ -3,7 +3,6 @@ package snapshot
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 	"uuid"
 
@@ -49,22 +48,7 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 		ts = time.Now()
 	}
 
-	rateCache := make(map[string]decimal.Decimal)
-	getRate := func(fromCurrency string) (decimal.Decimal, error) {
-		if fromCurrency == "" || fromCurrency == displayCurrency {
-			return decimal.NewFromInt(1), nil
-		}
-		pair := fromCurrency + displayCurrency
-		if rate, cached := rateCache[pair]; cached {
-			return rate, nil
-		}
-		rate, err := router.ExchangeRate(input.UserID, pair)
-		if err != nil {
-			return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: %w", pair, err)
-		}
-		rateCache[pair] = rate
-		return rate, nil
-	}
+	conv := router.NewRateConverter(input.UserID, displayCurrency)
 
 	holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", input.PortfolioID).Find(ctx)
 	if err != nil {
@@ -98,11 +82,10 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 		if h.Value.IsZero() {
 			continue
 		}
-		rate, err := getRate(h.Currency)
+		convertedVal, err := conv.Convert(h.Value, h.Currency)
 		if err != nil {
 			return nil, err
 		}
-		convertedVal := h.Value.Mul(rate)
 		assets[h.AssetId] = assets[h.AssetId].Add(convertedVal)
 		total = total.Add(convertedVal)
 	}
@@ -115,14 +98,11 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 	}
 	for i := range funds {
 		f := &funds[i]
-		if f.Amount.IsZero() {
-			continue
-		}
-		rate, err := getRate(f.Currency)
+		amt, err := conv.Convert(f.Amount, f.Currency)
 		if err != nil {
 			return nil, err
 		}
-		total = total.Add(f.Amount.Mul(rate))
+		total = total.Add(amt)
 	}
 
 	if total.IsZero() {
@@ -147,14 +127,11 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 
 	principal := decimal.Zero
 	for currency, amount := range byCurrency {
-		if amount.IsZero() {
-			continue
-		}
-		rate, err := getRate(currency)
+		amt, err := conv.Convert(amount, currency)
 		if err != nil {
 			return nil, err
 		}
-		principal = principal.Add(amount.Mul(rate))
+		principal = principal.Add(amt)
 	}
 
 	record := models.PortfolioRecord{
