@@ -610,7 +610,7 @@ export default function App() {
   }, [settings.displayCurrency])
 
   const renderLoading = (label: string) => (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F4F5F7]">
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#F4F5F7]">
       <img src="/logo.svg" alt="投资组合管理" className="h-10 w-10" />
       <div className="flex items-center gap-2 text-xs text-[#767E8F]">
         <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
@@ -668,20 +668,94 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col overflow-x-hidden bg-[#F4F5F7] font-sans text-[#14161A]">
+    <div className="flex min-h-dvh flex-col overflow-x-hidden bg-[#F4F5F7] font-sans text-[#14161A]">
       <header className="sticky top-0 z-20 shrink-0 border-b border-[#E6E9EF] bg-white/85 backdrop-blur-md">
-        <div className="mx-auto flex min-h-16 w-full max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-8">
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            <div className="flex items-center gap-2.5">
+        <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-2.5 px-3 py-2.5 sm:px-8 lg:min-h-16 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
+          <div className="flex items-center justify-between gap-2 lg:contents">
+            <div className="flex min-w-0 items-center gap-2.5 lg:order-1">
               <img src="/logo.svg" alt="投资组合管理" className="h-7 w-7 shrink-0" />
-              <h1 className="whitespace-nowrap text-base font-semibold tracking-tight text-[#14161A]">
+              <h1 className="whitespace-nowrap text-[15px] font-semibold tracking-tight text-[#14161A] sm:text-base">
                 投资组合管理
               </h1>
             </div>
+
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2 lg:order-3">
+              {syncStatus &&
+                (syncStatus.syncing || syncStatus.lastSyncAt || syncStatus.lastSyncErr) && (
+                  <button
+                    type="button"
+                    onClick={handleTriggerSync}
+                    disabled={syncStatus.syncing}
+                    className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border p-0 text-[11px] font-medium transition-colors disabled:opacity-50 md:h-auto md:w-auto md:gap-1.5 md:px-2.5 md:py-1 ${
+                      syncStatus.lastSyncErr
+                        ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                        : "border-[#E6E9EF] bg-[#FAFBFD] text-[#5A6272] hover:border-[#CFD5DF] hover:text-[#14161A]"
+                    }`}
+                    title={
+                      syncStatus.lastSyncErr
+                        ? `同步失败: ${syncStatus.lastSyncErr}`
+                        : "手动同步价格"
+                    }
+                    aria-label={
+                      syncStatus.lastSyncErr
+                        ? `同步失败: ${syncStatus.lastSyncErr}`
+                        : "手动同步价格"
+                    }
+                  >
+                    {syncStatus.syncing ? (
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin md:h-3 md:w-3" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5 md:h-3 md:w-3" />
+                    )}
+                    <span className="hidden max-w-44 truncate md:inline">
+                      {syncStatus.syncing
+                        ? "同步中..."
+                        : syncStatus.lastSyncErr
+                          ? `同步失败: ${syncStatus.lastSyncErr}`
+                          : `已同步 ${new Date(syncStatus.lastSyncAt).toLocaleTimeString()}`}
+                    </span>
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={handleShowSummary}
+                className={BTN_ICON}
+                title="查看投资组合汇总"
+                aria-label="查看投资组合汇总"
+              >
+                <ChartPie className="h-4 w-4" />
+              </button>
+              <SettingsPanel
+                settings={settings}
+                onSave={handleSaveSettings}
+                userRole={user.role}
+                portfolioId={currentPortfolio.id}
+              />
+              {user.role === "admin" && <UserManager currentUser={user} />}
+              <span className="mx-1 hidden h-5 w-px bg-[#E6E9EF] sm:block" aria-hidden="true" />
+              <div className="flex items-center gap-2">
+                <span className="hidden rounded-lg bg-[#F1F3F6] px-2 py-1 text-xs font-medium text-[#4B5262] sm:inline">
+                  {user.username}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#5A6272] transition-colors hover:bg-[#F1F3F6] hover:text-[#14161A] sm:h-8"
+                  title="退出登录"
+                  aria-label="退出登录"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">退出</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex w-full items-center gap-2 lg:order-2 lg:w-auto lg:flex-1 lg:pl-2">
             <div
               role="tablist"
               aria-label="资产视图"
-              className="relative grid grid-cols-2 items-center rounded-xl bg-[#EFF1F5] p-0.5"
+              className="relative grid shrink-0 grid-cols-2 items-center rounded-xl bg-[#EFF1F5] p-0.5"
             >
               <span
                 aria-hidden="true"
@@ -695,7 +769,7 @@ export default function App() {
                 aria-selected={viewMode === "portfolio"}
                 aria-controls="view-panel"
                 onClick={() => setViewMode("portfolio")}
-                className={`relative z-1 whitespace-nowrap rounded-[10px] px-3 py-1 text-xs font-medium transition-colors duration-200 ${
+                className={`relative z-1 whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-3 sm:py-1 ${
                   viewMode === "portfolio"
                     ? "text-[#14161A]"
                     : "text-[#5A6272] hover:text-[#14161A]"
@@ -709,20 +783,21 @@ export default function App() {
                 aria-selected={viewMode === "account"}
                 aria-controls="view-panel"
                 onClick={() => setViewMode("account")}
-                className={`relative z-1 whitespace-nowrap rounded-[10px] px-3 py-1 text-xs font-medium transition-colors duration-200 ${
+                className={`relative z-1 whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-3 sm:py-1 ${
                   viewMode === "account" ? "text-[#14161A]" : "text-[#5A6272] hover:text-[#14161A]"
                 }`}
               >
                 账户视图
               </button>
             </div>
-            <span className="hidden h-5 w-px bg-[#E6E9EF] md:block" aria-hidden="true" />
+            <span className="hidden h-5 w-px bg-[#E6E9EF] lg:block" aria-hidden="true" />
             {viewMode === "portfolio" && (
               <PortfolioSelector
                 portfolios={portfolios}
                 current={currentPortfolio}
                 onSelect={setCurrentPortfolio}
                 onManage={() => setShowPortfolioManager(true)}
+                className="flex-1 lg:flex-none"
               />
             )}
             {viewMode === "account" && (
@@ -731,70 +806,9 @@ export default function App() {
                 current={currentAccount}
                 onSelect={setCurrentAccount}
                 onManage={() => setShowAccountManager(true)}
+                className="flex-1 lg:flex-none"
               />
             )}
-          </div>
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {syncStatus &&
-              (syncStatus.syncing || syncStatus.lastSyncAt || syncStatus.lastSyncErr) && (
-                <button
-                  type="button"
-                  onClick={handleTriggerSync}
-                  disabled={syncStatus.syncing}
-                  className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 md:inline-flex ${
-                    syncStatus.lastSyncErr
-                      ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
-                      : "border-[#E6E9EF] bg-[#FAFBFD] text-[#5A6272] hover:border-[#CFD5DF] hover:text-[#14161A]"
-                  }`}
-                  title={
-                    syncStatus.lastSyncErr ? `同步失败: ${syncStatus.lastSyncErr}` : "手动同步价格"
-                  }
-                >
-                  {syncStatus.syncing ? (
-                    <LoaderCircle className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" />
-                  )}
-                  <span className="max-w-44 truncate">
-                    {syncStatus.syncing
-                      ? "同步中..."
-                      : syncStatus.lastSyncErr
-                        ? `同步失败: ${syncStatus.lastSyncErr}`
-                        : `已同步 ${new Date(syncStatus.lastSyncAt).toLocaleTimeString()}`}
-                  </span>
-                </button>
-              )}
-            <button
-              type="button"
-              onClick={handleShowSummary}
-              className={BTN_ICON}
-              title="查看投资组合汇总"
-              aria-label="查看投资组合汇总"
-            >
-              <ChartPie className="h-4 w-4" />
-            </button>
-            <SettingsPanel
-              settings={settings}
-              onSave={handleSaveSettings}
-              userRole={user.role}
-              portfolioId={currentPortfolio.id}
-            />
-            {user.role === "admin" && <UserManager currentUser={user} />}
-            <span className="mx-1 hidden h-5 w-px bg-[#E6E9EF] sm:block" aria-hidden="true" />
-            <div className="flex items-center gap-2">
-              <span className="hidden rounded-lg bg-[#F1F3F6] px-2 py-1 text-xs font-medium text-[#4B5262] sm:inline">
-                {user.username}
-              </span>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#5A6272] transition-colors hover:bg-[#F1F3F6] hover:text-[#14161A]"
-                title="退出登录"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">退出</span>
-              </button>
-            </div>
           </div>
         </div>
       </header>
@@ -802,7 +816,7 @@ export default function App() {
       <main
         id="view-panel"
         role="tabpanel"
-        className="mx-auto flex w-full max-w-[1400px] grow flex-col gap-6 p-4 sm:gap-7 sm:p-8"
+        className="mx-auto flex w-full max-w-[1400px] grow flex-col gap-4 px-3 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:gap-7 sm:p-8"
       >
         {viewMode === "account" ? (
           <div key="account" className="view-content-enter view-content-enter-from-right">
@@ -820,10 +834,10 @@ export default function App() {
         ) : (
           <div
             key="portfolio"
-            className="view-content-enter view-content-enter-from-left flex flex-col gap-6 sm:gap-7"
+            className="view-content-enter view-content-enter-from-left flex flex-col gap-4 sm:gap-7"
           >
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-              <div className="lg:col-span-5 flex flex-col gap-6 h-full">
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12 lg:gap-8">
+              <div className="flex h-full flex-col gap-4 sm:gap-6 lg:col-span-5">
                 <Dashboard
                   assets={assets}
                   total={total.toString()}
@@ -839,7 +853,7 @@ export default function App() {
                   displayCurrency={settings.displayCurrency}
                 />
               </div>
-              <div className="lg:col-span-7 flex flex-col gap-6 h-full">
+              <div className="flex h-full flex-col gap-4 sm:gap-6 lg:col-span-7">
                 <RebalancePanel
                   assets={assets}
                   total={total.toString()}
@@ -856,7 +870,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-4 sm:gap-6">
               <PerformancePanel
                 portfolioId={currentPortfolio.id}
                 displayCurrency={settings.displayCurrency}

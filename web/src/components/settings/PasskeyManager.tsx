@@ -77,11 +77,11 @@ export default function PasskeyManager() {
           {credentials.map((cred) => (
             <div
               key={cred.id}
-              className="flex items-center justify-between rounded-xl border border-[#E6E9EF] bg-white px-3.5 py-2.5"
+              className="flex items-center justify-between gap-2 rounded-xl border border-[#E6E9EF] bg-white px-3.5 py-2.5"
             >
               <div className="min-w-0">
                 <span className="text-sm font-medium text-[#14161A]">{cred.name || "未命名"}</span>
-                <span className="ml-2 text-xs text-[#767E8F]">
+                <span className="mt-0.5 block text-xs text-[#767E8F] sm:mt-0 sm:ml-2 sm:inline">
                   {(() => {
                     const raw = cred.lastUsedAt
                     if (!raw) return "未使用"
@@ -110,13 +110,13 @@ export default function PasskeyManager() {
         </div>
       )}
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <input
           type="text"
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           placeholder="Passkey 名称（可选）"
-          className={cn(INPUT_CLASS, "h-9 flex-1")}
+          className={cn(INPUT_CLASS, "h-10 flex-1 sm:h-9")}
         />
         <button
           type="button"

@@ -26,7 +26,10 @@ import SellModal from "./SellModal"
 import DividendModal from "./DividendModal"
 import ConfirmDialog from "./ConfirmDialog"
 import { useToast } from "./toast-context"
-import HoldingExpandedDetail from "./holdings/HoldingExpandedDetail"
+import { useMediaQuery } from "../hooks/useMediaQuery"
+import HoldingExpandedDetail, {
+  HoldingExpandedDetailContent,
+} from "./holdings/HoldingExpandedDetail"
 import { LotGroup, getHoldingIds, parseNonNegativeDecimal } from "./holdings/utils"
 import {
   ACTION_PILL,
@@ -76,6 +79,7 @@ export default function HoldingsManager({
   accounts = [],
 }: HoldingsManagerProps) {
   const { showToast } = useToast()
+  const isDesktop = useMediaQuery("(min-width: 768px)")
   const [isAdding, setIsAdding] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -254,6 +258,83 @@ export default function HoldingsManager({
     }
   }
 
+  const renderValuationEditor = (h: MergedHolding, fullWidth = false) => (
+    <div
+      className={cn("flex items-center gap-1.5 font-sans", fullWidth ? "flex-wrap" : "justify-end")}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {h.accounts && h.accounts.length > 1 && (
+        <select
+          value={editingValueHoldingId || h.accounts[0].holdingId}
+          onChange={(e) => {
+            const nextHid = e.target.value
+            setEditingValueHoldingId(nextHid)
+            const acc = h.accounts.find((a) => a.holdingId === nextHid)
+            if (acc) setTempEditValue(acc.value.toString())
+          }}
+          className={cn(INPUT_COMPACT_CLASS, fullWidth ? "h-9 min-w-28 text-xs" : "h-8 text-xs")}
+        >
+          {h.accounts.map((acc) => (
+            <option key={acc.holdingId} value={acc.holdingId}>
+              {acc.accountName || "未分配"}
+            </option>
+          ))}
+        </select>
+      )}
+      <input
+        type="number"
+        inputMode="decimal"
+        value={tempEditValue}
+        onChange={(e) => setTempEditValue(e.target.value)}
+        className={cn(
+          INPUT_COMPACT_CLASS,
+          fullWidth
+            ? "h-9 min-w-24 flex-1 text-right font-mono"
+            : "h-8 w-24 text-right font-mono text-xs"
+        )}
+        autoFocus
+      />
+      <button
+        type="button"
+        onClick={async () => {
+          const val = parseNonNegativeDecimal(tempEditValue)
+          if (!val) {
+            showToast("请输入有效的非负估值", "error")
+            return
+          }
+          try {
+            await onUpdateHolding(editingValueHoldingId || h.id, {
+              value: val.toString(),
+            })
+            setEditingValueId(null)
+            setEditingValueHoldingId(null)
+          } catch (e) {
+            showToast(e instanceof Error ? e.message : "更新估值失败", "error")
+          }
+        }}
+        className={cn(
+          BTN_PRIMARY,
+          fullWidth ? "h-9 rounded-lg px-3 text-xs" : "h-8 rounded-lg px-2.5 text-xs"
+        )}
+      >
+        保存
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setEditingValueId(null)
+          setEditingValueHoldingId(null)
+        }}
+        className={cn(
+          BTN_GHOST,
+          fullWidth ? "h-9 rounded-lg px-2.5 text-xs" : "h-8 rounded-lg px-2 text-xs"
+        )}
+      >
+        取消
+      </button>
+    </div>
+  )
+
   return (
     <div className={cn(CARD_CLASS, "flex flex-col overflow-hidden")}>
       <div className={cn(CARD_HEADER_CLASS, "flex-wrap")}>
@@ -261,12 +342,15 @@ export default function HoldingsManager({
           <h3 className={SECTION_TITLE_CLASS}>资产明细</h3>
           {holdings.length > 0 && <span className={BADGE_NEUTRAL}>{holdings.length} 项</span>}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
           <button
             type="button"
             onClick={syncAllPrices}
             disabled={syncing}
-            className={cn(BTN_SECONDARY, "h-8 px-3 text-xs")}
+            className={cn(
+              BTN_SECONDARY,
+              "h-9 flex-1 whitespace-nowrap px-2.5 text-xs sm:h-8 sm:flex-none sm:px-3"
+            )}
           >
             <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} />
             {syncing ? "同步中..." : "同步价格"}
@@ -280,7 +364,10 @@ export default function HoldingsManager({
                 showToast(e instanceof Error ? e.message : "保存记录失败", "error")
               }
             }}
-            className={cn(BTN_SECONDARY, "h-8 px-3 text-xs")}
+            className={cn(
+              BTN_SECONDARY,
+              "h-9 flex-1 whitespace-nowrap px-2.5 text-xs sm:h-8 sm:flex-none sm:px-3"
+            )}
           >
             <BookmarkPlus className="h-3.5 w-3.5" />
             保存记录
@@ -288,7 +375,10 @@ export default function HoldingsManager({
           <button
             type="button"
             onClick={() => setIsAdding(!isAdding)}
-            className={cn(isAdding ? BTN_SECONDARY : BTN_PRIMARY, "h-8 px-3.5 text-xs")}
+            className={cn(
+              isAdding ? BTN_SECONDARY : BTN_PRIMARY,
+              "h-9 flex-1 whitespace-nowrap px-3 text-xs sm:h-8 sm:flex-none sm:px-3.5"
+            )}
           >
             {isAdding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
             {isAdding ? "取消" : "录入资产"}
@@ -304,314 +394,475 @@ export default function HoldingsManager({
         />
       )}
 
-      <div className="grow overflow-x-auto">
-        <table className="w-full text-left">
-          <thead className={TABLE_HEAD_CLASS}>
-            <tr>
-              <th className="px-6 py-3">资产大类</th>
-              <th className="px-6 py-3">代码/名称</th>
-              <th className="px-6 py-3 text-right">净值 & 份额</th>
-              <th className="px-6 py-3 text-right">净投入</th>
-              <th className="px-6 py-3 text-right">盈亏</th>
-              <th className="px-6 py-3 text-right">当前总市值</th>
-              <th className="px-6 py-3 text-right">操作</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#F1F3F6] bg-white text-[#14161A]">
-            {holdings.length === 0 ? (
+      {isDesktop ? (
+        <div className="grow overflow-x-auto">
+          <table className="w-full text-left">
+            <thead className={TABLE_HEAD_CLASS}>
               <tr>
-                <td colSpan={7} className="px-6 py-14 text-center text-sm text-[#9AA2B1]">
-                  暂无资产明细，请在上方点击“录入资产”开始构建组合。
-                </td>
+                <th className="px-6 py-3">资产大类</th>
+                <th className="px-6 py-3">代码/名称</th>
+                <th className="px-6 py-3 text-right">净值 & 份额</th>
+                <th className="px-6 py-3 text-right">净投入</th>
+                <th className="px-6 py-3 text-right">盈亏</th>
+                <th className="px-6 py-3 text-right">当前总市值</th>
+                <th className="px-6 py-3 text-right">操作</th>
               </tr>
-            ) : (
-              holdings.map((h) => {
-                const def = ASSET_DEFINITIONS[h.assetId]
-                const isExpanded = expandedId === h.id
+            </thead>
+            <tbody className="divide-y divide-[#F1F3F6] bg-white text-[#14161A]">
+              {holdings.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-6 py-14 text-center text-sm text-[#9AA2B1]">
+                    暂无资产明细，请在上方点击“录入资产”开始构建组合。
+                  </td>
+                </tr>
+              ) : (
+                holdings.map((h) => {
+                  const def = ASSET_DEFINITIONS[h.assetId]
+                  const isExpanded = expandedId === h.id
 
-                return (
-                  <React.Fragment key={h.id}>
-                    <tr
-                      className={cn(TABLE_ROW_CLASS, "group cursor-pointer")}
-                      onClick={() => setExpandedId(isExpanded ? null : h.id)}
-                    >
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2.5">
-                          {isExpanded ? (
-                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#767E8F]" />
+                  return (
+                    <React.Fragment key={h.id}>
+                      <tr
+                        className={cn(TABLE_ROW_CLASS, "group cursor-pointer")}
+                        onClick={() => setExpandedId(isExpanded ? null : h.id)}
+                      >
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-2.5">
+                            {isExpanded ? (
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#767E8F]" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#BFC6D2] transition-colors group-hover:text-[#767E8F]" />
+                            )}
+                            <AssetIcon assetId={h.assetId} />
+                            <p className="whitespace-nowrap text-sm font-medium text-[#14161A]">
+                              {def.name}
+                            </p>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          {h.symbol ? (
+                            <div>
+                              <p className="flex items-center gap-2 font-mono text-sm font-medium text-[#14161A]">
+                                {h.symbol}
+                                {h.lots && h.lots.length > 0 && (
+                                  <span className={cn(BADGE_NEUTRAL, "font-sans text-[10px]")}>
+                                    {h.lots.length} 笔
+                                  </span>
+                                )}
+                              </p>
+                              <div className="mt-1 flex items-center gap-1.5">
+                                <p
+                                  className="max-w-37.5 truncate text-[11px] text-[#767E8F]"
+                                  title={h.name}
+                                >
+                                  {h.name}
+                                </p>
+                                <span className={BADGE_CURRENCY}>{h.currency || "CNY"}</span>
+                              </div>
+                            </div>
                           ) : (
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#BFC6D2] transition-colors group-hover:text-[#767E8F]" />
-                          )}
-                          <AssetIcon assetId={h.assetId} />
-                          <p className="whitespace-nowrap text-sm font-medium text-[#14161A]">
-                            {def.name}
-                          </p>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        {h.symbol ? (
-                          <div>
-                            <p className="flex items-center gap-2 font-mono text-sm font-medium text-[#14161A]">
-                              {h.symbol}
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-medium text-[#14161A]">
+                                {h.name || "手工资产"}
+                              </p>
                               {h.lots && h.lots.length > 0 && (
-                                <span className={cn(BADGE_NEUTRAL, "font-sans text-[10px]")}>
+                                <span className={cn(BADGE_NEUTRAL, "text-[10px]")}>
                                   {h.lots.length} 笔
                                 </span>
                               )}
-                            </p>
-                            <div className="mt-1 flex items-center gap-1.5">
-                              <p
-                                className="max-w-37.5 truncate text-[11px] text-[#767E8F]"
-                                title={h.name}
-                              >
-                                {h.name}
-                              </p>
                               <span className={BADGE_CURRENCY}>{h.currency || "CNY"}</span>
                             </div>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2">
-                            <p className="text-sm font-medium text-[#14161A]">
-                              {h.name || "手工资产"}
-                            </p>
-                            {h.lots && h.lots.length > 0 && (
-                              <span className={cn(BADGE_NEUTRAL, "text-[10px]")}>
-                                {h.lots.length} 笔
-                              </span>
-                            )}
-                            <span className={BADGE_CURRENCY}>{h.currency || "CNY"}</span>
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
-                        {h.symbol ? (
-                          <div>
-                            <p>{formatPrice(h.price, h.currency || "CNY")}</p>
-                            <p className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</p>
-                          </div>
-                        ) : toDecimal(h.shares).isPositive() ? (
-                          <div>
-                            <p>
-                              {formatPrice(
-                                toDecimal(h.value).div(h.shares).toString(),
-                                h.currency || "CNY"
-                              )}
-                            </p>
-                            <p className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</p>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-[#9AA2B1]">-</span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
-                        {(() => {
-                          const hasCost = Boolean(h.cost && !toDecimal(h.cost).isZero())
-                          const hasDividends = toDecimal(h.totalDividends || "0").isPositive()
-                          if (!hasCost && !hasDividends) {
-                            return <span className="text-xs text-[#9AA2B1]">-</span>
-                          }
-                          return (
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
+                          {h.symbol ? (
+                            <div>
+                              <p>{formatPrice(h.price, h.currency || "CNY")}</p>
+                              <p className="text-[11px] text-[#9AA2B1]">
+                                × {formatShares(h.shares)}
+                              </p>
+                            </div>
+                          ) : toDecimal(h.shares).isPositive() ? (
                             <div>
                               <p>
-                                {hasCost ? formatCurrencyByCode(h.cost, h.currency || "CNY") : "-"}
+                                {formatPrice(
+                                  toDecimal(h.value).div(h.shares).toString(),
+                                  h.currency || "CNY"
+                                )}
                               </p>
-                              {hasDividends && (
-                                <p className="text-[11px] text-amber-700">
-                                  累计分红{" "}
-                                  {formatCurrencyByCode(
-                                    h.totalDividends || "0",
-                                    h.currency || "CNY"
-                                  )}
-                                </p>
-                              )}
+                              <p className="text-[11px] text-[#9AA2B1]">
+                                × {formatShares(h.shares)}
+                              </p>
                             </div>
-                          )
-                        })()}
-                      </td>
-                      <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
-                        {(() => {
-                          const value = toDecimal(h.value)
-                          const cost = toDecimal(h.cost)
-                          if (
-                            !Number.isFinite(value.toNumber()) ||
-                            !Number.isFinite(cost.toNumber())
-                          ) {
-                            return <span className="text-xs text-[#9AA2B1]">-</span>
-                          }
-                          const profit = value.minus(cost)
-                          const isPositive = profit.isPositive()
-                          const profitColor = profit.isZero()
-                            ? "text-[#767E8F]"
-                            : getProfitColor(isPositive, colorScheme)
-                          const hasActivity =
-                            (h.lots && h.lots.length > 0) ||
-                            !value.isZero() ||
-                            !cost.isZero() ||
-                            toDecimal(h.totalDividends || "0").isPositive()
-                          return (
-                            <div>
-                              <p className={cn("font-medium", profitColor)}>
-                                {isPositive ? "+" : ""}
-                                {formatCurrencyByCode(profit.toString(), h.currency || "CNY")}
-                              </p>
-                              {cost.isPositive() ? (
-                                <p className={cn("text-[11px]", profitColor)}>
+                          ) : (
+                            <span className="text-xs text-[#9AA2B1]">-</span>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
+                          {(() => {
+                            const hasCost = Boolean(h.cost && !toDecimal(h.cost).isZero())
+                            const hasDividends = toDecimal(h.totalDividends || "0").isPositive()
+                            if (!hasCost && !hasDividends) {
+                              return <span className="text-xs text-[#9AA2B1]">-</span>
+                            }
+                            return (
+                              <div>
+                                <p>
+                                  {hasCost
+                                    ? formatCurrencyByCode(h.cost, h.currency || "CNY")
+                                    : "-"}
+                                </p>
+                                {hasDividends && (
+                                  <p className="text-[11px] text-amber-700">
+                                    累计分红{" "}
+                                    {formatCurrencyByCode(
+                                      h.totalDividends || "0",
+                                      h.currency || "CNY"
+                                    )}
+                                  </p>
+                                )}
+                              </div>
+                            )
+                          })()}
+                        </td>
+                        <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
+                          {(() => {
+                            const value = toDecimal(h.value)
+                            const cost = toDecimal(h.cost)
+                            if (
+                              !Number.isFinite(value.toNumber()) ||
+                              !Number.isFinite(cost.toNumber())
+                            ) {
+                              return <span className="text-xs text-[#9AA2B1]">-</span>
+                            }
+                            const profit = value.minus(cost)
+                            const isPositive = profit.isPositive()
+                            const profitColor = profit.isZero()
+                              ? "text-[#767E8F]"
+                              : getProfitColor(isPositive, colorScheme)
+                            const hasActivity =
+                              (h.lots && h.lots.length > 0) ||
+                              !value.isZero() ||
+                              !cost.isZero() ||
+                              toDecimal(h.totalDividends || "0").isPositive()
+                            return (
+                              <div>
+                                <p className={cn("font-medium", profitColor)}>
                                   {isPositive ? "+" : ""}
-                                  {formatPercent(profit.div(cost).toNumber())}
+                                  {formatCurrencyByCode(profit.toString(), h.currency || "CNY")}
                                 </p>
-                              ) : hasActivity ? (
-                                <p className="text-[11px] text-emerald-600">
-                                  已回本
-                                  {cost.isNegative()
-                                    ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), h.currency || "CNY")}`
-                                    : ""}
-                                </p>
-                              ) : (
-                                <p className="text-[11px] text-[#9AA2B1]">-</p>
-                              )}
-                            </div>
-                          )
-                        })()}
-                      </td>
-                      <td
-                        className="px-6 py-4 text-right font-mono text-sm font-semibold text-[#14161A]"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {editingValueId === h.id ? (
-                          <div className="flex items-center justify-end gap-1.5 font-sans">
-                            {h.accounts && h.accounts.length > 1 && (
-                              <select
-                                value={editingValueHoldingId || h.accounts[0].holdingId}
-                                onChange={(e) => {
-                                  const nextHid = e.target.value
-                                  setEditingValueHoldingId(nextHid)
-                                  const acc = h.accounts.find((a) => a.holdingId === nextHid)
-                                  if (acc) setTempEditValue(acc.value.toString())
-                                }}
-                                className={cn(INPUT_COMPACT_CLASS, "h-8 text-xs")}
-                              >
-                                {h.accounts.map((acc) => (
-                                  <option key={acc.holdingId} value={acc.holdingId}>
-                                    {acc.accountName || "未分配"}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                            <input
-                              type="number"
-                              value={tempEditValue}
-                              onChange={(e) => setTempEditValue(e.target.value)}
-                              className={cn(
-                                INPUT_COMPACT_CLASS,
-                                "h-8 w-24 text-right font-mono text-xs"
-                              )}
-                              autoFocus
-                            />
+                                {cost.isPositive() ? (
+                                  <p className={cn("text-[11px]", profitColor)}>
+                                    {isPositive ? "+" : ""}
+                                    {formatPercent(profit.div(cost).toNumber())}
+                                  </p>
+                                ) : hasActivity ? (
+                                  <p className="text-[11px] text-emerald-600">
+                                    已回本
+                                    {cost.isNegative()
+                                      ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), h.currency || "CNY")}`
+                                      : ""}
+                                  </p>
+                                ) : (
+                                  <p className="text-[11px] text-[#9AA2B1]">-</p>
+                                )}
+                              </div>
+                            )
+                          })()}
+                        </td>
+                        <td
+                          className="px-6 py-4 text-right font-mono text-sm font-semibold text-[#14161A]"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {editingValueId === h.id
+                            ? renderValuationEditor(h)
+                            : formatCurrencyByCode(h.value, h.currency || "CNY")}
+                        </td>
+                        <td
+                          className="whitespace-nowrap px-6 py-4 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-0.5">
                             <button
                               type="button"
-                              onClick={async () => {
-                                const val = parseNonNegativeDecimal(tempEditValue)
-                                if (!val) {
-                                  showToast("请输入有效的非负估值", "error")
-                                  return
-                                }
-                                try {
-                                  await onUpdateHolding(editingValueHoldingId || h.id, {
-                                    value: val.toString(),
-                                  })
-                                  setEditingValueId(null)
-                                  setEditingValueHoldingId(null)
-                                } catch (e) {
-                                  showToast(
-                                    e instanceof Error ? e.message : "更新估值失败",
-                                    "error"
-                                  )
-                                }
-                              }}
-                              className={cn(BTN_PRIMARY, "h-8 rounded-lg px-2.5 text-xs")}
+                              onClick={() => setBuyingHolding(h)}
+                              className={cn(
+                                ACTION_PILL,
+                                "hover:bg-emerald-50 hover:text-emerald-700"
+                              )}
+                              title="买入"
                             >
-                              保存
+                              买入
+                            </button>
+                            {!h.symbol && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingValueId(h.id)
+                                  if (h.accounts && h.accounts.length > 1) {
+                                    setEditingValueHoldingId(h.accounts[0].holdingId)
+                                    setTempEditValue(h.accounts[0].value.toString())
+                                  } else {
+                                    setEditingValueHoldingId(h.accounts?.[0]?.holdingId || h.id)
+                                    setTempEditValue(h.value.toString())
+                                  }
+                                }}
+                                className={cn(ACTION_PILL, "hover:bg-sky-50 hover:text-sky-700")}
+                                title="更新估值"
+                              >
+                                估值
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSellingHolding(h)}
+                              className={cn(
+                                ACTION_PILL,
+                                "hover:bg-orange-50 hover:text-orange-700"
+                              )}
+                              title="卖出"
+                            >
+                              卖出
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setEditingValueId(null)
-                                setEditingValueHoldingId(null)
-                              }}
-                              className={cn(BTN_GHOST, "h-8 rounded-lg px-2 text-xs")}
+                              onClick={() => setDividendHolding(h)}
+                              className={cn(ACTION_PILL, "hover:bg-amber-50 hover:text-amber-700")}
+                              title="分红"
                             >
-                              取消
+                              分红
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingHolding(h)}
+                              className={ACTION_PILL_DANGER}
+                              title="删除"
+                            >
+                              删除
                             </button>
                           </div>
-                        ) : (
-                          formatCurrencyByCode(h.value, h.currency || "CNY")
-                        )}
-                      </td>
-                      <td
-                        className="whitespace-nowrap px-6 py-4 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setBuyingHolding(h)}
-                            className={cn(
-                              ACTION_PILL,
-                              "hover:bg-emerald-50 hover:text-emerald-700"
-                            )}
-                            title="买入"
-                          >
-                            买入
-                          </button>
-                          {!h.symbol && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingValueId(h.id)
-                                if (h.accounts && h.accounts.length > 1) {
-                                  setEditingValueHoldingId(h.accounts[0].holdingId)
-                                  setTempEditValue(h.accounts[0].value.toString())
-                                } else {
-                                  setEditingValueHoldingId(h.accounts?.[0]?.holdingId || h.id)
-                                  setTempEditValue(h.value.toString())
-                                }
-                              }}
-                              className={cn(ACTION_PILL, "hover:bg-sky-50 hover:text-sky-700")}
-                              title="更新估值"
-                            >
-                              估值
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setSellingHolding(h)}
-                            className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
-                            title="卖出"
-                          >
-                            卖出
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDividendHolding(h)}
-                            className={cn(ACTION_PILL, "hover:bg-amber-50 hover:text-amber-700")}
-                            title="分红"
-                          >
-                            分红
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingHolding(h)}
-                            className={ACTION_PILL_DANGER}
-                            title="删除"
-                          >
-                            删除
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                        </td>
+                      </tr>
 
-                    {isExpanded && (
-                      <HoldingExpandedDetail
+                      {isExpanded && (
+                        <HoldingExpandedDetail
+                          holding={h}
+                          groups={lotGroupsByHolding.get(h.id) || []}
+                          collapsedAccounts={collapsedAccounts}
+                          onToggleAccount={handleToggleAccount}
+                          editingLotId={editingLotId}
+                          onStartEditLot={setEditingLotId}
+                          onCancelEditLot={handleCancelEditLot}
+                          onSaveLot={saveEditLot}
+                          onRequestDeleteLot={handleRequestDeleteLot}
+                          dividends={expandedDividends}
+                          onEditDividend={setEditingDividend}
+                          onDeleteDividend={setDeletingDividend}
+                          showToast={showToast}
+                        />
+                      )}
+                    </React.Fragment>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="divide-y divide-[#EEF0F4] bg-white">
+          {holdings.length === 0 ? (
+            <div className="px-4 py-12 text-center text-sm text-[#9AA2B1]">
+              暂无资产明细，请在上方点击“录入资产”开始构建组合。
+            </div>
+          ) : (
+            holdings.map((h) => {
+              const def = ASSET_DEFINITIONS[h.assetId]
+              const isExpanded = expandedId === h.id
+              const currency = h.currency || "CNY"
+              const value = toDecimal(h.value)
+              const cost = toDecimal(h.cost)
+              const hasFiniteNumbers =
+                Number.isFinite(value.toNumber()) && Number.isFinite(cost.toNumber())
+              const profit = value.minus(cost)
+              const isPositive = profit.isPositive()
+              const profitColor = profit.isZero()
+                ? "text-[#767E8F]"
+                : getProfitColor(isPositive, colorScheme)
+              const hasCost = Boolean(h.cost && !cost.isZero())
+              const hasDividends = toDecimal(h.totalDividends || "0").isPositive()
+              const hasActivity =
+                (h.lots && h.lots.length > 0) || !value.isZero() || !cost.isZero() || hasDividends
+
+              return (
+                <div key={h.id} className="px-4 py-3.5">
+                  <div
+                    className="flex cursor-pointer items-start justify-between gap-3"
+                    onClick={() => setExpandedId(isExpanded ? null : h.id)}
+                  >
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      {isExpanded ? (
+                        <ChevronDown className="mt-2.5 h-4 w-4 shrink-0 text-[#767E8F]" />
+                      ) : (
+                        <ChevronRight className="mt-2.5 h-4 w-4 shrink-0 text-[#BFC6D2]" />
+                      )}
+                      <AssetIcon assetId={h.assetId} />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-mono text-sm font-medium text-[#14161A]">
+                            {h.symbol || h.name || "手工资产"}
+                          </span>
+                          {h.lots && h.lots.length > 0 && (
+                            <span className={cn(BADGE_NEUTRAL, "font-sans text-[10px]")}>
+                              {h.lots.length} 笔
+                            </span>
+                          )}
+                          <span className={BADGE_CURRENCY}>{currency}</span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-[#767E8F]">
+                          {h.symbol ? `${h.name} · ${def.name}` : def.name}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right font-mono">
+                      <p className="text-sm font-semibold text-[#14161A]">
+                        {formatCurrencyByCode(h.value, currency)}
+                      </p>
+                      {hasFiniteNumbers ? (
+                        <>
+                          <p className={cn("mt-0.5 text-xs font-medium", profitColor)}>
+                            {isPositive ? "+" : ""}
+                            {formatCurrencyByCode(profit.toString(), currency)}
+                          </p>
+                          {cost.isPositive() ? (
+                            <p className={cn("text-[11px]", profitColor)}>
+                              {isPositive ? "+" : ""}
+                              {formatPercent(profit.div(cost).toNumber())}
+                            </p>
+                          ) : hasActivity ? (
+                            <p className="text-[11px] text-emerald-600">
+                              已回本
+                              {cost.isNegative()
+                                ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), currency)}`
+                                : ""}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-[#9AA2B1]">-</p>
+                          )}
+                        </>
+                      ) : (
+                        <p className="mt-0.5 text-xs text-[#9AA2B1]">-</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {editingValueId === h.id && (
+                    <div className="mt-2.5 rounded-xl border border-[#DCE0E8] bg-[#FAFBFD] p-2.5">
+                      <p className="mb-1.5 text-[11px] font-medium text-[#5A6272]">更新当前估值</p>
+                      {renderValuationEditor(h, true)}
+                    </div>
+                  )}
+
+                  <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-xl bg-[#FAFBFD] px-3 py-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-[#767E8F]">净值 & 份额</p>
+                      {h.symbol ? (
+                        <p className="mt-0.5 truncate font-mono text-[#4B5262]">
+                          {formatPrice(h.price, currency)}{" "}
+                          <span className="text-[11px] text-[#9AA2B1]">
+                            × {formatShares(h.shares)}
+                          </span>
+                        </p>
+                      ) : toDecimal(h.shares).isPositive() ? (
+                        <p className="mt-0.5 truncate font-mono text-[#4B5262]">
+                          {formatPrice(toDecimal(h.value).div(h.shares).toString(), currency)}{" "}
+                          <span className="text-[11px] text-[#9AA2B1]">
+                            × {formatShares(h.shares)}
+                          </span>
+                        </p>
+                      ) : (
+                        <p className="mt-0.5 text-[#9AA2B1]">-</p>
+                      )}
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <p className="text-[11px] text-[#767E8F]">净投入</p>
+                      {hasCost || hasDividends ? (
+                        <div className="mt-0.5 font-mono text-[#4B5262]">
+                          <p className="truncate">
+                            {hasCost ? formatCurrencyByCode(h.cost, currency) : "-"}
+                          </p>
+                          {hasDividends && (
+                            <p className="truncate text-[11px] text-amber-700">
+                              累计分红 {formatCurrencyByCode(h.totalDividends || "0", currency)}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="mt-0.5 text-[#9AA2B1]">-</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className="mt-2.5 flex flex-wrap items-center gap-1 border-t border-[#F1F3F6] pt-2.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setBuyingHolding(h)}
+                      className={cn(ACTION_PILL, "hover:bg-emerald-50 hover:text-emerald-700")}
+                      title="买入"
+                    >
+                      买入
+                    </button>
+                    {!h.symbol && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingValueId(h.id)
+                          if (h.accounts && h.accounts.length > 1) {
+                            setEditingValueHoldingId(h.accounts[0].holdingId)
+                            setTempEditValue(h.accounts[0].value.toString())
+                          } else {
+                            setEditingValueHoldingId(h.accounts?.[0]?.holdingId || h.id)
+                            setTempEditValue(h.value.toString())
+                          }
+                        }}
+                        className={cn(ACTION_PILL, "hover:bg-sky-50 hover:text-sky-700")}
+                        title="更新估值"
+                      >
+                        估值
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSellingHolding(h)}
+                      className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
+                      title="卖出"
+                    >
+                      卖出
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDividendHolding(h)}
+                      className={cn(ACTION_PILL, "hover:bg-amber-50 hover:text-amber-700")}
+                      title="分红"
+                    >
+                      分红
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingHolding(h)}
+                      className={cn(ACTION_PILL_DANGER, "ml-auto")}
+                      title="删除"
+                    >
+                      删除
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="mt-3">
+                      <HoldingExpandedDetailContent
                         holding={h}
                         groups={lotGroupsByHolding.get(h.id) || []}
                         collapsedAccounts={collapsedAccounts}
@@ -626,14 +877,14 @@ export default function HoldingsManager({
                         onDeleteDividend={setDeletingDividend}
                         showToast={showToast}
                       />
-                    )}
-                  </React.Fragment>
-                )
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })
+          )}
+        </div>
+      )}
 
       {sellingHolding && (
         <SellModal

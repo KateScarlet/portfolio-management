@@ -65,9 +65,9 @@ export default function SetupWizard({ onComplete }: SetupWizardProps) {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.9),_transparent_65%)] p-4">
+    <div className="flex min-h-dvh items-center justify-center bg-[#F4F5F7] bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.9),_transparent_65%)] p-4">
       <div className={cn(CARD_CLASS, "w-full max-w-lg overflow-hidden")}>
-        <div className="border-b border-[#EEF0F4] px-6 py-5 sm:px-7">
+        <div className="border-b border-[#EEF0F4] px-4 py-4 sm:px-7 sm:py-5">
           <div className="flex items-center gap-3">
             <img src="/logo.svg" alt="投资组合管理" className="h-9 w-9 shrink-0" />
             <div>
@@ -118,7 +118,7 @@ export default function SetupWizard({ onComplete }: SetupWizardProps) {
           </ol>
         </div>
 
-        <div className="space-y-6 px-6 py-6 sm:px-7">
+        <div className="space-y-6 px-4 py-5 sm:px-7 sm:py-6">
           {step === 0 && (
             <>
               <div>
@@ -161,7 +161,7 @@ export default function SetupWizard({ onComplete }: SetupWizardProps) {
                   填写 PostgreSQL 的连接信息，系统会自动生成连接配置。
                 </p>
                 <div className="space-y-3.5">
-                  <div className="grid grid-cols-[1fr_7rem] gap-3">
+                  <div className="grid grid-cols-[1fr_5.5rem] gap-3 sm:grid-cols-[1fr_7rem]">
                     <div className="space-y-1.5">
                       <label htmlFor="database-host" className={LABEL_CLASS}>
                         主机地址
@@ -183,6 +183,7 @@ export default function SetupWizard({ onComplete }: SetupWizardProps) {
                       <input
                         id="database-port"
                         type="number"
+                        inputMode="numeric"
                         min="1"
                         max="65535"
                         value={databasePort}

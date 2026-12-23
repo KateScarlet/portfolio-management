@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { RefreshCw, Check, X, Loader2 } from "lucide-react"
+import { ArrowUp, RefreshCw, Check, X, Loader2 } from "lucide-react"
 import {
   MARKET_OPTIONS,
   MarketSourceConfig,
@@ -114,11 +114,14 @@ export default function MarketSourcesSection({
             const selected = marketSourceDraft[m.code] || []
             return (
               <div key={m.code}>
-                <div className="flex items-center gap-3">
-                  <span className="w-20 shrink-0 text-xs font-medium text-[#4B5262]">{m.name}</span>
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                  <span className="text-xs font-medium text-[#4B5262] sm:w-20 sm:shrink-0">
+                    {m.name}
+                  </span>
                   <div className="flex flex-wrap gap-1.5">
                     {[...selected, ...available.filter((s) => !selected.includes(s))].map((src) => {
                       const isSelected = selected.includes(src)
+                      const selectedIdx = selected.indexOf(src)
                       const isDragging = dragState?.market === m.code && dragState?.src === src
                       const isDrop = dropTarget?.market === m.code && dropTarget?.src === src
                       return (
@@ -180,7 +183,7 @@ export default function MarketSourcesSection({
                               setDropTarget(null)
                             }}
                             className={cn(
-                              "rounded-full border px-2.5 py-1 text-xs font-medium transition-all",
+                              "rounded-full border px-2.5 py-1.5 text-xs font-medium transition-all sm:py-1",
                               isDragging
                                 ? "border-dashed border-[#9AA2B1] opacity-40"
                                 : isDrop
@@ -192,6 +195,24 @@ export default function MarketSourcesSection({
                           >
                             {marketSources.sourceNames[src] || src}
                           </button>
+                          {isSelected && selected.length > 1 && selectedIdx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = [...selected]
+                                ;[next[selectedIdx - 1], next[selectedIdx]] = [
+                                  next[selectedIdx],
+                                  next[selectedIdx - 1],
+                                ]
+                                onChangeDraft({ ...marketSourceDraft, [m.code]: next })
+                              }}
+                              aria-label={`提高 ${marketSources.sourceNames[src] || src} 优先级`}
+                              title="提高优先级"
+                              className="flex h-7 w-7 items-center justify-center rounded-full border border-[#DCE0E8] bg-white text-[#5A6272] transition-colors hover:bg-[#F4F5F7] hover:text-[#14161A] sm:hidden"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       )
                     })}
@@ -233,23 +254,26 @@ export default function MarketSourcesSection({
               return MARKET_OPTIONS.filter((m) => groups[m.code]).map((m) => (
                 <div key={m.code}>
                   <div className="mb-1 text-xs font-medium text-[#4B5262]">{m.name}</div>
-                  <div className="w-full space-y-1">
+                  <div className="w-full space-y-1.5 sm:space-y-1">
                     {groups[m.code].map(({ key, src, result }) => (
-                      <div key={key} className="flex w-full items-center gap-2 pl-2 text-xs">
+                      <div
+                        key={key}
+                        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 pl-1 text-xs sm:flex-nowrap sm:pl-2"
+                      >
                         {result.success ? (
                           <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                         ) : (
                           <X className="h-3.5 w-3.5 shrink-0 text-red-500" />
                         )}
-                        <span className="w-20 shrink-0 truncate text-[#4B5262]">
+                        <span className="min-w-0 truncate text-[#4B5262] sm:w-20 sm:shrink-0">
                           {marketSources.sourceNames[src] || src}
                         </span>
-                        <span className="w-24 shrink-0 truncate font-mono text-[#767E8F]">
+                        <span className="min-w-0 truncate font-mono text-[#767E8F] sm:w-24 sm:shrink-0">
                           {result.symbol || ""}
                         </span>
                         <span
                           className={cn(
-                            "w-24 shrink-0 truncate",
+                            "min-w-0 truncate sm:w-24 sm:shrink-0",
                             result.success ? "text-[#14161A]" : "text-red-600"
                           )}
                           title={result.success ? "" : result.error || "未知错误"}
@@ -262,7 +286,7 @@ export default function MarketSourcesSection({
                         </span>
                         <span
                           className={cn(
-                            "w-24 shrink-0 truncate font-mono",
+                            "min-w-0 truncate font-mono sm:w-24 sm:shrink-0",
                             result.success ? "text-[#14161A]" : "text-red-600"
                           )}
                         >

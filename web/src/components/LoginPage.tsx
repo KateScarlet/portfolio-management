@@ -65,8 +65,8 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   const showDivider = oidcEnabled || webauthnEnabled
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.9),_transparent_65%)] p-4">
-      <div className={cn(CARD_CLASS, "w-full max-w-[400px] p-7 sm:p-8")}>
+    <div className="flex min-h-dvh items-center justify-center bg-[#F4F5F7] bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.9),_transparent_65%)] p-4">
+      <div className={cn(CARD_CLASS, "w-full max-w-[400px] p-5 sm:p-8")}>
         <div className="mb-6">
           <div className="mb-3 flex items-center gap-3">
             <img src="/logo.svg" alt="投资组合管理" className="h-9 w-9 shrink-0" />

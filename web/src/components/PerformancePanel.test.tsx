@@ -273,4 +273,38 @@ describe("PerformancePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "重新加载" }))
     await waitFor(() => expect(screen.getByText("+21.00%")).toBeInTheDocument())
   })
+
+  it("toggles inline KPI metric explanation when tapping the info button", async () => {
+    render(
+      <PerformancePanel
+        portfolioId="p1"
+        displayCurrency="CNY"
+        colorScheme="green-up"
+        onSaveRecord={vi.fn()}
+        refreshToken="3:121000:100000"
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("+21.00%")).toBeInTheDocument())
+
+    const infoBtn = screen.getByRole("button", {
+      name: "采用 Modified Dietz 链式法消除外部资金进出影响，反映组合真实投资能力",
+    })
+    expect(infoBtn).toHaveAttribute("aria-expanded", "false")
+    expect(
+      screen.queryByText("采用 Modified Dietz 链式法消除外部资金进出影响，反映组合真实投资能力")
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(infoBtn)
+    expect(infoBtn).toHaveAttribute("aria-expanded", "true")
+    expect(
+      screen.getByText("采用 Modified Dietz 链式法消除外部资金进出影响，反映组合真实投资能力")
+    ).toBeInTheDocument()
+
+    fireEvent.click(infoBtn)
+    expect(infoBtn).toHaveAttribute("aria-expanded", "false")
+    expect(
+      screen.queryByText("采用 Modified Dietz 链式法消除外部资金进出影响，反映组合真实投资能力")
+    ).not.toBeInTheDocument()
+  })
 })

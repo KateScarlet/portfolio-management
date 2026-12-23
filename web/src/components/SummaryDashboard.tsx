@@ -130,8 +130,8 @@ export default function SummaryDashboard({
       onClose={onClose}
       subtitle={`${summary.portfolios.length} 个组合 · 统一折算为 ${displayCurrency}`}
     >
-      <div className="scrollbar-thin overflow-y-auto p-4 sm:p-6">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="scrollbar-thin overflow-y-auto p-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
           <MetricCard
             label="总资产"
             value={formatCurrencyByCode(summary.total, displayCurrency)}
@@ -170,7 +170,7 @@ export default function SummaryDashboard({
         </div>
 
         <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1.45fr)]">
-          <section className={cn(CARD_CLASS, "flex flex-col p-5 sm:p-6")}>
+          <section className={cn(CARD_CLASS, "flex flex-col p-4 sm:p-6")}>
             <div className="flex items-center gap-2">
               <PieChart size={17} className="text-[#767E8F]" />
               <h3 className="text-sm font-semibold text-[#14161A]">资产配置</h3>
@@ -178,7 +178,7 @@ export default function SummaryDashboard({
 
             <div className="mt-6 flex flex-1 flex-col items-center gap-7 sm:flex-row sm:items-center">
               <div
-                className="relative size-42 shrink-0 rounded-full"
+                className="relative size-36 shrink-0 rounded-full sm:size-42"
                 style={{ background: allocationGradient }}
                 aria-label="资产配置环形图"
               >
@@ -190,7 +190,7 @@ export default function SummaryDashboard({
                 </div>
               </div>
 
-              <div className="grid w-full grid-cols-2 gap-x-5 gap-y-4">
+              <div className="grid w-full grid-cols-2 gap-2.5 sm:gap-x-5 sm:gap-y-4">
                 {ASSET_IDS.map((id) => {
                   const value = summary.assets[id] || "0"
                   const percent = getPercent(value, summary.total)
@@ -246,7 +246,7 @@ export default function SummaryDashboard({
                   return (
                     <article
                       key={portfolio.id}
-                      className="px-5 py-4 transition-colors hover:bg-[#FAFBFD] sm:px-6"
+                      className="px-4 py-3.5 transition-colors hover:bg-[#FAFBFD] sm:px-6 sm:py-4"
                     >
                       <div className="flex items-start gap-3">
                         <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-[#EFF1F5] font-mono text-[11px] font-semibold text-[#4B5262]">
@@ -296,7 +296,7 @@ export default function SummaryDashboard({
                               )
                             })}
                           </div>
-                          <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-[#767E8F]">
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-[#767E8F]">
                             <span>
                               投入{" "}
                               <span className="font-mono">
@@ -377,7 +377,7 @@ function MetricCard({
   return (
     <div
       className={cn(
-        "min-w-0 rounded-2xl border p-4 sm:p-5",
+        "min-w-0 rounded-2xl border p-3.5 sm:p-5",
         featured
           ? "border-[#14161A] bg-[#14161A] text-white shadow-[0_8px_24px_-8px_rgba(20,22,26,0.35)]"
           : "border-[#E6E9EF] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
@@ -389,7 +389,7 @@ function MetricCard({
       </div>
       <p
         className={cn(
-          "mt-3 truncate font-mono text-lg font-semibold tracking-tight sm:text-xl",
+          "mt-3 truncate font-mono text-base font-semibold tracking-tight sm:text-xl",
           featured ? "text-white" : valueClass
         )}
       >

@@ -17,6 +17,9 @@ interface ModalProps {
   zIndexClass?: string
 }
 
+let activeScrollLocks = 0
+let savedBodyOverflow = ""
+
 export function Modal({
   children,
   onClose,
@@ -26,7 +29,7 @@ export function Modal({
   panelClassName,
   backdropAlign = "center",
   escapeEnabled = true,
-  lockScroll = false,
+  lockScroll = true,
   zIndexClass = "z-50",
 }: ModalProps) {
   useEffect(() => {
@@ -40,10 +43,16 @@ export function Modal({
 
   useEffect(() => {
     if (!lockScroll) return
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = "hidden"
+    if (activeScrollLocks === 0) {
+      savedBodyOverflow = document.body.style.overflow
+      document.body.style.overflow = "hidden"
+    }
+    activeScrollLocks += 1
     return () => {
-      document.body.style.overflow = previousOverflow
+      activeScrollLocks -= 1
+      if (activeScrollLocks === 0) {
+        document.body.style.overflow = savedBodyOverflow
+      }
     }
   }, [lockScroll])
 
@@ -63,14 +72,20 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "flex w-full flex-col overflow-hidden bg-white ring-1 ring-black/[0.06] shadow-[0_24px_60px_-12px_rgba(15,23,42,0.22)] animate-modal-in",
+          "flex w-full flex-col overflow-hidden bg-white ring-1 ring-black/[0.06] shadow-[0_24px_60px_-12px_rgba(15,23,42,0.22)]",
           backdropAlign === "responsive"
-            ? "max-h-[92dvh] rounded-t-3xl sm:max-h-[90vh] sm:rounded-2xl"
-            : "max-h-[90vh] rounded-2xl",
+            ? "max-h-[92dvh] rounded-t-3xl animate-sheet-in sm:max-h-[90vh] sm:rounded-2xl"
+            : "max-h-[90vh] rounded-2xl animate-modal-in",
           maxWidthClass,
           panelClassName
         )}
       >
+        {backdropAlign === "responsive" && (
+          <div
+            aria-hidden="true"
+            className="mx-auto mt-2.5 mb-0.5 h-1 w-10 shrink-0 rounded-full bg-[#DCE0E8] sm:hidden"
+          />
+        )}
         {children}
       </section>
     </div>
@@ -101,7 +116,7 @@ export function ModalHeader({
   closeLabel = "关闭",
 }: ModalHeaderProps) {
   return (
-    <header className="flex shrink-0 items-start justify-between border-b border-[#EEF0F4] bg-white px-5 py-4.5 sm:px-6">
+    <header className="flex shrink-0 items-start justify-between border-b border-[#EEF0F4] bg-white px-4 py-3.5 sm:px-6 sm:py-4.5">
       <div className="flex min-w-0 items-start gap-3">
         {icon && (
           <div
@@ -139,7 +154,7 @@ export function ModalFooter({ children, className }: { children: ReactNode; clas
   return (
     <footer
       className={cn(
-        "flex shrink-0 items-center justify-end gap-2.5 border-t border-[#EEF0F4] bg-[#FAFBFD] px-5 py-3.5 sm:px-6",
+        "flex shrink-0 items-center justify-end gap-2.5 border-t border-[#EEF0F4] bg-[#FAFBFD] px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5 sm:pb-3.5",
         className
       )}
     >

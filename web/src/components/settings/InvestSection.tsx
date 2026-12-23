@@ -30,6 +30,7 @@ export default function InvestSection({ draft, onChange }: InvestSectionProps) {
           <div className="flex w-20 items-center gap-1.5">
             <input
               type="number"
+              inputMode="numeric"
               min="1"
               max="30"
               value={draft.driftThreshold}

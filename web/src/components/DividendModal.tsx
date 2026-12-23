@@ -126,7 +126,7 @@ export default function DividendModal({
         closeDisabled={submitting}
       />
 
-      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
+      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
         {!dividend && mergedAccounts.length > 1 && (
           <label className={cn(LABEL_CLASS, "flex flex-col gap-1.5")}>
             账户
@@ -147,6 +147,7 @@ export default function DividendModal({
           分红总额
           <input
             type="number"
+            inputMode="decimal"
             min="0"
             step="any"
             value={grossAmount}
@@ -158,6 +159,7 @@ export default function DividendModal({
           预扣税
           <input
             type="number"
+            inputMode="decimal"
             min="0"
             step="any"
             value={taxAmount}
@@ -205,6 +207,7 @@ export default function DividendModal({
             再投资价格
             <input
               type="number"
+              inputMode="decimal"
               min="0"
               step="any"
               value={reinvestmentPrice}
@@ -239,11 +242,21 @@ export default function DividendModal({
         )}
       </div>
 
-      <ModalFooter>
-        <button type="button" onClick={onClose} disabled={submitting} className={BTN_GHOST}>
+      <ModalFooter className="gap-2.5 sm:gap-2.5">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={submitting}
+          className={cn(BTN_GHOST, "flex-1 sm:flex-none")}
+        >
           取消
         </button>
-        <button type="button" onClick={submit} disabled={submitting} className={BTN_PRIMARY}>
+        <button
+          type="button"
+          onClick={submit}
+          disabled={submitting}
+          className={cn(BTN_PRIMARY, "flex-[1.5] sm:flex-none")}
+        >
           {submitting ? "提交中..." : "确认"}
         </button>
       </ModalFooter>

@@ -12,6 +12,7 @@ import {
 } from "recharts"
 import { AnalyticsSeriesPoint, ColorScheme } from "../../types"
 import { cn, formatCurrencyByCode, formatPercent, getProfitColor, toDecimal } from "../../utils"
+import { useMediaQuery } from "../../hooks/useMediaQuery"
 
 export type ChartMode = "nav" | "value" | "drawdown"
 
@@ -68,7 +69,7 @@ function CustomTooltip({ active, payload, displayCurrency, colorScheme }: Custom
   const isTwrPos = point.twr >= 0
 
   return (
-    <div className="min-w-52 rounded-xl border border-[#E6E9EF] bg-white/95 p-3 text-xs shadow-[0_12px_30px_-8px_rgba(15,23,42,0.16)] backdrop-blur-sm">
+    <div className="min-w-44 max-w-[calc(100vw-3rem)] rounded-xl border border-[#E6E9EF] bg-white/95 p-3 text-xs shadow-[0_12px_30px_-8px_rgba(15,23,42,0.16)] backdrop-blur-sm sm:min-w-52">
       <div className="mb-2 flex items-center justify-between gap-3 border-b border-[#EEF0F4] pb-1.5">
         <span className="font-mono font-semibold text-[#14161A]">{point.date}</span>
         {point.isLive && (
@@ -120,6 +121,7 @@ export default function PerformanceChart({
   displayCurrency,
   colorScheme,
 }: PerformanceChartProps) {
+  const isSmUp = useMediaQuery("(min-width: 640px)")
   const rawId = useId()
   const safeId = rawId.replace(/:/g, "")
   const navGradId = `navGrad-${safeId}`
@@ -137,10 +139,15 @@ export default function PerformanceChart({
     [series]
   )
 
+  const chartMargin = isSmUp
+    ? { top: 12, right: 12, left: 4, bottom: 4 }
+    : { top: 10, right: 6, left: 0, bottom: 2 }
+  const tickFontSize = isSmUp ? 11 : 10
+
   return (
-    <div className="h-72 w-full sm:h-80">
+    <div className="h-60 w-full sm:h-80">
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={data} margin={{ top: 12, right: 12, left: 4, bottom: 4 }}>
+        <ComposedChart data={data} margin={chartMargin}>
           <defs>
             <linearGradient id={navGradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#14161A" stopOpacity={0.14} />
@@ -160,7 +167,7 @@ export default function PerformanceChart({
           <XAxis
             dataKey="date"
             tickFormatter={formatShortDate}
-            tick={{ fontSize: 11, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
+            tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
             axisLine={{ stroke: "#E6E9EF" }}
             tickLine={false}
             minTickGap={28}
@@ -171,13 +178,14 @@ export default function PerformanceChart({
               <YAxis
                 domain={["auto", "auto"]}
                 tickFormatter={(v: number) => v.toFixed(2)}
-                tick={{ fontSize: 11, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
+                tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
                 axisLine={false}
                 tickLine={false}
-                width={48}
+                width={isSmUp ? 48 : 40}
               />
               <ReferenceLine y={1} stroke="#BFC6D2" strokeDasharray="4 4" />
               <Tooltip
+                allowEscapeViewBox={{ x: false, y: false }}
                 content={
                   <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
                 }
@@ -201,12 +209,13 @@ export default function PerformanceChart({
               <YAxis
                 domain={["auto", "auto"]}
                 tickFormatter={(v: number) => formatCompactMoney(v, displayCurrency)}
-                tick={{ fontSize: 11, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
+                tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
                 axisLine={false}
                 tickLine={false}
-                width={64}
+                width={isSmUp ? 64 : 52}
               />
               <Tooltip
+                allowEscapeViewBox={{ x: false, y: false }}
                 content={
                   <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
                 }
@@ -241,13 +250,14 @@ export default function PerformanceChart({
               <YAxis
                 domain={[Math.min(-1, ...data.map((d) => d.drawdownPct)) * 1.1, 0]}
                 tickFormatter={(v: number) => `${v.toFixed(1)}%`}
-                tick={{ fontSize: 11, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
+                tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
                 axisLine={false}
                 tickLine={false}
-                width={52}
+                width={isSmUp ? 52 : 44}
               />
               <ReferenceLine y={0} stroke="#BFC6D2" />
               <Tooltip
+                allowEscapeViewBox={{ x: false, y: false }}
                 content={
                   <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
                 }

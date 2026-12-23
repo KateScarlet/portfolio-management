@@ -20,14 +20,14 @@ export default function ConfirmDialog({ title, message, onConfirm, onCancel }: C
         icon={<AlertTriangle className="h-5 w-5" />}
         iconClassName="bg-red-50 text-red-600"
       />
-      <div className="px-5 py-4 sm:px-6">
+      <div className="px-4 py-4 sm:px-6">
         <p className="text-sm leading-6 text-[#5A6272]">{message}</p>
       </div>
       <ModalFooter>
-        <button type="button" onClick={onCancel} className={BTN_GHOST}>
+        <button type="button" onClick={onCancel} className={`${BTN_GHOST} flex-1 sm:flex-none`}>
           取消
         </button>
-        <button type="button" onClick={onConfirm} className={BTN_DANGER}>
+        <button type="button" onClick={onConfirm} className={`${BTN_DANGER} flex-1 sm:flex-none`}>
           确认
         </button>
       </ModalFooter>

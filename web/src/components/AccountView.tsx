@@ -20,6 +20,7 @@ import {
   toDecimal,
 } from "../utils"
 import * as api from "../api"
+import { useMediaQuery } from "../hooks/useMediaQuery"
 import AddHoldingForm from "./AddHoldingForm"
 import BuyModal from "./BuyModal"
 import SellModal from "./SellModal"
@@ -64,6 +65,7 @@ export default function AccountView({
   onHoldingsChange,
 }: Props) {
   const { showToast } = useToast()
+  const isDesktop = useMediaQuery("(min-width: 768px)")
   const [holdings, setHoldings] = useState<HoldingWithAccount[] | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [isAdding, setIsAdding] = useState(false)
@@ -339,6 +341,175 @@ export default function AccountView({
     )
   }
 
+  const renderHoldingCard = (h: HoldingWithAccount) => {
+    const def = ASSET_DEFINITIONS[h.assetId]
+    const isExpanded = expandedId === h.id
+    const currency = h.currency || "CNY"
+    const value = toDecimal(h.value)
+    const cost = toDecimal(h.cost)
+    const profit = value.minus(cost)
+    const returnRate = cost.isPositive() ? profit.div(cost) : new Decimal(0)
+    const profitColor = profit.isZero()
+      ? "text-[#767E8F]"
+      : getProfitColor(profit.isPositive(), colorScheme)
+    const hasCost = Boolean(h.cost && !cost.isZero())
+    const hasDividends = toDecimal(h.totalDividends || "0").isPositive()
+    const hasActivity =
+      (h.lots && h.lots.length > 0) || !value.isZero() || !cost.isZero() || hasDividends
+
+    return (
+      <div key={h.id} className="px-4 py-3.5">
+        <div
+          className="flex cursor-pointer items-start justify-between gap-3"
+          onClick={() => setExpandedId(isExpanded ? null : h.id)}
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            {isExpanded ? (
+              <ChevronDown className="mt-2.5 h-4 w-4 shrink-0 text-[#767E8F]" />
+            ) : (
+              <ChevronRight className="mt-2.5 h-4 w-4 shrink-0 text-[#BFC6D2]" />
+            )}
+            <AssetIcon assetId={h.assetId} />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="truncate font-mono text-sm font-medium text-[#14161A]">
+                  {h.symbol || h.name || "手工资产"}
+                </span>
+                {h.lots && h.lots.length > 0 && (
+                  <span className={cn(BADGE_NEUTRAL, "font-sans text-[10px]")}>
+                    {h.lots.length} 笔
+                  </span>
+                )}
+                <span className={BADGE_CURRENCY}>{currency}</span>
+                {!selectedAccount && (
+                  <span className={BADGE_NEUTRAL}>{h.accountName || "未分配"}</span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-[#767E8F]">
+                {h.symbol ? h.name || def.name : def.name}
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0 text-right font-mono">
+            <p className="text-sm font-semibold text-[#14161A]">
+              {formatCurrencyByCode(h.value, currency)}
+            </p>
+            <p className={cn("mt-0.5 text-xs font-medium", profitColor)}>
+              {profit.isPositive() ? "+" : ""}
+              {formatCurrencyByCode(profit.toString(), currency)}
+            </p>
+            {cost.isPositive() ? (
+              <p className={cn("text-[11px]", profitColor)}>
+                {profit.isPositive() ? "+" : ""}
+                {formatPercent(returnRate.toNumber())}
+              </p>
+            ) : hasActivity ? (
+              <p className="text-[11px] text-emerald-600">
+                已回本
+                {cost.isNegative()
+                  ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), currency)}`
+                  : ""}
+              </p>
+            ) : (
+              <p className="text-[11px] text-[#9AA2B1]">-</p>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-xl bg-[#FAFBFD] px-3 py-2 text-xs">
+          <div className="min-w-0">
+            <p className="text-[11px] text-[#767E8F]">净值 & 份额</p>
+            {toDecimal(h.shares).isPositive() ? (
+              <p className="mt-0.5 truncate font-mono text-[#4B5262]">
+                {formatPrice(toDecimal(h.value).div(h.shares).toString(), currency)}{" "}
+                <span className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</span>
+              </p>
+            ) : (
+              <p className="mt-0.5 text-[#9AA2B1]">-</p>
+            )}
+          </div>
+          <div className="min-w-0 text-right">
+            <p className="text-[11px] text-[#767E8F]">净投入</p>
+            {hasCost || hasDividends ? (
+              <div className="mt-0.5 font-mono text-[#4B5262]">
+                <p className="truncate">{hasCost ? formatCurrencyByCode(h.cost, currency) : "-"}</p>
+                {hasDividends && (
+                  <p className="truncate text-[11px] text-amber-700">
+                    分红 {formatCurrencyByCode(h.totalDividends || "0", currency)}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-0.5 text-[#9AA2B1]">-</p>
+            )}
+          </div>
+        </div>
+
+        <div
+          className="mt-2.5 flex flex-wrap items-center gap-1 border-t border-[#F1F3F6] pt-2.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => setBuyingHolding(h)}
+            className={cn(ACTION_PILL, "hover:bg-emerald-50 hover:text-emerald-700")}
+          >
+            买入
+          </button>
+          <button
+            type="button"
+            onClick={() => setSellingHolding(h)}
+            className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
+          >
+            卖出
+          </button>
+          <button
+            type="button"
+            onClick={() => setDeletingHolding(h)}
+            className={cn(ACTION_PILL_DANGER, "ml-auto")}
+          >
+            删除
+          </button>
+        </div>
+
+        {isExpanded && h.lots && h.lots.length > 0 && (
+          <div className="mt-3 rounded-xl border border-[#E6E9EF] bg-[#FAFBFD] p-3 text-xs">
+            <div className="mb-2 text-xs font-semibold text-[#5A6272]">交易记录</div>
+            <div className="space-y-2">
+              {h.lots.map((lot) => (
+                <div key={lot.id} className="rounded-lg border border-[#EEF0F4] bg-white px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <span className={lot.type === "sell" ? BADGE_SELL : BADGE_BUY}>
+                        {lot.type === "sell" ? "卖出" : "买入"}
+                      </span>
+                      <span className="font-mono text-[#4B5262]">
+                        {lot.date ? new Date(lot.date).toLocaleDateString() : "-"}
+                      </span>
+                    </span>
+                    <span className="font-mono font-medium text-[#14161A]">
+                      {lot.cost ? formatCurrencyByCode(lot.cost, currency) : "-"}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[11px] text-[#5A6272]">
+                    <span>
+                      {formatShares(lot.shares)} 股 · 单价{" "}
+                      {lot.costPrice ? formatPrice(lot.costPrice, currency) : "-"}
+                    </span>
+                    {lot.fee && toDecimal(lot.fee).isPositive() && (
+                      <span>手续费 {formatCurrencyByCode(lot.fee, currency)}</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const colSpan = selectedAccount ? 7 : 8
 
   return (
@@ -361,7 +532,7 @@ export default function AccountView({
           <button
             type="button"
             onClick={() => setIsAdding(!isAdding)}
-            className={cn(isAdding ? BTN_SECONDARY : BTN_PRIMARY, "h-8 px-3.5 text-xs")}
+            className={cn(isAdding ? BTN_SECONDARY : BTN_PRIMARY, "h-9 px-3.5 text-xs sm:h-8")}
           >
             {isAdding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
             {isAdding ? "取消" : "录入资产"}
@@ -382,7 +553,7 @@ export default function AccountView({
             <LoaderCircle className="h-5 w-5 animate-spin" />
             <p className="text-sm">正在加载持仓...</p>
           </div>
-        ) : (
+        ) : isDesktop ? (
           <div className="grow overflow-x-auto">
             <table className="w-full text-left">
               <thead className={TABLE_HEAD_CLASS}>
@@ -428,6 +599,30 @@ export default function AccountView({
                 )}
               </tbody>
             </table>
+          </div>
+        ) : (
+          <div className="divide-y divide-[#EEF0F4] bg-white">
+            {holdings.length === 0 ? (
+              <div className="px-4 py-12 text-center text-sm text-[#9AA2B1]">
+                暂无持仓数据，点击“录入资产”开始
+              </div>
+            ) : showGrouped ? (
+              accountGroups.map((group) => (
+                <div key={group.key}>
+                  <div className="flex items-center justify-between border-y border-[#EEF0F4] bg-[#FAFBFD] px-4 py-2.5">
+                    <span className="text-xs font-semibold text-[#14161A]">
+                      {group.accountName}
+                    </span>
+                    <span className={BADGE_NEUTRAL}>{group.holdings.length} 个持仓</span>
+                  </div>
+                  <div className="divide-y divide-[#EEF0F4]">
+                    {group.holdings.map((h) => renderHoldingCard(h))}
+                  </div>
+                </div>
+              ))
+            ) : (
+              holdings.map((h) => renderHoldingCard(h))
+            )}
           </div>
         )}
       </div>

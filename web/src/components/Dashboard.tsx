@@ -33,7 +33,7 @@ interface DashboardProps {
 }
 
 const FUND_BTN_CLASS =
-  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#E6E9EF] bg-white px-2 py-2 text-xs font-medium text-[#374151] shadow-[0_1px_2px_rgba(15,23,42,0.02)] transition-all hover:border-[#BFC6D2] hover:text-[#14161A] hover:shadow-xs active:scale-[0.98]"
+  "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#E6E9EF] bg-white px-2 py-2 text-xs font-medium text-[#374151] shadow-[0_1px_2px_rgba(15,23,42,0.02)] transition-all hover:border-[#BFC6D2] hover:text-[#14161A] hover:shadow-xs active:scale-[0.98] sm:min-h-9"
 
 export default function Dashboard({
   assets,
@@ -79,7 +79,7 @@ export default function Dashboard({
   }, new Decimal(0))
 
   return (
-    <div className={cn(CARD_CLASS, "flex h-full flex-col p-6 sm:p-7")}>
+    <div className={cn(CARD_CLASS, "flex h-full flex-col p-4 sm:p-7")}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-semibold tracking-[0.14em] text-[#767E8F]">总资产净值</p>
 
@@ -101,14 +101,14 @@ export default function Dashboard({
         </div>
       </div>
 
-      <h2 className="mb-2.5 font-mono text-[2rem] font-semibold leading-tight tracking-tight text-[#14161A] sm:text-[2.25rem]">
+      <h2 className="mb-2.5 break-all font-mono text-[1.75rem] font-semibold leading-tight tracking-tight text-[#14161A] sm:break-normal sm:text-[2.25rem]">
         {formatCurrencyByCode(total, displayCurrency)}
       </h2>
 
       <div className="mb-6">
         <div
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-lg border border-[#EEF0F4] bg-[#F8F9FB] px-2.5 py-1 font-mono text-xs font-medium",
+            "inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-[#EEF0F4] bg-[#F8F9FB] px-2.5 py-1 font-mono text-xs font-medium",
             getProfitColor(isPositive, colorScheme)
           )}
         >
@@ -125,7 +125,7 @@ export default function Dashboard({
         </div>
       </div>
 
-      <div className="relative flex h-60 w-full justify-center">
+      <div className="relative flex h-52 w-full justify-center sm:h-60">
         {totalD.gt(0) ? (
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
@@ -133,8 +133,8 @@ export default function Dashboard({
                 data={chartData}
                 cx="50%"
                 cy="50%"
-                innerRadius={72}
-                outerRadius={96}
+                innerRadius="60%"
+                outerRadius="80%"
                 cornerRadius={3}
                 paddingAngle={2}
                 dataKey="value"
@@ -160,7 +160,7 @@ export default function Dashboard({
           </ResponsiveContainer>
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <div className="flex h-44 w-44 flex-col items-center justify-center rounded-full border-16 border-[#F1F3F6]">
+            <div className="flex h-36 w-36 flex-col items-center justify-center rounded-full border-16 border-[#F1F3F6] sm:h-44 sm:w-44">
               <p className="font-mono text-2xl font-medium text-[#14161A]">0.00</p>
               <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">暂无数据</p>
             </div>

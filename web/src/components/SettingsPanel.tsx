@@ -192,7 +192,7 @@ export default function SettingsPanel({
             closeDisabled={saving}
           />
 
-          <div className="shrink-0 border-b border-[#EEF0F4] bg-white px-5 py-3 sm:px-6">
+          <div className="shrink-0 border-b border-[#EEF0F4] bg-white px-4 py-2.5 sm:px-6 sm:py-3">
             <div className="flex gap-1 rounded-xl bg-[#EFF1F5] p-1" role="tablist">
               <button
                 type="button"
@@ -241,10 +241,10 @@ export default function SettingsPanel({
             </div>
           </div>
 
-          {/* Body: sidebar + content */}
-          <div className="flex min-h-0 flex-1">
-            {/* Sidebar */}
-            <nav className="w-40 shrink-0 overflow-y-auto border-r border-[#EEF0F4] bg-[#FAFBFD] px-2.5 py-3">
+          {/* Body: horizontal pills on mobile, sidebar on desktop */}
+          <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+            {/* Sidebar / Mobile nav */}
+            <nav className="no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-[#EEF0F4] bg-[#FAFBFD] px-4 py-2.5 sm:block sm:w-40 sm:overflow-y-auto sm:border-b-0 sm:border-r sm:px-2.5 sm:py-3">
               {visibleSections.map((s) => {
                 const Icon = s.icon
                 return (
@@ -253,7 +253,7 @@ export default function SettingsPanel({
                     type="button"
                     onClick={() => setActiveSection(s.id)}
                     className={cn(
-                      "mb-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-all",
+                      "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-medium transition-all sm:mb-1 sm:w-full sm:gap-2 sm:py-2 sm:text-sm",
                       activeSection === s.id
                         ? "bg-[#14161A] text-white shadow-[0_1px_2px_rgba(15,23,42,0.12)]"
                         : "text-[#5A6272] hover:bg-[#EFF1F5] hover:text-[#14161A]"
@@ -267,7 +267,7 @@ export default function SettingsPanel({
             </nav>
 
             {/* Content */}
-            <div className="scrollbar-thin flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+            <div className="scrollbar-thin flex-1 overflow-y-auto px-4 py-4 sm:px-6">
               {activeSection === "invest" && <InvestSection draft={draft} onChange={patchDraft} />}
               {activeSection === "sync" && <SyncSection draft={draft} onChange={patchDraft} />}
               {activeSection === "sources" && (
@@ -299,16 +299,21 @@ export default function SettingsPanel({
             </div>
           </div>
 
-          <ModalFooter>
+          <ModalFooter className="gap-2.5 sm:gap-2.5">
             <button
               type="button"
               onClick={() => setIsOpen(false)}
               disabled={saving}
-              className={BTN_GHOST}
+              className={cn(BTN_GHOST, "flex-1 sm:flex-none")}
             >
               取消
             </button>
-            <button type="button" onClick={handleSave} disabled={saving} className={BTN_PRIMARY}>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className={cn(BTN_PRIMARY, "flex-[1.5] sm:flex-none")}
+            >
               {saving ? "保存中..." : "保存"}
             </button>
           </ModalFooter>

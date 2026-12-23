@@ -112,13 +112,13 @@ export default function AddHoldingForm({
   }
 
   return (
-    <div className="flex flex-col gap-4 border-b border-[#EEF0F4] bg-[#FAFBFD] px-6 py-5">
+    <div className="flex flex-col gap-4 border-b border-[#EEF0F4] bg-[#FAFBFD] px-4 py-4 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h4 className="text-sm font-semibold text-[#14161A]">添加新资产</h4>
-        <div className="inline-flex items-center rounded-xl bg-[#EFF1F5] p-0.5">
+        <div className="grid w-full grid-cols-2 items-center rounded-xl bg-[#EFF1F5] p-0.5 sm:inline-flex sm:w-auto">
           <label
             className={cn(
-              "cursor-pointer rounded-[10px] px-3 py-1 text-xs font-medium transition-all",
+              "cursor-pointer rounded-[10px] px-3 py-1.5 text-center text-xs font-medium transition-all sm:py-1",
               !isManual
                 ? "bg-white text-[#14161A] shadow-xs"
                 : "text-[#5A6272] hover:text-[#14161A]"
@@ -134,7 +134,7 @@ export default function AddHoldingForm({
           </label>
           <label
             className={cn(
-              "cursor-pointer rounded-[10px] px-3 py-1 text-xs font-medium transition-all",
+              "cursor-pointer rounded-[10px] px-3 py-1.5 text-center text-xs font-medium transition-all sm:py-1",
               isManual ? "bg-white text-[#14161A] shadow-xs" : "text-[#5A6272] hover:text-[#14161A]"
             )}
           >

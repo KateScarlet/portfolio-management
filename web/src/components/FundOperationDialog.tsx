@@ -312,7 +312,7 @@ export default function FundOperationDialog({
       />
 
       <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-        <div className="scrollbar-thin flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+        <div className="scrollbar-thin flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           {currentPortfolio && (
             <div className="flex items-center justify-between rounded-xl border border-[#EEF0F4] bg-[#FAFBFD] px-3.5 py-3">
               <span className="text-xs text-[#767E8F]">当前组合</span>
@@ -445,7 +445,7 @@ export default function FundOperationDialog({
                     value={exchangeRate}
                     onChange={(event) => handleRateChange(event.target.value)}
                     placeholder="0.0000"
-                    className={cn(INPUT_CLASS, "h-11 pr-32 font-mono")}
+                    className={cn(INPUT_CLASS, "h-11 pr-28 font-mono sm:pr-32")}
                   />
                   <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-[#767E8F]">
                     1 {currency} = ? {toCurrency}

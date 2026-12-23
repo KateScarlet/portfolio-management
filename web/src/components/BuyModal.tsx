@@ -193,7 +193,7 @@ export default function BuyModal({
         closeDisabled={submitting}
       />
 
-      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
+      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
         {!selectedAccountId && accounts.length > 0 && (
           <div className="flex flex-col gap-1.5">
             <label className={LABEL_CLASS}>账户</label>
@@ -218,6 +218,7 @@ export default function BuyModal({
               <label className={LABEL_CLASS}>买入份额</label>
               <input
                 type="number"
+                inputMode="decimal"
                 value={buyShares}
                 onChange={(e) => setBuyShares(e.target.value)}
                 placeholder="0"
@@ -232,7 +233,7 @@ export default function BuyModal({
                 <select
                   value={costCurrency}
                   onChange={(e) => setCostCurrency(e.target.value)}
-                  className="h-10 w-20 shrink-0 rounded-l-xl border border-r-0 border-[#DCE0E8] bg-[#FAFBFD] px-2.5 text-xs font-medium text-[#374151] outline-none transition-all hover:border-[#BFC6D2] focus:z-10 focus:border-[#14161A] focus:ring-3 focus:ring-[#14161A]/8"
+                  className="h-10 w-20 shrink-0 rounded-l-xl border border-r-0 border-[#DCE0E8] bg-[#FAFBFD] px-2.5 text-base font-medium text-[#374151] outline-none transition-all hover:border-[#BFC6D2] focus:z-10 focus:border-[#14161A] focus:ring-3 focus:ring-[#14161A]/8 sm:text-xs"
                 >
                   {currencyOptions.map((cur) => (
                     <option key={cur} value={cur}>
@@ -242,6 +243,7 @@ export default function BuyModal({
                 </select>
                 <input
                   type="number"
+                  inputMode="decimal"
                   value={buyPrice}
                   onChange={(e) => setBuyPrice(e.target.value)}
                   placeholder="均价"
@@ -256,6 +258,7 @@ export default function BuyModal({
               <label className={LABEL_CLASS}>单价</label>
               <input
                 type="number"
+                inputMode="decimal"
                 value={manualPrice}
                 onChange={(e) => setManualPrice(e.target.value)}
                 placeholder="买入单价"
@@ -266,6 +269,7 @@ export default function BuyModal({
               <label className={LABEL_CLASS}>份额</label>
               <input
                 type="number"
+                inputMode="decimal"
                 value={manualShares}
                 onChange={(e) => setManualShares(e.target.value)}
                 placeholder="数量"
@@ -276,6 +280,7 @@ export default function BuyModal({
               <label className={LABEL_CLASS}>当前价值</label>
               <input
                 type="number"
+                inputMode="decimal"
                 value={manualValue}
                 onChange={(e) => setManualValue(e.target.value)}
                 placeholder="最新估值"
@@ -299,6 +304,7 @@ export default function BuyModal({
           <label className={LABEL_CLASS}>手续费 (选填)</label>
           <input
             type="number"
+            inputMode="decimal"
             value={buyFee}
             onChange={(e) => setBuyFee(e.target.value)}
             placeholder="0"
@@ -307,11 +313,21 @@ export default function BuyModal({
         </div>
       </div>
 
-      <ModalFooter>
-        <button type="button" onClick={onClose} disabled={submitting} className={BTN_GHOST}>
+      <ModalFooter className="gap-2.5 sm:gap-2.5">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={submitting}
+          className={cn(BTN_GHOST, "flex-1 sm:flex-none")}
+        >
           取消
         </button>
-        <button type="button" onClick={handleConfirm} disabled={submitting} className={BTN_PRIMARY}>
+        <button
+          type="button"
+          onClick={handleConfirm}
+          disabled={submitting}
+          className={cn(BTN_PRIMARY, "flex-[1.5] sm:flex-none")}
+        >
           {submitting ? "提交中..." : "确认买入"}
         </button>
       </ModalFooter>

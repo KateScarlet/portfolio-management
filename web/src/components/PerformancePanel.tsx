@@ -128,11 +128,11 @@ export default function PerformancePanel({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
           <div
             role="tablist"
             aria-label="图表视图"
-            className="inline-flex rounded-xl bg-[#EFF1F5] p-0.5"
+            className="grid w-full grid-cols-3 rounded-xl bg-[#EFF1F5] p-0.5 sm:inline-flex sm:w-auto"
           >
             {MODE_OPTIONS.map((opt) => (
               <button
@@ -142,7 +142,7 @@ export default function PerformancePanel({
                 aria-selected={mode === opt.value}
                 onClick={() => setMode(opt.value)}
                 className={cn(
-                  "rounded-[10px] px-2.5 py-1 text-xs font-medium transition-all",
+                  "rounded-[10px] px-2 py-1.5 text-xs font-medium transition-all sm:px-2.5 sm:py-1",
                   mode === opt.value
                     ? "bg-white text-[#14161A] shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
                     : "text-[#5A6272] hover:text-[#14161A]"
@@ -155,7 +155,7 @@ export default function PerformancePanel({
 
           <div
             aria-label="时间范围"
-            className="inline-flex flex-wrap rounded-xl bg-[#EFF1F5] p-0.5"
+            className="grid w-full grid-cols-6 rounded-xl bg-[#EFF1F5] p-0.5 sm:inline-flex sm:w-auto"
           >
             {RANGE_OPTIONS.map((opt) => (
               <button
@@ -164,7 +164,7 @@ export default function PerformancePanel({
                 aria-pressed={range === opt.value}
                 onClick={() => setRange(opt.value)}
                 className={cn(
-                  "rounded-[10px] px-2 py-1 text-xs font-medium transition-all",
+                  "whitespace-nowrap rounded-[10px] px-1 py-1.5 text-[11px] font-medium transition-all sm:px-2 sm:py-1 sm:text-xs",
                   range === opt.value
                     ? "bg-[#14161A] text-white shadow-[0_1px_2px_rgba(15,23,42,0.12)]"
                     : "text-[#5A6272] hover:text-[#14161A]"
@@ -177,7 +177,7 @@ export default function PerformancePanel({
         </div>
       </div>
 
-      <div className="space-y-5 p-5 sm:p-6">
+      <div className="space-y-4 p-4 sm:space-y-5 sm:p-6">
         {error && (
           <div
             role="alert"

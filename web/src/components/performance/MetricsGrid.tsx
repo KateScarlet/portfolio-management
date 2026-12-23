@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Info } from "lucide-react"
 import { AnalyticsMetrics, ColorScheme } from "../../types"
 import { cn, formatCurrencyByCode, formatPercent, getProfitColor } from "../../utils"
@@ -49,6 +50,7 @@ export default function MetricsGrid({
   colorScheme,
   displayCurrency,
 }: MetricsGridProps) {
+  const [activeTooltip, setActiveTooltip] = useState<string | null>(null)
   const sharpeMeta = metrics.sharpeRatio !== null ? getSharpeLabel(metrics.sharpeRatio) : null
   const drawdownSub =
     metrics.maxDrawdownPeakDate && metrics.maxDrawdownTroughDate
@@ -133,45 +135,59 @@ export default function MetricsGrid({
   ]
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      {cards.map((card) => (
-        <div
-          key={card.label}
-          className="min-w-0 rounded-xl border border-[#EEF0F4] bg-[#FAFBFD] p-3.5 transition-colors hover:border-[#DCE0E8]"
-        >
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="truncate text-[11px] font-medium text-[#767E8F]">{card.label}</span>
-            <span
-              className="shrink-0 text-[#9AA2B1] transition-colors hover:text-[#4B5262]"
-              title={card.tooltip}
-              aria-label={card.tooltip}
-            >
-              <Info className="h-3.5 w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2 flex items-center gap-2">
-            <span
-              className={cn(
-                "truncate font-mono text-lg font-semibold tracking-tight",
-                card.valueClass
-              )}
-            >
-              {card.value}
-            </span>
-            {card.badge && (
+    <div className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
+      {cards.map((card) => {
+        const isTooltipOpen = activeTooltip === card.label
+        return (
+          <div
+            key={card.label}
+            className="min-w-0 rounded-xl border border-[#EEF0F4] bg-[#FAFBFD] p-3 transition-colors hover:border-[#DCE0E8] sm:p-3.5"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="truncate text-[11px] font-medium text-[#767E8F]">{card.label}</span>
+              <button
+                type="button"
+                onClick={() => setActiveTooltip((cur) => (cur === card.label ? null : card.label))}
+                className={cn(
+                  "-m-1 shrink-0 rounded-md p-1 transition-colors hover:text-[#4B5262]",
+                  isTooltipOpen ? "text-[#14161A]" : "text-[#9AA2B1]"
+                )}
+                title={card.tooltip}
+                aria-label={card.tooltip}
+                aria-expanded={isTooltipOpen}
+              >
+                <Info className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="mt-2 flex items-center gap-2">
               <span
                 className={cn(
-                  "shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium",
-                  card.badge.className
+                  "truncate font-mono text-base font-semibold tracking-tight sm:text-lg",
+                  card.valueClass
                 )}
               >
-                {card.badge.label}
+                {card.value}
               </span>
+              {card.badge && (
+                <span
+                  className={cn(
+                    "shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium",
+                    card.badge.className
+                  )}
+                >
+                  {card.badge.label}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 truncate font-mono text-[11px] text-[#767E8F]">{card.sub}</p>
+            {isTooltipOpen && (
+              <p className="mt-2 rounded-lg border border-[#E6E9EF] bg-white px-2.5 py-1.5 text-[11px] leading-relaxed text-[#4B5262]">
+                {card.tooltip}
+              </p>
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[11px] text-[#767E8F]">{card.sub}</p>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

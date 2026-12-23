@@ -201,7 +201,7 @@ export default function SellModal({
         closeDisabled={submitting}
       />
 
-      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
+      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
         {mergedAccounts.length > 1 && (
           <div className="flex flex-col gap-1.5">
             <label className={LABEL_CLASS}>账户</label>
@@ -227,6 +227,7 @@ export default function SellModal({
               <label className={LABEL_CLASS}>卖出份额 (最多: {maxShares})</label>
               <input
                 type="number"
+                inputMode="decimal"
                 value={sellShares}
                 onChange={(e) => setSellShares(e.target.value)}
                 className={cn(INPUT_CLASS, "font-mono")}
@@ -236,6 +237,7 @@ export default function SellModal({
               <label className={LABEL_CLASS}>卖出单价 (参考: {holding.price || 0})</label>
               <input
                 type="number"
+                inputMode="decimal"
                 value={sellPrice}
                 onChange={(e) => setSellPrice(e.target.value)}
                 className={cn(INPUT_CLASS, "font-mono")}
@@ -249,6 +251,7 @@ export default function SellModal({
             </label>
             <input
               type="number"
+              inputMode="decimal"
               value={sellPrice}
               onChange={(e) => setSellPrice(e.target.value)}
               className={cn(INPUT_CLASS, "font-mono")}
@@ -271,6 +274,7 @@ export default function SellModal({
           <label className={LABEL_CLASS}>手续费 (选填)</label>
           <input
             type="number"
+            inputMode="decimal"
             value={sellFee}
             onChange={(e) => setSellFee(e.target.value)}
             className={cn(INPUT_CLASS, "font-mono")}
@@ -279,11 +283,21 @@ export default function SellModal({
         </div>
       </div>
 
-      <ModalFooter>
-        <button type="button" onClick={onClose} disabled={submitting} className={BTN_GHOST}>
+      <ModalFooter className="gap-2.5 sm:gap-2.5">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={submitting}
+          className={cn(BTN_GHOST, "flex-1 sm:flex-none")}
+        >
           取消
         </button>
-        <button type="button" onClick={confirmSell} disabled={submitting} className={BTN_DANGER}>
+        <button
+          type="button"
+          onClick={confirmSell}
+          disabled={submitting}
+          className={cn(BTN_DANGER, "flex-[1.5] sm:flex-none")}
+        >
           {submitting ? "提交中..." : "确认卖出"}
         </button>
       </ModalFooter>

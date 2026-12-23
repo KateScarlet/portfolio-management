@@ -156,7 +156,7 @@ export default function UserManager({ currentUser }: Props) {
           />
 
           <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
-            <div className="flex flex-col gap-3 border-b border-[#EEF0F4] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <div className="flex flex-col gap-3 border-b border-[#EEF0F4] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <div className="flex items-center gap-2 text-xs text-[#767E8F]">
                 <span className={cn(BADGE_NEUTRAL, "rounded-full px-2.5 py-1")}>
                   {users.length} 位成员
@@ -179,7 +179,7 @@ export default function UserManager({ currentUser }: Props) {
             {showAdd && (
               <form
                 onSubmit={handleAdd}
-                className="border-b border-[#E6E9EF] bg-[#FAFBFD] px-5 py-5 sm:px-6"
+                className="border-b border-[#E6E9EF] bg-[#FAFBFD] px-4 py-5 sm:px-6"
               >
                 <div className="mb-4">
                   <h3 className="text-sm font-semibold text-[#14161A]">添加新用户</h3>
@@ -271,7 +271,7 @@ export default function UserManager({ currentUser }: Props) {
               </form>
             )}
 
-            <div className="px-5 py-5 sm:px-6">
+            <div className="px-4 py-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
               {listError && (
                 <div
                   role="alert"

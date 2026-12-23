@@ -69,7 +69,7 @@ export default function RebalancePanel({
         </span>
       </div>
 
-      <div className="flex flex-col gap-3 overflow-auto p-6">
+      <div className="flex flex-col gap-3 overflow-auto p-4 sm:p-6">
         {allBalanced && (
           <div className="mb-1 flex items-center gap-2.5 rounded-xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
@@ -86,7 +86,7 @@ export default function RebalancePanel({
             <div
               key={item.id}
               className={cn(
-                "rounded-xl border p-4 transition-colors",
+                "rounded-xl border p-3.5 transition-colors sm:p-4",
                 item.isBalanced
                   ? "border-[#E6E9EF] bg-white hover:border-[#CFD5DF]"
                   : item.action === "buy"
@@ -94,7 +94,7 @@ export default function RebalancePanel({
                     : "border-amber-200/80 bg-amber-50/35"
               )}
             >
-              <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                 <div className="flex min-w-0 items-center gap-3">
                   <AssetIcon assetId={item.id} />
                   <div className="min-w-0">

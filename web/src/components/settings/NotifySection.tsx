@@ -75,11 +75,11 @@ function TestControls({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <select
           value={testType}
           onChange={(e) => onChangeTestType(e.target.value as NotifyTestType)}
-          className={cn(INPUT_COMPACT_CLASS, "text-xs")}
+          className={cn(INPUT_COMPACT_CLASS, "min-w-36 flex-1 text-xs sm:flex-none")}
         >
           <option value="connection">测试连接</option>
           <option value="price">价格波动告警</option>
@@ -256,13 +256,14 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
             <div className="space-y-3 border-t border-[#EEF0F4] pt-3">
               <label className={LABEL_CLASS}>通知类型</label>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <span className="text-sm text-[#14161A]">价格大幅波动</span>
                   <div className="mt-1 flex items-center gap-2">
                     <span className="text-xs text-[#767E8F]">阈值:</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="1"
                       max="50"
                       value={draft.telegramPriceThreshold}
@@ -286,7 +287,7 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
                 />
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-sm text-[#14161A]">配比偏离提醒</span>
                 <ToggleSwitch
                   size="sm"
@@ -295,7 +296,7 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
                 />
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-sm text-[#14161A]">定期组合摘要</span>
                 <select
                   value={draft.telegramSummaryInterval}
@@ -362,13 +363,14 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
             <div className="space-y-3 border-t border-[#EEF0F4] pt-3">
               <label className={LABEL_CLASS}>通知类型</label>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <span className="text-sm text-[#14161A]">价格大幅波动</span>
                   <div className="mt-1 flex items-center gap-2">
                     <span className="text-xs text-[#767E8F]">阈值:</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="1"
                       max="50"
                       value={draft.barkPriceThreshold}
@@ -392,7 +394,7 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
                 />
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-sm text-[#14161A]">配比偏离提醒</span>
                 <ToggleSwitch
                   size="sm"
@@ -401,7 +403,7 @@ export default function NotifySection({ draft, onChange, portfolioId }: NotifySe
                 />
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-sm text-[#14161A]">定期组合摘要</span>
                 <select
                   value={draft.barkSummaryInterval}

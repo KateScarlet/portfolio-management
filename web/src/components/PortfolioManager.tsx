@@ -167,7 +167,7 @@ export default function PortfolioManager({ portfolios, onClose, onRefresh }: Pro
       />
 
       <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="flex flex-col gap-3 border-b border-[#EEF0F4] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="flex flex-col gap-3 border-b border-[#EEF0F4] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div>
             <p className="text-sm font-medium text-[#14161A]">{portfolios.length} 个投资组合</p>
             <p className="mt-0.5 text-xs text-[#767E8F]">默认组合用于承接你的初始数据</p>
@@ -190,7 +190,7 @@ export default function PortfolioManager({ portfolios, onClose, onRefresh }: Pro
         {showCreate && (
           <form
             onSubmit={handleCreate}
-            className="border-b border-[#E6E9EF] bg-[#FAFBFD] px-5 py-5 sm:px-6"
+            className="border-b border-[#E6E9EF] bg-[#FAFBFD] px-4 py-5 sm:px-6"
           >
             <div className="mb-4">
               <h3 className="text-sm font-semibold text-[#14161A]">创建投资组合</h3>
@@ -253,7 +253,7 @@ export default function PortfolioManager({ portfolios, onClose, onRefresh }: Pro
           </form>
         )}
 
-        <div className="px-5 py-5 sm:px-6">
+        <div className="px-4 py-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
           {error && !showCreate && !editingId && (
             <div
               role="alert"

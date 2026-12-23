@@ -299,4 +299,16 @@ describe("SettingsPanel", () => {
     expect(container.contains(dialog)).toBe(false)
     expect(dialog.parentElement?.parentElement).toBe(document.body)
   })
+
+  it("locks body scroll while open and restores it on close", async () => {
+    document.body.style.overflow = "auto"
+    renderPanel()
+    fireEvent.click(screen.getByTitle("设置"))
+    expect(document.body.style.overflow).toBe("hidden")
+
+    await waitFor(() => expect(api.fetchMarketSources).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole("button", { name: "取消" }))
+    expect(document.body.style.overflow).toBe("auto")
+    document.body.style.overflow = ""
+  })
 })
