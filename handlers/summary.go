@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/shopspring/decimal"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 )
 
@@ -62,46 +63,68 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			portfolioIDs[i] = p.ID
 		}
 
-		allHoldings, err := gorm.G[models.Holding](db).Where("portfolio_id IN ?", portfolioIDs).Find(ctx)
-		if err != nil {
-			writeInternalError(c, err)
-			return
+		type holdingAgg struct {
+			PortfolioID uuid.UUID       `gorm:"column:portfolio_id"`
+			AssetID     string          `gorm:"column:asset_id"`
+			Currency    string          `gorm:"column:currency"`
+			Value       decimal.Decimal `gorm:"column:value"`
 		}
-		holdingsByPortfolio := make(map[uuid.UUID][]models.Holding, len(portfolios))
-		for i := range allHoldings {
-			pid := allHoldings[i].PortfolioID
-			holdingsByPortfolio[pid] = append(holdingsByPortfolio[pid], allHoldings[i])
+		type principalAgg struct {
+			PortfolioID uuid.UUID       `gorm:"column:portfolio_id"`
+			Currency    string          `gorm:"column:currency"`
+			Amount      decimal.Decimal `gorm:"column:amount"`
 		}
 
-		allFunds, err := gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id IN ?", user.UserID, portfolioIDs).Find(ctx)
-		if err != nil {
+		var (
+			holdingAggs   []holdingAgg
+			allFunds      []models.AvailableFund
+			principalAggs []principalAgg
+		)
+
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			return db.WithContext(gctx).Raw(`
+				SELECT portfolio_id, asset_id, currency, COALESCE(SUM(value), 0) AS value
+				FROM holdings
+				WHERE portfolio_id IN ?
+				GROUP BY portfolio_id, asset_id, currency
+			`, portfolioIDs).Scan(&holdingAggs).Error
+		})
+		g.Go(func() error {
+			var qErr error
+			allFunds, qErr = gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id IN ?", user.UserID, portfolioIDs).Find(gctx)
+			return qErr
+		})
+		g.Go(func() error {
+			return db.WithContext(gctx).Raw(`
+				SELECT portfolio_id, currency,
+				       COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount
+				FROM fund_transactions
+				WHERE portfolio_id IN ? AND type IN ('transfer_in', 'transfer_out')
+				GROUP BY portfolio_id, currency
+			`, portfolioIDs).Scan(&principalAggs).Error
+		})
+		if err := g.Wait(); err != nil {
 			writeInternalError(c, err)
 			return
 		}
+
+		holdingsByPortfolio := make(map[uuid.UUID][]holdingAgg, len(portfolios))
+		for i := range holdingAggs {
+			pid := holdingAggs[i].PortfolioID
+			holdingsByPortfolio[pid] = append(holdingsByPortfolio[pid], holdingAggs[i])
+		}
+
 		fundsByPortfolio := make(map[uuid.UUID][]models.AvailableFund, len(portfolios))
 		for i := range allFunds {
 			pid := allFunds[i].PortfolioID
 			fundsByPortfolio[pid] = append(fundsByPortfolio[pid], allFunds[i])
 		}
 
-		allTxs, err := gorm.G[models.FundTransaction](db).Where("portfolio_id IN ? AND type IN ?", portfolioIDs, []string{"transfer_in", "transfer_out"}).Find(ctx)
-		if err != nil {
-			writeInternalError(c, err)
-			return
-		}
-		principalByPortfolioCurrency := make(map[uuid.UUID]map[string]decimal.Decimal, len(portfolios))
-		for i := range allTxs {
-			tx := &allTxs[i]
-			byCur := principalByPortfolioCurrency[tx.PortfolioID]
-			if byCur == nil {
-				byCur = make(map[string]decimal.Decimal)
-				principalByPortfolioCurrency[tx.PortfolioID] = byCur
-			}
-			if tx.Type == "transfer_in" {
-				byCur[tx.Currency] = byCur[tx.Currency].Add(tx.Amount)
-			} else {
-				byCur[tx.Currency] = byCur[tx.Currency].Sub(tx.Amount)
-			}
+		principalByPortfolio := make(map[uuid.UUID][]principalAgg, len(portfolios))
+		for i := range principalAggs {
+			pid := principalAggs[i].PortfolioID
+			principalByPortfolio[pid] = append(principalByPortfolio[pid], principalAggs[i])
 		}
 
 		conv := router.NewRateConverter(user.UserID, displayCurrency)
@@ -115,7 +138,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 					writeInternalError(c, err)
 					return
 				}
-				assets[h.AssetId] = assets[h.AssetId].Add(val)
+				assets[h.AssetID] = assets[h.AssetID].Add(val)
 				total = total.Add(val)
 			}
 
@@ -130,8 +153,8 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			}
 
 			principal := decimal.Zero
-			for currency, amount := range principalByPortfolioCurrency[p.ID] {
-				amt, err := conv.Convert(amount, currency)
+			for _, row := range principalByPortfolio[p.ID] {
+				amt, err := conv.Convert(row.Amount, row.Currency)
 				if err != nil {
 					writeInternalError(c, err)
 					return

@@ -10,6 +10,7 @@ import (
 	"portfolio-management/models"
 
 	"github.com/shopspring/decimal"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 )
 
@@ -48,12 +49,44 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 		ts = time.Now()
 	}
 
-	conv := router.NewRateConverter(input.UserID, displayCurrency)
+	type principalRow struct {
+		Currency string          `gorm:"column:currency"`
+		Amount   decimal.Decimal `gorm:"column:amount"`
+	}
 
-	holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", input.PortfolioID).Find(ctx)
-	if err != nil {
+	var (
+		holdings      []models.Holding
+		funds         []models.AvailableFund
+		principalRows []principalRow
+	)
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		var qErr error
+		holdings, qErr = gorm.G[models.Holding](db).Where("portfolio_id = ?", input.PortfolioID).Find(gctx)
+		return qErr
+	})
+	g.Go(func() error {
+		var qErr error
+		funds, qErr = gorm.G[models.AvailableFund](db).
+			Where("user_id = ? AND portfolio_id = ?", input.UserID, input.PortfolioID).
+			Find(gctx)
+		return qErr
+	})
+	g.Go(func() error {
+		return db.WithContext(gctx).Raw(`
+			SELECT currency,
+			       COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount
+			FROM fund_transactions
+			WHERE portfolio_id = ? AND type IN ('transfer_in', 'transfer_out')
+			GROUP BY currency
+		`, input.PortfolioID).Scan(&principalRows).Error
+	})
+	if err := g.Wait(); err != nil {
 		return nil, err
 	}
+
+	conv := router.NewRateConverter(input.UserID, displayCurrency)
 
 	snapshotHoldings := make(models.HoldingSnapshotColumn, 0, len(holdings))
 	assets := models.AssetMapColumn{
@@ -90,12 +123,6 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 		total = total.Add(convertedVal)
 	}
 
-	funds, err := gorm.G[models.AvailableFund](db).
-		Where("user_id = ? AND portfolio_id = ?", input.UserID, input.PortfolioID).
-		Find(ctx)
-	if err != nil {
-		return nil, err
-	}
 	for i := range funds {
 		f := &funds[i]
 		amt, err := conv.Convert(f.Amount, f.Currency)
@@ -109,25 +136,9 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 		return nil, ErrEmptyPortfolio
 	}
 
-	txs, err := gorm.G[models.FundTransaction](db).
-		Where("portfolio_id = ? AND type IN ?", input.PortfolioID, []string{"transfer_in", "transfer_out"}).
-		Find(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	byCurrency := make(map[string]decimal.Decimal)
-	for i := range txs {
-		if txs[i].Type == "transfer_in" {
-			byCurrency[txs[i].Currency] = byCurrency[txs[i].Currency].Add(txs[i].Amount)
-		} else {
-			byCurrency[txs[i].Currency] = byCurrency[txs[i].Currency].Sub(txs[i].Amount)
-		}
-	}
-
 	principal := decimal.Zero
-	for currency, amount := range byCurrency {
-		amt, err := conv.Convert(amount, currency)
+	for _, r := range principalRows {
+		amt, err := conv.Convert(r.Amount, r.Currency)
 		if err != nil {
 			return nil, err
 		}

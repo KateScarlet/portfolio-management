@@ -51,24 +51,23 @@ func CalcPrincipalByUser(db *gorm.DB, userID uuid.UUID, targetCurrency string, r
 }
 
 func calcPrincipalByQuery(query *gorm.DB, userID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
-	var txs []models.FundTransaction
-	if err := query.Find(&txs).Error; err != nil {
-		return decimal.Zero, err
+	type currencyTotal struct {
+		Currency string          `gorm:"column:currency"`
+		Amount   decimal.Decimal `gorm:"column:amount"`
 	}
-
-	byCurrency := make(map[string]decimal.Decimal)
-	for i := range txs {
-		if txs[i].Type == "transfer_in" {
-			byCurrency[txs[i].Currency] = byCurrency[txs[i].Currency].Add(txs[i].Amount)
-		} else {
-			byCurrency[txs[i].Currency] = byCurrency[txs[i].Currency].Sub(txs[i].Amount)
-		}
+	var rows []currencyTotal
+	err := query.Model(&models.FundTransaction{}).
+		Select("currency, COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount").
+		Group("currency").
+		Scan(&rows).Error
+	if err != nil {
+		return decimal.Zero, err
 	}
 
 	conv := router.NewRateConverter(userID, targetCurrency)
 	total := decimal.Zero
-	for currency, amount := range byCurrency {
-		amt, err := conv.Convert(amount, currency)
+	for _, r := range rows {
+		amt, err := conv.Convert(r.Amount, r.Currency)
 		if err != nil {
 			return decimal.Zero, err
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/shopspring/decimal"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 )
 
@@ -35,27 +36,45 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			displayCurrency = "CNY"
 		}
 
-		records, err := gorm.G[models.PortfolioRecord](db).Where("portfolio_id = ?", portfolioID).Order("timestamp ASC").Find(ctx)
-		if err != nil {
-			writeInternalError(c, err)
-			return
+		type holdingAgg struct {
+			AssetID  string          `gorm:"column:asset_id"`
+			Currency string          `gorm:"column:currency"`
+			Value    decimal.Decimal `gorm:"column:value"`
 		}
 
-		txs, err := gorm.G[models.FundTransaction](db).Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}).
-			Order("created_at ASC").Find(ctx)
-		if err != nil {
-			writeInternalError(c, err)
-			return
-		}
+		var (
+			records     []models.PortfolioRecord
+			txs         []models.FundTransaction
+			holdingAggs []holdingAgg
+			funds       []models.AvailableFund
+		)
 
-		holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", portfolioID).Find(ctx)
-		if err != nil {
-			writeInternalError(c, err)
-			return
-		}
-
-		funds, err := gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(ctx)
-		if err != nil {
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			var qErr error
+			records, qErr = gorm.G[models.PortfolioRecord](db).Where("portfolio_id = ?", portfolioID).Order("timestamp ASC").Find(gctx)
+			return qErr
+		})
+		g.Go(func() error {
+			var qErr error
+			txs, qErr = gorm.G[models.FundTransaction](db).Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}).
+				Order("created_at ASC").Find(gctx)
+			return qErr
+		})
+		g.Go(func() error {
+			return db.WithContext(gctx).Raw(`
+				SELECT asset_id, currency, COALESCE(SUM(value), 0) AS value
+				FROM holdings
+				WHERE portfolio_id = ? AND value != 0
+				GROUP BY asset_id, currency
+			`, portfolioID).Scan(&holdingAggs).Error
+		})
+		g.Go(func() error {
+			var qErr error
+			funds, qErr = gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(gctx)
+			return qErr
+		})
+		if err := g.Wait(); err != nil {
 			writeInternalError(c, err)
 			return
 		}
@@ -109,8 +128,8 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			"commodities": decimal.Zero,
 		}
 		liveTotal := decimal.Zero
-		for i := range holdings {
-			h := &holdings[i]
+		for i := range holdingAggs {
+			h := &holdingAggs[i]
 			if h.Value.IsZero() {
 				continue
 			}
@@ -119,7 +138,7 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 				writeInternalError(c, err)
 				return
 			}
-			liveAssets[h.AssetId] = liveAssets[h.AssetId].Add(val)
+			liveAssets[h.AssetID] = liveAssets[h.AssetID].Add(val)
 			liveTotal = liveTotal.Add(val)
 		}
 
