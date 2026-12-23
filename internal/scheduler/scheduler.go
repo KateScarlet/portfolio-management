@@ -381,11 +381,7 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 				wg.Done()
 			}()
 			result, err := s.router.FetchQuote(userID, h.Symbol, h.Market)
-			if err != nil {
-				results <- syncResult{holding: h, result: nil, err: err}
-			} else {
-				results <- syncResult{holding: h, result: result, err: nil}
-			}
+			results <- syncResult{holding: h, result: result, err: err}
 		}(&holdings[i])
 		time.Sleep(fetchRateLimit)
 	}

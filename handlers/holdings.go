@@ -1,9 +1,10 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
@@ -180,11 +181,11 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				mh.Lots = allLots
 				result = append(result, *mh)
 			}
-			sort.Slice(result, func(i, j int) bool {
-				if result[i].AssetId != result[j].AssetId {
-					return result[i].AssetId < result[j].AssetId
-				}
-				return result[i].ID.String() < result[j].ID.String()
+			slices.SortFunc(result, func(a, b MergedHolding) int {
+				return cmp.Or(
+					cmp.Compare(a.AssetId, b.AssetId),
+					cmp.Compare(a.ID.String(), b.ID.String()),
+				)
 			})
 
 			c.JSON(consts.StatusOK, result)

@@ -190,10 +190,6 @@ func GenerateJWTSecret() string {
 	return hex.EncodeToString(b)
 }
 
-func generateJWTSecret() string {
-	return GenerateJWTSecret()
-}
-
 func Init(cfg *Config) (*gorm.DB, error) {
 	if cfg == nil {
 		cfg = &Config{}

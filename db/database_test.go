@@ -98,8 +98,8 @@ func TestSaveConfig_CreatesDirectory(t *testing.T) {
 }
 
 func TestGenerateJWTSecret_Unique(t *testing.T) {
-	s1 := generateJWTSecret()
-	s2 := generateJWTSecret()
+	s1 := GenerateJWTSecret()
+	s2 := GenerateJWTSecret()
 
 	if s1 == s2 {
 		t.Error("expected unique secrets")
