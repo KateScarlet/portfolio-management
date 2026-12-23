@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -87,12 +88,17 @@ func main() {
 
 	notifier := scheduler.NewNotifier(database, router)
 	eventBus := scheduler.NewEventBus()
+	defer eventBus.Close()
+	h.OnShutdown = append(h.OnShutdown, func(context.Context) {
+		eventBus.Close()
+	})
 	priceScheduler := scheduler.New(
 		database,
 		router,
 		scheduler.WithNotifier(notifier),
 		scheduler.WithEventBus(eventBus),
 	)
+	defer priceScheduler.Stop()
 	sseHandler := handlers.NewSSEHandler(eventBus)
 
 	h.POST("/api/auth/login", handlers.Login(database, cfg))

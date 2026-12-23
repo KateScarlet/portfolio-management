@@ -243,3 +243,37 @@ func TestEventBus_SubscribeUserIsolation(t *testing.T) {
 	default:
 	}
 }
+
+func TestEventBus_Close(t *testing.T) {
+	eb := NewEventBus()
+	ch1, unsub1 := eb.Subscribe(user1)
+	ch2, unsub2 := eb.Subscribe(user2)
+
+	eb.Close()
+	// Calling Close and unsubscribe after Close must be idempotent and never panic.
+	eb.Close()
+	unsub1()
+	unsub2()
+
+	if _, ok := <-ch1; ok {
+		t.Error("expected user1 channel to be closed")
+	}
+	if _, ok := <-ch2; ok {
+		t.Error("expected user2 channel to be closed")
+	}
+
+	// Publish after Close must be a safe no-op.
+	eb.Publish(user1, Event{
+		Type:        EventSyncStarted,
+		PortfolioID: "p1",
+		Data:        SyncStartedData{},
+		Timestamp:   time.Now(),
+	})
+
+	// Subscribe after Close must return an already-closed channel.
+	ch3, unsub3 := eb.Subscribe(user1)
+	defer unsub3()
+	if _, ok := <-ch3; ok {
+		t.Error("expected channel from closed EventBus to be closed")
+	}
+}
