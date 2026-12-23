@@ -185,7 +185,7 @@ func (s *PriceScheduler) schedulePortfolio(userID, portfolioID uuid.UUID) {
 	if state.lastSyncAt.IsZero() {
 		delay = 0
 	} else {
-		elapsed := time.Since(state.lastSyncAt)
+		elapsed := max(s.now().Sub(state.lastSyncAt), 0)
 		if elapsed >= state.interval {
 			delay = 0
 		} else {
@@ -351,7 +351,7 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 	if len(holdings) == 0 {
 		slog.Info("no holdings with symbols to sync", "userId", userID.String(), "portfolioId", portfolioID.String())
 		state.mu.Lock()
-		state.lastSyncAt = time.Now()
+		state.lastSyncAt = s.now()
 		state.lastSyncErr = ""
 		lastSyncAt := state.lastSyncAt
 		state.mu.Unlock()
@@ -422,7 +422,7 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 	}
 
 	state.mu.Lock()
-	state.lastSyncAt = time.Now()
+	state.lastSyncAt = s.now()
 	if failed > 0 {
 		state.lastSyncErr = fmt.Sprintf("%d/%d failed", failed, synced+failed)
 	} else {
@@ -556,6 +556,6 @@ func (s *PriceScheduler) publishEvent(userID, portfolioID uuid.UUID, eventType s
 		Type:        eventType,
 		PortfolioID: portfolioID.String(),
 		Data:        data,
-		Timestamp:   time.Now(),
+		Timestamp:   s.now(),
 	})
 }
