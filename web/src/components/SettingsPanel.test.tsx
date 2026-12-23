@@ -10,6 +10,11 @@ vi.mock("../api", () => ({
   updateMarketSources: vi.fn(),
   testMarketSourcesStream: vi.fn(),
   fetchSnapshotStatus: vi.fn(),
+  downloadBackup: vi.fn(),
+  restoreBackup: vi.fn(),
+  downloadPortfolioCSV: vi.fn(),
+  downloadHoldingsCSVTemplate: vi.fn(),
+  importHoldingsCSV: vi.fn(),
   fetchOIDCConfig: vi.fn(),
   updateOIDCConfig: vi.fn(),
   fetchWebAuthnConfig: vi.fn(),
@@ -30,13 +35,16 @@ function renderPanel({
   role = "user",
   settings = DEFAULT_SETTINGS,
   onSave = vi.fn().mockResolvedValue(undefined),
+  onDataChanged = vi.fn().mockResolvedValue(undefined),
 }: {
   role?: "admin" | "user"
   settings?: Settings
   onSave?: (settings: Settings) => void | Promise<void>
+  onDataChanged?: () => void | Promise<void>
 } = {}) {
   return {
     onSave,
+    onDataChanged,
     ...render(
       <ToastContext.Provider value={{ showToast }}>
         <SettingsPanel
@@ -44,6 +52,7 @@ function renderPanel({
           onSave={onSave}
           userRole={role}
           portfolioId="portfolio-1"
+          onDataChanged={onDataChanged}
         />
       </ToastContext.Provider>
     ),
@@ -363,5 +372,200 @@ describe("SettingsPanel", () => {
         snapshotSyncBefore: false,
       })
     )
+  })
+
+  it("exports portfolio CSV, downloads template, previews and commits holdings CSV import", async () => {
+    vi.mocked(api.downloadPortfolioCSV).mockResolvedValue(undefined)
+    vi.mocked(api.downloadHoldingsCSVTemplate).mockResolvedValue(undefined)
+    vi.mocked(api.importHoldingsCSV)
+      .mockResolvedValueOnce({
+        dryRun: true,
+        totalRows: 1,
+        validRows: 1,
+        createCount: 1,
+        mergeCount: 0,
+        errorCount: 0,
+        newAccounts: ["券商A"],
+        rows: [
+          {
+            rowNumber: 2,
+            action: "create",
+            symbol: "AAPL",
+            name: "Apple",
+            assetId: "stocks",
+            market: "US",
+            accountName: "券商A",
+            shares: "10",
+            costPrice: "150",
+            cost: "1500",
+            price: "180",
+            value: "1800",
+            currency: "USD",
+            fee: "0",
+            date: "2026-12-23",
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        dryRun: false,
+        totalRows: 1,
+        validRows: 1,
+        createCount: 1,
+        mergeCount: 0,
+        errorCount: 0,
+        newAccounts: ["券商A"],
+        rows: [
+          {
+            rowNumber: 2,
+            action: "create",
+            symbol: "AAPL",
+            name: "Apple",
+            assetId: "stocks",
+            market: "US",
+            accountName: "券商A",
+            shares: "10",
+            costPrice: "150",
+            cost: "1500",
+            price: "180",
+            value: "1800",
+            currency: "USD",
+            fee: "0",
+            date: "2026-12-23",
+          },
+        ],
+      })
+
+    const { onDataChanged } = renderPanel()
+    fireEvent.click(screen.getByTitle("设置"))
+    fireEvent.click(screen.getByRole("button", { name: "导入导出" }))
+
+    fireEvent.click(screen.getByRole("button", { name: /持仓明细/ }))
+    await waitFor(() =>
+      expect(api.downloadPortfolioCSV).toHaveBeenCalledWith("portfolio-1", "holdings")
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "下载模板" }))
+    await waitFor(() => expect(api.downloadHoldingsCSVTemplate).toHaveBeenCalledWith("portfolio-1"))
+
+    const csvFile = new File(["symbol,name,shares\nAAPL,Apple,10\n"], "holdings.csv", {
+      type: "text/csv",
+    })
+    Object.defineProperty(csvFile, "text", {
+      value: () => Promise.resolve("symbol,name,shares\nAAPL,Apple,10\n"),
+    })
+    const input = screen.getByLabelText("选择持仓 CSV 文件")
+    fireEvent.change(input, { target: { files: [csvFile] } })
+
+    await waitFor(() =>
+      expect(api.importHoldingsCSV).toHaveBeenCalledWith("portfolio-1", {
+        csv: "symbol,name,shares\nAAPL,Apple,10\n",
+        dryRun: true,
+        autoCreateAccounts: true,
+      })
+    )
+    expect(screen.getByText("新增 1")).toBeInTheDocument()
+    expect(screen.getByText("券商A")).toBeInTheDocument()
+    expect(screen.getByText("AAPL")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "确认导入" }))
+    await waitFor(() =>
+      expect(api.importHoldingsCSV).toHaveBeenLastCalledWith("portfolio-1", {
+        csv: "symbol,name,shares\nAAPL,Apple,10\n",
+        dryRun: false,
+        autoCreateAccounts: true,
+      })
+    )
+    await waitFor(() => expect(onDataChanged).toHaveBeenCalledOnce())
+    expect(showToast).toHaveBeenCalledWith("导入成功：新增 1 项，合并 0 项", "success")
+  })
+
+  it("downloads full backup and confirms destructive replace restore", async () => {
+    vi.mocked(api.downloadBackup).mockResolvedValue(undefined)
+    const previewResult = {
+      dryRun: true,
+      mode: "merge" as const,
+      metadata: {
+        formatVersion: 1,
+        app: "portfolio-management",
+        exportedAt: "2026-12-23T08:00:00Z",
+        username: "tester",
+        includesSecrets: false,
+      },
+      counts: {
+        portfolios: 2,
+        accounts: 3,
+        holdings: 5,
+        holdingLots: 8,
+        dividends: 1,
+        availableFunds: 2,
+        fundTransactions: 4,
+        records: 10,
+        settings: 12,
+      },
+      warnings: ["未包含通知密钥"],
+    }
+    vi.mocked(api.restoreBackup)
+      .mockResolvedValueOnce(previewResult)
+      .mockResolvedValueOnce({ ...previewResult, mode: "replace" })
+      .mockResolvedValueOnce({ ...previewResult, mode: "replace", dryRun: false })
+
+    const { onDataChanged } = renderPanel()
+    fireEvent.click(screen.getByTitle("设置"))
+    fireEvent.click(screen.getByRole("tab", { name: "用户设置" }))
+    fireEvent.click(screen.getByRole("button", { name: "备份恢复" }))
+
+    fireEvent.click(screen.getByRole("button", { name: "下载完整备份 (.json)" }))
+    await waitFor(() => expect(api.downloadBackup).toHaveBeenCalledWith(false))
+
+    fireEvent.click(screen.getByLabelText("包含通知密钥（Telegram Bot Token / Bark Device Key）"))
+    fireEvent.click(screen.getByRole("button", { name: "下载完整备份 (.json)" }))
+    await waitFor(() => expect(api.downloadBackup).toHaveBeenLastCalledWith(true))
+
+    const backupObj = { metadata: { formatVersion: 1 }, data: { portfolios: [] } }
+    const backupFile = new File([JSON.stringify(backupObj)], "backup.json", {
+      type: "application/json",
+    })
+    Object.defineProperty(backupFile, "text", {
+      value: () => Promise.resolve(JSON.stringify(backupObj)),
+    })
+    fireEvent.change(screen.getByLabelText("选择备份 JSON 文件"), {
+      target: { files: [backupFile] },
+    })
+
+    await waitFor(() =>
+      expect(api.restoreBackup).toHaveBeenCalledWith({
+        mode: "merge",
+        dryRun: true,
+        backup: backupObj,
+      })
+    )
+    expect(screen.getByText("备份预览")).toBeInTheDocument()
+    expect(screen.getByText("• 未包含通知密钥")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "覆盖恢复" }))
+    await waitFor(() =>
+      expect(api.restoreBackup).toHaveBeenLastCalledWith({
+        mode: "replace",
+        dryRun: true,
+        backup: backupObj,
+      })
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "执行恢复" }))
+    expect(screen.getByRole("dialog", { name: "确认覆盖恢复" })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "确认" }))
+    await waitFor(() =>
+      expect(api.restoreBackup).toHaveBeenLastCalledWith({
+        mode: "replace",
+        dryRun: false,
+        backup: backupObj,
+      })
+    )
+    await waitFor(() => expect(onDataChanged).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "设置" })).not.toBeInTheDocument()
+    )
+    expect(showToast).toHaveBeenCalledWith("覆盖恢复完成：已还原 2 个组合、5 项持仓", "success")
   })
 })

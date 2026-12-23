@@ -6,6 +6,8 @@ import type {
 } from "@simplewebauthn/browser"
 import {
   Account,
+  CSVImportResult,
+  CsvExportType,
   Dividend,
   Holding,
   HoldingWithAccount,
@@ -14,6 +16,8 @@ import {
   Portfolio,
   PortfolioRecord,
   PortfolioSummary,
+  RestoreMode,
+  RestoreResult,
   SnapshotStatus,
   SourceTestComplete,
   SourceTestResult,
@@ -685,4 +689,74 @@ export async function updateDividend(
     method: "PATCH",
     body: JSON.stringify(data),
   })
+}
+
+async function downloadBlobResponse(url: string, fallbackFilename: string): Promise<void> {
+  const res = await fetch(BASE + url, {
+    credentials: "include",
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }))
+    throw new Error(err.error || res.statusText)
+  }
+  const cd = res.headers.get("Content-Disposition") || ""
+  const match = cd.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i)
+  const filename = match ? decodeURIComponent(match[1].replace(/"/g, "").trim()) : fallbackFilename
+
+  const blob = await res.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = objectUrl
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(objectUrl)
+}
+
+export async function downloadBackup(includeSecrets = false): Promise<void> {
+  const qs = includeSecrets ? "?includeSecrets=true" : ""
+  await downloadBlobResponse(`/api/backup/export${qs}`, "portfolio-backup.json")
+}
+
+export async function restoreBackup(payload: {
+  mode: RestoreMode
+  dryRun?: boolean
+  backup: unknown
+}): Promise<RestoreResult> {
+  return request<RestoreResult>("/api/backup/restore", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function downloadPortfolioCSV(pid: string, type: CsvExportType): Promise<void> {
+  await downloadBlobResponse(
+    `/api/portfolios/${pid}/export/csv?type=${encodeURIComponent(type)}`,
+    `${type}.csv`
+  )
+}
+
+export async function downloadHoldingsCSVTemplate(pid: string): Promise<void> {
+  await downloadBlobResponse(
+    `/api/portfolios/${pid}/import/holdings/template`,
+    "holdings-template.csv"
+  )
+}
+
+export async function importHoldingsCSV(
+  pid: string,
+  payload: { csv: string; dryRun?: boolean; autoCreateAccounts?: boolean }
+): Promise<CSVImportResult> {
+  const res = await fetch(`${BASE}/api/portfolios/${pid}/import/holdings/csv`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }))
+    throw new Error(err.error || res.statusText)
+  }
+  return res.json()
 }

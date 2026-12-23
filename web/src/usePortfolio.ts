@@ -58,6 +58,20 @@ export function usePortfolio(
     }
   }, [portfolioId])
 
+  const refetchAll = useCallback(async () => {
+    if (!portfolioId) return
+    try {
+      const [h, r] = await Promise.all([
+        api.fetchHoldings(portfolioId),
+        api.fetchRecords(portfolioId),
+      ])
+      setHoldings(h)
+      setHistory(r)
+    } catch (e) {
+      console.error("Failed to refetch portfolio data", e)
+    }
+  }, [portfolioId])
+
   const addHolding = useCallback(
     async (holding: Omit<Holding, "id">) => {
       if (!portfolioId) return
@@ -131,6 +145,7 @@ export function usePortfolio(
     holdings,
     setHoldings,
     refetchHoldings,
+    refetchAll,
     assets,
     history,
     loading,

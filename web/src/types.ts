@@ -249,6 +249,67 @@ export interface SyncStatus {
   syncing: boolean
 }
 
+export type RestoreMode = "replace" | "merge"
+export type CsvExportType = "holdings" | "lots" | "transactions" | "dividends" | "records"
+
+export interface BackupMetadata {
+  formatVersion: number
+  app: string
+  exportedAt: string
+  username: string
+  includesSecrets: boolean
+}
+
+export interface BackupCounts {
+  portfolios: number
+  accounts: number
+  holdings: number
+  holdingLots: number
+  dividends: number
+  availableFunds: number
+  fundTransactions: number
+  records: number
+  settings: number
+}
+
+export interface RestoreResult {
+  dryRun: boolean
+  mode: RestoreMode
+  metadata: BackupMetadata
+  counts: BackupCounts
+  warnings: string[]
+}
+
+export interface CSVImportRow {
+  rowNumber: number
+  action: "create" | "merge" | "error"
+  assetId: string
+  symbol: string
+  name: string
+  market: string
+  accountName: string
+  currency: string
+  shares: string
+  price: string
+  costPrice: string
+  cost: string
+  value: string
+  fee: string
+  date: string
+  error?: string
+}
+
+export interface CSVImportResult {
+  dryRun: boolean
+  totalRows: number
+  validRows: number
+  createCount: number
+  mergeCount: number
+  errorCount: number
+  newAccounts: string[]
+  rows: CSVImportRow[]
+}
+
 export const ASSET_DEFINITIONS: Record<AssetId, AssetInfo> = {
   stocks: {
     id: "stocks",

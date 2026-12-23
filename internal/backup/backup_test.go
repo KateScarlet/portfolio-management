@@ -1,0 +1,442 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+	"uuid"
+
+	"portfolio-management/db"
+	"portfolio-management/models"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+func setupBackupTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := os.Getenv("TEST_DB_DSN")
+	if dsn == "" {
+		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
+	}
+	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminSQLDB, err := adminDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	schema := "test_backup_" + uuid.New().String()
+	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		adminSQLDB.Close() //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+
+	gormDB, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		sqlDB.Close()                                               //nolint:errcheck // test cleanup
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
+		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
+	})
+
+	if err := db.Migrate(gormDB); err != nil {
+		t.Fatal(err)
+	}
+	return gormDB
+}
+
+func seedFullUserData(t *testing.T, gormDB *gorm.DB, username string) (uuid.UUID, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	userID := uuid.New()
+	pfID := uuid.New()
+	accID := uuid.New()
+	holdingID := uuid.New()
+	lotID := uuid.New()
+	txID := uuid.New()
+	divID := uuid.New()
+
+	if err := gormDB.Create(&models.User{ID: userID, Username: username, Role: "user"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Portfolio{ID: pfID, UserID: userID, Name: "主组合", IsDefault: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Account{ID: accID, UserID: userID, Name: "默认账户", IsDefault: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Holding{
+		ID: holdingID, UserID: userID, PortfolioID: pfID, AccountID: accID,
+		AssetId: "stocks", Symbol: "510300.SH", Name: "=沪深300ETF", Market: "CN", Currency: "CNY",
+		Shares: decimal.NewFromInt(1000), Price: decimal.NewFromFloat(4.2), CostPrice: decimal.NewFromFloat(3.8),
+		Value: decimal.NewFromInt(4200), Cost: decimal.NewFromInt(3700), TotalDividends: decimal.NewFromInt(100),
+		Date: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.HoldingLot{
+		ID: lotID, HoldingID: holdingID, Date: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC),
+		Shares: decimal.NewFromInt(1000), CostPrice: decimal.NewFromFloat(3.8),
+		Cost: decimal.NewFromInt(3800), ValueAdded: decimal.NewFromInt(3800), Fee: decimal.Zero, Source: "trade",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: userID, PortfolioID: pfID, Currency: "CNY", Amount: decimal.NewFromInt(5000),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.FundTransaction{
+		ID: txID, UserID: userID, PortfolioID: pfID, Type: "transfer_in",
+		Amount: decimal.NewFromInt(8800), Currency: "CNY", Note: "+入金测试",
+		HoldingID: &holdingID,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Dividend{
+		ID: divID, UserID: userID, PortfolioID: pfID, HoldingID: holdingID,
+		Type: "cash", GrossAmount: decimal.NewFromInt(100), TaxAmount: decimal.Zero, NetAmount: decimal.NewFromInt(100),
+		Currency: "CNY", PaymentDate: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),
+		SharesAtPayment: decimal.NewFromInt(1000), FundTxID: txID, Note: "@分红备注",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.PortfolioRecord{
+		ID: uuid.New(), UserID: userID, PortfolioID: pfID,
+		Timestamp: time.Date(2026, 5, 1, 13, 0, 0, 0, time.UTC),
+		Assets:    models.AssetMapColumn{"stocks": decimal.NewFromInt(4200)},
+		Holdings: models.HoldingSnapshotColumn{{
+			AssetId: "stocks", Symbol: "510300.SH", Name: "沪深300ETF", Currency: "CNY",
+			Shares: decimal.NewFromInt(1000), Price: decimal.NewFromFloat(4.2), CostPrice: decimal.NewFromFloat(3.8),
+			Value: decimal.NewFromInt(4200), Cost: decimal.NewFromInt(3700),
+		}},
+		Total: decimal.NewFromInt(9200), Principal: decimal.NewFromInt(8800), Currency: "CNY", Source: "auto",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Setting{
+		Key: "displayCurrency", Value: "CNY", UserID: userID, PortfolioID: pfID,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Setting{
+		Key: "telegramBotToken", Value: "super-secret-token", UserID: userID, PortfolioID: pfID,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Setting{
+		Key: "marketSources", Value: `{"US":["yahoo"]}`, UserID: userID, PortfolioID: uuid.Nil(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return userID, pfID, accID
+}
+
+func TestExportAndRestoreBackup_RoundTripSecretsAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	gormDB := setupBackupTestDB(t)
+
+	userA, _, _ := seedFullUserData(t, gormDB, "alice")
+	userB := uuid.New()
+	if err := gormDB.Create(&models.User{ID: userB, Username: "bob", Role: "user"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Portfolio{ID: uuid.New(), UserID: userB, Name: "主组合", IsDefault: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Account{ID: uuid.New(), UserID: userB, Name: "默认账户", IsDefault: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.Setting{Key: "marketSources", Value: `{"US":["sina"]}`, UserID: userB, PortfolioID: uuid.Nil()}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Export without secrets
+	backupNoSec, err := ExportUserBackup(ctx, gormDB, userA, "alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range backupNoSec.Data.Settings {
+		if st.Key == "telegramBotToken" {
+			t.Fatal("expected telegramBotToken excluded when includeSecrets=false")
+		}
+	}
+
+	// JSON v2 round-trip marshal/unmarshal check
+	raw, err := json.Marshal(backupNoSec)
+	if err != nil {
+		t.Fatalf("json.Marshal backup failed: %v", err)
+	}
+	var decoded BackupFile
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal backup failed: %v", err)
+	}
+
+	// Export with secrets
+	backupWithSec, err := ExportUserBackup(ctx, gormDB, userA, "alice", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSecret := false
+	for _, st := range backupWithSec.Data.Settings {
+		if st.Key == "telegramBotToken" && st.Value == "super-secret-token" {
+			foundSecret = true
+		}
+	}
+	if !foundSecret {
+		t.Fatal("expected telegramBotToken included when includeSecrets=true")
+	}
+
+	// Restore into User B in merge mode -> must keep Bob's existing portfolio & marketSources, rename colliding portfolio
+	mergeRes, err := RestoreUserBackup(ctx, gormDB, userB, &decoded, RestoreModeMerge, false)
+	if err != nil {
+		t.Fatalf("merge restore failed: %v", err)
+	}
+	if mergeRes.Counts.Holdings != 1 || mergeRes.Counts.Dividends != 1 || mergeRes.Counts.Records != 1 {
+		t.Fatalf("unexpected merge counts: %+v", mergeRes.Counts)
+	}
+
+	var bobPortfolios []models.Portfolio
+	gormDB.Where("user_id = ?", userB).Find(&bobPortfolios)
+	if len(bobPortfolios) != 2 {
+		t.Fatalf("expected Bob to have 2 portfolios after merge, got %d", len(bobPortfolios))
+	}
+	hasImportedSuffix := false
+	for _, p := range bobPortfolios {
+		if p.Name == "主组合（导入）" {
+			hasImportedSuffix = true
+		}
+	}
+	if !hasImportedSuffix {
+		t.Fatalf("expected colliding portfolio renamed with （导入）, got %+v", bobPortfolios)
+	}
+	var bobMarket models.Setting
+	gormDB.Where("user_id = ? AND portfolio_id = ? AND \"key\" = ?", userB, uuid.Nil(), "marketSources").First(&bobMarket)
+	if bobMarket.Value != `{"US":["sina"]}` {
+		t.Fatalf("expected Bob's existing user-level marketSources preserved on merge, got %q", bobMarket.Value)
+	}
+
+	// Second merge of the same backup should append numeric suffix （导入 2）
+	if _, err := RestoreUserBackup(ctx, gormDB, userB, &decoded, RestoreModeMerge, false); err != nil {
+		t.Fatalf("second merge restore failed: %v", err)
+	}
+	var bobPortfoliosAfterSecond []models.Portfolio
+	gormDB.Where("user_id = ?", userB).Find(&bobPortfoliosAfterSecond)
+	hasImportedSuffix2 := false
+	for _, p := range bobPortfoliosAfterSecond {
+		if p.Name == "主组合（导入 2）" {
+			hasImportedSuffix2 = true
+		}
+	}
+	if !hasImportedSuffix2 {
+		t.Fatalf("expected second colliding portfolio renamed with （导入 2）, got %+v", bobPortfoliosAfterSecond)
+	}
+
+	// Recouped holding with negative net Cost and negative CostPrice must validate and restore cleanly
+	negBackup := *backupWithSec
+	negHoldings := append([]models.Holding(nil), backupWithSec.Data.Holdings...)
+	negHoldings[0].Cost = decimal.NewFromInt(-500)
+	negHoldings[0].CostPrice = decimal.NewFromFloat(-0.5)
+	negBackup.Data.Holdings = negHoldings
+
+	// Restore into User B in replace mode with secrets -> replaces all Bob data with remapped IDs; Alice untouched
+	replaceRes, err := RestoreUserBackup(ctx, gormDB, userB, &negBackup, RestoreModeReplace, false)
+	if err != nil {
+		t.Fatalf("replace restore failed: %v", err)
+	}
+	if len(replaceRes.RestoredPortfolioIDs) != 1 {
+		t.Fatalf("expected 1 restored portfolio ID, got %d", len(replaceRes.RestoredPortfolioIDs))
+	}
+	if replaceRes.RestoredPortfolioIDs[0] == backupWithSec.Data.Portfolios[0].ID {
+		t.Fatal("expected restored portfolio UUID to be remapped")
+	}
+
+	var aliceHoldingCount, bobHoldingCount, bobLotCount, bobDivCount, bobRecordCount int64
+	gormDB.Model(&models.Holding{}).Where("user_id = ?", userA).Count(&aliceHoldingCount)
+	gormDB.Model(&models.Holding{}).Where("user_id = ?", userB).Count(&bobHoldingCount)
+	gormDB.Model(&models.HoldingLot{}).Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?)", userB).Count(&bobLotCount)
+	gormDB.Model(&models.Dividend{}).Where("user_id = ?", userB).Count(&bobDivCount)
+	gormDB.Model(&models.PortfolioRecord{}).Where("user_id = ?", userB).Count(&bobRecordCount)
+	if aliceHoldingCount != 1 || bobHoldingCount != 1 || bobLotCount != 1 || bobDivCount != 1 || bobRecordCount != 1 {
+		t.Fatalf("unexpected counts after replace: aliceH=%d bobH=%d bobL=%d bobD=%d bobR=%d",
+			aliceHoldingCount, bobHoldingCount, bobLotCount, bobDivCount, bobRecordCount)
+	}
+	var bobHolding models.Holding
+	if err := gormDB.Where("user_id = ?", userB).First(&bobHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !bobHolding.Cost.Equal(decimal.NewFromInt(-500)) || !bobHolding.CostPrice.Equal(decimal.NewFromFloat(-0.5)) {
+		t.Fatalf("expected negative Cost/CostPrice preserved, got cost=%s costPrice=%s", bobHolding.Cost, bobHolding.CostPrice)
+	}
+}
+
+func TestValidateBackup_RejectsInvalidArchives(t *testing.T) {
+	ctx := context.Background()
+	gormDB := setupBackupTestDB(t)
+	userID, _, _ := seedFullUserData(t, gormDB, "validator")
+
+	valid, err := ExportUserBackup(ctx, gormDB, userID, "validator", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	badVersion := *valid
+	badVersion.Metadata.FormatVersion = 99
+	if _, _, err := ValidateBackup(&badVersion, RestoreModeReplace); err == nil {
+		t.Error("expected error for unsupported formatVersion")
+	}
+
+	emptyPf := *valid
+	emptyPf.Data.Portfolios = []models.Portfolio{}
+	if _, _, err := ValidateBackup(&emptyPf, RestoreModeReplace); err == nil {
+		t.Error("expected error for empty portfolios")
+	}
+
+	brokenFK := *valid
+	lots := append([]models.HoldingLot(nil), valid.Data.HoldingLots...)
+	lots[0].HoldingID = uuid.New()
+	brokenFK.Data.HoldingLots = lots
+	if _, _, err := ValidateBackup(&brokenFK, RestoreModeReplace); err == nil {
+		t.Error("expected error for broken holdingLot holdingId FK")
+	}
+}
+
+func TestExportPortfolioCSV_AllKindsAndFormulaProtection(t *testing.T) {
+	ctx := context.Background()
+	gormDB := setupBackupTestDB(t)
+	userID, pfID, _ := seedFullUserData(t, gormDB, "csvuser")
+
+	for _, kind := range []string{CSVKindHoldings, CSVKindLots, CSVKindTransactions, CSVKindDividends, CSVKindRecords} {
+		filename, data, err := ExportPortfolioCSV(ctx, gormDB, userID, pfID, kind)
+		if err != nil {
+			t.Fatalf("ExportPortfolioCSV(%s) failed: %v", kind, err)
+		}
+		if !strings.HasSuffix(filename, ".csv") {
+			t.Errorf("expected .csv filename, got %q", filename)
+		}
+		if !bytes.HasPrefix(data, utf8BOM) {
+			t.Errorf("expected UTF-8 BOM for kind %s", kind)
+		}
+		rows, err := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, utf8BOM))).ReadAll()
+		if err != nil {
+			t.Fatalf("parse exported CSV %s failed: %v", kind, err)
+		}
+		if len(rows) < 2 {
+			t.Fatalf("expected header + data rows for %s, got %d", kind, len(rows))
+		}
+		if kind == CSVKindHoldings && rows[1][2] != "'=沪深300ETF" {
+			t.Errorf("expected formula neutralization prefix on name, got %q", rows[1][2])
+		}
+		if kind == CSVKindTransactions && rows[1][7] != "'+入金测试" {
+			t.Errorf("expected formula neutralization prefix on note, got %q", rows[1][7])
+		}
+		if kind == CSVKindDividends && rows[1][11] != "'@分红备注" {
+			t.Errorf("expected formula neutralization prefix on dividend note, got %q", rows[1][11])
+		}
+	}
+
+	if _, _, err := ExportPortfolioCSV(ctx, gormDB, userID, pfID, "unknown"); err == nil {
+		t.Error("expected error for unknown CSV kind")
+	}
+}
+
+func TestImportHoldingsCSV_DryRunMergeAutoCreateAndAtomicRollback(t *testing.T) {
+	ctx := context.Background()
+	gormDB := setupBackupTestDB(t)
+	userID, pfID, _ := seedFullUserData(t, gormDB, "importer")
+
+	// Export existing holdings CSV and re-import to verify round-trip merge detection + new account auto creation.
+	csvContent := strings.Join([]string{
+		"资产大类,代码,名称,市场,账户,币种,份额,现价,成本单价,市值,净投入,手续费,建仓日期",
+		"股票,510300.SH,沪深300ETF,CN,默认账户,CNY,500,4.5,4.2,,2100,5,2026-06-01",
+		"bonds,TLT.US,长期美债,US,盈透证券,USD,10,90,85,,,2,2026-06-02",
+	}, "\n")
+
+	// Dry-run with autoCreateAccounts=false should flag row 3 as error.
+	previewNoCreate, err := ImportHoldingsCSV(ctx, gormDB, userID, pfID, csvContent, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if previewNoCreate.ErrorCount != 1 || previewNoCreate.MergeCount != 1 {
+		t.Fatalf("expected 1 error and 1 merge, got %+v", previewNoCreate)
+	}
+
+	// Commit with bad row must return ValidationError and leave DB untouched.
+	if _, err := ImportHoldingsCSV(ctx, gormDB, userID, pfID, csvContent, false, false); err == nil {
+		t.Fatal("expected error committing invalid CSV")
+	} else {
+		var ve *ValidationError
+		if !errors.As(err, &ve) {
+			t.Fatalf("expected ValidationError, got %T: %v", err, err)
+		}
+	}
+	var countAfterFail int64
+	gormDB.Model(&models.Holding{}).Where("portfolio_id = ?", pfID).Count(&countAfterFail)
+	if countAfterFail != 1 {
+		t.Fatalf("expected atomic rollback leaving 1 holding, got %d", countAfterFail)
+	}
+
+	// Commit with autoCreateAccounts=true should merge 510300.SH and create TLT.US + 盈透证券 account.
+	commitRes, err := ImportHoldingsCSV(ctx, gormDB, userID, pfID, csvContent, false, true)
+	if err != nil {
+		t.Fatalf("commit import failed: %v", err)
+	}
+	if commitRes.CreateCount != 1 || commitRes.MergeCount != 1 || len(commitRes.NewAccounts) != 1 || commitRes.NewAccounts[0] != "盈透证券" {
+		t.Fatalf("unexpected commit result: %+v", commitRes)
+	}
+
+	// Verify 510300.SH recalculated with 1500 shares and available funds untouched (5000 CNY).
+	var etf models.Holding
+	if err := gormDB.Where("portfolio_id = ? AND symbol = ?", pfID, "510300.SH").First(&etf).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !etf.Shares.Equal(decimal.NewFromInt(1500)) {
+		t.Errorf("expected merged shares 1500, got %s", etf.Shares)
+	}
+	var fund models.AvailableFund
+	if err := gormDB.Where("portfolio_id = ? AND currency = ?", pfID, "CNY").First(&fund).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !fund.Amount.Equal(decimal.NewFromInt(5000)) {
+		t.Errorf("expected available funds unchanged at 5000, got %s", fund.Amount)
+	}
+
+	// Verify HoldingsCSVTemplate parses cleanly in dry-run.
+	tplRes, err := ImportHoldingsCSV(ctx, gormDB, userID, pfID, string(HoldingsCSVTemplate()), true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tplRes.ErrorCount != 0 || tplRes.TotalRows != 2 {
+		t.Fatalf("expected valid 2-row template preview, got %+v", tplRes)
+	}
+}

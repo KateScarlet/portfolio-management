@@ -158,6 +158,7 @@ export default function App() {
   const [availableFunds, setAvailableFunds] = useState<AvailableFund[]>([])
   const [fundPrincipal, setFundPrincipal] = useState<AvailableFund[]>([])
   const [holdingsAssetFilter, setHoldingsAssetFilter] = useState<AssetId | "all">("all")
+  const [settingsReloadNonce, setSettingsReloadNonce] = useState(0)
   const holdingsSectionRef = useRef<HTMLDivElement>(null)
 
   const {
@@ -172,6 +173,7 @@ export default function App() {
     prependRecord,
     deleteRecord,
     refetchHoldings,
+    refetchAll,
   } = usePortfolio(currentPortfolio?.id || null, settings.displayCurrency)
 
   const trackedCurrenciesKey = useMemo(
@@ -351,7 +353,7 @@ export default function App() {
     }
   }, [setupMode])
 
-  const loadPortfolios = useCallback(async () => {
+  const loadPortfolios = useCallback(async (): Promise<Portfolio[]> => {
     try {
       let ps = await api.fetchPortfolios()
       if (ps.length === 0) {
@@ -371,8 +373,10 @@ export default function App() {
         }
         return ps[0]
       })
+      return ps
     } catch (e) {
       console.error("Failed to load portfolios", e)
+      return []
     }
   }, [setCurrentPortfolio])
 
@@ -539,7 +543,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [currentPortfolio])
+  }, [currentPortfolio, settingsReloadNonce])
 
   const handleSaveSettings = useCallback(
     async (newSettings: Settings) => {
@@ -599,6 +603,14 @@ export default function App() {
       console.error("Failed to refresh available funds", e)
     }
   }, [currentPortfolio])
+
+  const handleDataChanged = useCallback(async () => {
+    const [ps] = await Promise.all([loadPortfolios(), loadAccounts()])
+    if (currentPortfolio && ps.some((p) => p.id === currentPortfolio.id)) {
+      await Promise.all([refetchAll(), handleRefreshAvailableFunds()])
+      setSettingsReloadNonce((n) => n + 1)
+    }
+  }, [currentPortfolio, loadPortfolios, loadAccounts, refetchAll, handleRefreshAvailableFunds])
 
   const handleAddHolding = useCallback(
     async (holding: Omit<Holding, "id">) => {
@@ -777,6 +789,7 @@ export default function App() {
                 onSave={handleSaveSettings}
                 userRole={user.role}
                 portfolioId={currentPortfolio.id}
+                onDataChanged={handleDataChanged}
               />
               {user.role === "admin" && <UserManager currentUser={user} />}
               <span className="mx-1 hidden h-5 w-px bg-[#E6E9EF] sm:block" aria-hidden="true" />
@@ -981,7 +994,9 @@ export default function App() {
         <PortfolioManager
           portfolios={portfolios}
           onClose={() => setShowPortfolioManager(false)}
-          onRefresh={loadPortfolios}
+          onRefresh={async () => {
+            await loadPortfolios()
+          }}
         />
       )}
       {showAccountManager && (

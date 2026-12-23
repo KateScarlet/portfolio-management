@@ -1,4 +1,13 @@
-import { Target, RefreshCw, Camera, Palette, Bell, Shield } from "lucide-react"
+import {
+  Target,
+  RefreshCw,
+  Camera,
+  Palette,
+  Bell,
+  Shield,
+  Database,
+  FileSpreadsheet,
+} from "lucide-react"
 import { AssetId, Settings, SnapshotFrequency } from "../../types"
 
 export const DRIFT_PRESETS = [3, 5, 7, 10, 15, 20]
@@ -66,11 +75,13 @@ export const PORTFOLIO_SECTIONS = [
   { id: "snapshot", label: "快照", icon: Camera },
   { id: "display", label: "显示", icon: Palette },
   { id: "notify", label: "通知", icon: Bell },
+  { id: "portfolio-data", label: "导入导出", icon: FileSpreadsheet },
 ]
 
 export const USER_SECTIONS = [
   { id: "sources", label: "行情源", icon: RefreshCw },
   { id: "security", label: "安全", icon: Shield },
+  { id: "backup", label: "备份恢复", icon: Database },
 ]
 
 export const SYSTEM_SECTIONS = [{ id: "system-security", label: "认证", icon: Shield }]

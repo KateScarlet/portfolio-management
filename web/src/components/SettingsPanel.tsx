@@ -17,6 +17,8 @@ import InvestSection from "./settings/InvestSection"
 import { DisplaySection, SyncSection } from "./settings/SyncDisplaySections"
 import SnapshotSection from "./settings/SnapshotSection"
 import NotifySection from "./settings/NotifySection"
+import PortfolioDataSection from "./settings/PortfolioDataSection"
+import BackupRestoreSection from "./settings/BackupRestoreSection"
 import MarketSourcesSection from "./settings/MarketSourcesSection"
 import PasskeyManager from "./settings/PasskeyManager"
 import SystemSecuritySection from "./settings/SystemSecuritySection"
@@ -26,6 +28,7 @@ interface SettingsPanelProps {
   onSave: (settings: Settings) => void | Promise<void>
   userRole: "admin" | "user"
   portfolioId: string
+  onDataChanged?: () => void | Promise<void>
 }
 
 export default function SettingsPanel({
@@ -33,6 +36,7 @@ export default function SettingsPanel({
   onSave,
   userRole,
   portfolioId,
+  onDataChanged,
 }: SettingsPanelProps) {
   const { showToast } = useToast()
   const titleId = useId()
@@ -297,6 +301,17 @@ export default function SettingsPanel({
               )}
               {activeSection === "notify" && (
                 <NotifySection draft={draft} onChange={patchDraft} portfolioId={portfolioId} />
+              )}
+              {activeSection === "portfolio-data" && (
+                <PortfolioDataSection portfolioId={portfolioId} onImported={onDataChanged} />
+              )}
+              {activeSection === "backup" && (
+                <BackupRestoreSection
+                  onRestored={async () => {
+                    await onDataChanged?.()
+                    setIsOpen(false)
+                  }}
+                />
               )}
               {activeSection === "security" && (
                 <div className="space-y-4">

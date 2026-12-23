@@ -32,7 +32,10 @@ func main() {
 	cfg := db.LoadConfig()
 	middleware.SetJWTSecret(cfg.JWTSecret)
 
-	h := server.Default(server.WithHostPorts(":3000"))
+	h := server.Default(
+		server.WithHostPorts(":3000"),
+		server.WithMaxRequestBodySize(16<<20),
+	)
 
 	pprofMux := http.NewServeMux()
 	pprofMux.HandleFunc("/debug/pprof/", pprof.Index)
@@ -121,6 +124,8 @@ func main() {
 	api.GET("/settings/market-sources", handlers.GetMarketSources(router))
 	api.PUT("/settings/market-sources", handlers.UpdateMarketSources(router))
 	api.POST("/settings/market-sources/test", handlers.TestMarketSources(router))
+	api.GET("/backup/export", handlers.ExportBackup(database))
+	api.POST("/backup/restore", handlers.RestoreBackup(database, router, priceScheduler))
 
 	api.GET("/portfolios", handlers.ListPortfolios(database))
 	api.POST("/portfolios", handlers.CreatePortfolio(database))
@@ -147,6 +152,9 @@ func main() {
 	pf := api.Group("/portfolios/:pid")
 	pf.Use(middleware.PortfolioOwned(database))
 	pf.POST("/sync/trigger", handlers.TriggerSync(database, priceScheduler))
+	pf.GET("/export/csv", handlers.ExportPortfolioCSV(database))
+	pf.GET("/import/holdings/template", handlers.DownloadHoldingsCSVTemplate(database))
+	pf.POST("/import/holdings/csv", handlers.ImportHoldingsCSV(database))
 
 	pf.GET("/holdings", handlers.ListHoldings(database, router))
 	pf.POST("/holdings", handlers.CreateHolding(database))
