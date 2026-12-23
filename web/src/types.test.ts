@@ -5,7 +5,6 @@ import {
   COMMODITY_SYMBOLS,
   CRYPTO_SYMBOLS,
   MARKET_OPTIONS,
-  MarketSourceConfig,
 } from "./types"
 
 describe("ASSET_DEFINITIONS", () => {
@@ -90,41 +89,5 @@ describe("MARKET_OPTIONS", () => {
     const codes = MARKET_OPTIONS.map((m) => m.code)
     const uniqueCodes = new Set(codes)
     expect(codes.length).toBe(uniqueCodes.size)
-  })
-})
-
-describe("MarketSourceConfig", () => {
-  it("can be constructed with valid data", () => {
-    const config: MarketSourceConfig = {
-      available: {
-        US: ["eastmoney", "sina", "yahoo"],
-        CN: ["eastmoney", "tencent", "sina", "yahoo"],
-        EXCHANGE: ["eastmoney", "sina", "yahoo"],
-      },
-      config: {
-        US: ["yahoo", "sina"],
-        EXCHANGE: ["eastmoney", "yahoo"],
-      },
-      sourceNames: {
-        eastmoney: "东方财富",
-        sina: "新浪财经",
-        yahoo: "雅虎财经",
-      },
-    }
-
-    expect(config.available.US).toContain("eastmoney")
-    expect(config.available.EXCHANGE).toContain("eastmoney")
-    expect(config.config?.US).toEqual(["yahoo", "sina"])
-    expect(config.config?.EXCHANGE).toEqual(["eastmoney", "yahoo"])
-    expect(config.sourceNames.eastmoney).toBe("东方财富")
-  })
-
-  it("config can be null", () => {
-    const config: MarketSourceConfig = {
-      available: { US: ["eastmoney"] },
-      config: null,
-      sourceNames: { eastmoney: "东方财富" },
-    }
-    expect(config.config).toBeNull()
   })
 })

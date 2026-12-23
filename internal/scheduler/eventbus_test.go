@@ -12,16 +12,6 @@ var (
 	user2 = uuid.MustParse("00000000-0000-0000-0000-000000000002")
 )
 
-func TestEventBus_Subscribe(t *testing.T) {
-	eb := NewEventBus()
-	ch, unsub := eb.Subscribe(user1)
-	defer unsub()
-
-	if ch == nil {
-		t.Error("expected channel to be non-nil")
-	}
-}
-
 func TestEventBus_Publish(t *testing.T) {
 	eb := NewEventBus()
 	ch, unsub := eb.Subscribe(user1)
@@ -74,37 +64,6 @@ func TestEventBus_PublishToMultipleSubscribers(t *testing.T) {
 		case <-time.After(100 * time.Millisecond):
 			t.Errorf("subscriber %d: expected to receive event, but timed out", i)
 		}
-	}
-}
-
-func TestEventBus_PublishOnlyToUser(t *testing.T) {
-	eb := NewEventBus()
-	ch1, unsub1 := eb.Subscribe(user1)
-	ch2, unsub2 := eb.Subscribe(user2)
-	defer unsub1()
-	defer unsub2()
-
-	event := Event{
-		Type:        EventSyncStarted,
-		PortfolioID: "portfolio1",
-		Data:        SyncStartedData{},
-		Timestamp:   time.Now(),
-	}
-
-	eb.Publish(user1, event)
-
-	select {
-	case <-ch1:
-		// expected
-	case <-time.After(100 * time.Millisecond):
-		t.Error("user1: expected to receive event")
-	}
-
-	select {
-	case <-ch2:
-		t.Error("user2: should not receive event for user1")
-	case <-time.After(50 * time.Millisecond):
-		// expected
 	}
 }
 
@@ -162,7 +121,7 @@ func TestEventBus_BufferFull_DropsEvent(t *testing.T) {
 	select {
 	case <-ch:
 		t.Error("expected no more events in channel")
-	case <-time.After(50 * time.Millisecond):
+	default:
 		// expected
 	}
 }
@@ -270,5 +229,17 @@ func TestEventBus_SubscribeUserIsolation(t *testing.T) {
 		}
 	case <-time.After(100 * time.Millisecond):
 		t.Error("user2: expected event")
+	}
+
+	// Ensure neither user received the other user's event
+	select {
+	case e := <-ch1:
+		t.Errorf("user1: unexpected extra event %s", e.Type)
+	default:
+	}
+	select {
+	case e := <-ch2:
+		t.Errorf("user2: unexpected extra event %s", e.Type)
+	default:
 	}
 }

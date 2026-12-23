@@ -29,7 +29,7 @@ func setupHoldingsTestDB(t *testing.T) *gorm.DB {
 }
 
 func testRouter() *marketsource.Router {
-	return marketsource.NewRouter(nil, map[string]marketsource.MarketSource{})
+	return emptyTestRouter
 }
 
 func newUserCtx(method, path string, body any) *app.RequestContext {

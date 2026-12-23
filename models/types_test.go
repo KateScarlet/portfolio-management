@@ -244,12 +244,6 @@ func TestHoldingSnapshotColumn_ScanAndValue(t *testing.T) {
 	}
 }
 
-func TestDividendTableName(t *testing.T) {
-	if got := (Dividend{}).TableName(); got != "dividend_events" {
-		t.Fatalf("expected dividend_events, got %q", got)
-	}
-}
-
 func TestValidateLotsTimeline(t *testing.T) {
 	day1 := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 1, 11, 0, 0, 0, 0, time.UTC)

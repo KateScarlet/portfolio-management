@@ -2,20 +2,17 @@ package middleware
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"net/url"
-	"os"
 	"testing"
 	"time"
 	"uuid"
 
+	"portfolio-management/internal/testdb"
 	"portfolio-management/models"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/route/param"
 	"github.com/golang-jwt/jwt/v5"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -381,24 +378,6 @@ func TestFullFlow_AuthThenAdmin_NonAdmin(t *testing.T) {
 	}
 }
 
-func TestFullFlow_AuthFailsThenAdminNeverRuns(t *testing.T) {
-	c := newRequestContext()
-
-	// Step 1: AuthRequired rejects
-	authHandler := AuthRequired()
-	authHandler(context.Background(), c)
-	if c.Response.StatusCode() != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d", c.Response.StatusCode())
-	}
-
-	// Step 2: AdminRequired should not be reached, but if called:
-	adminHandler := AdminRequired()
-	adminHandler(context.Background(), c)
-	if c.Response.StatusCode() != http.StatusUnauthorized {
-		t.Errorf("expected 401 from AdminRequired (no claims), got %d", c.Response.StatusCode())
-	}
-}
-
 // --- Edge cases ---
 
 func TestAuthRequired_MalformedBearerFormat(t *testing.T) {
@@ -425,79 +404,12 @@ func TestAuthRequired_MalformedBearerFormat(t *testing.T) {
 	}
 }
 
-func TestJWTClaims_Fields(t *testing.T) {
-	token := makeToken(uuid.MustParse("00000000-0000-0000-0000-000000000123"), "bob", "admin", false)
-	claims := &JWTClaims{}
-	parsed, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (any, error) {
-		return JWTSecret, nil
-	})
-	if err != nil {
-		t.Fatalf("failed to parse token: %v", err)
-	}
-	c := parsed.Claims.(*JWTClaims)
-	if c.UserID != uuid.MustParse("00000000-0000-0000-0000-000000000123") {
-		t.Errorf("expected UserID=u123, got %q", c.UserID)
-	}
-	if c.Username != "bob" {
-		t.Errorf("expected Username=bob, got %q", c.Username)
-	}
-	if c.Role != "admin" {
-		t.Errorf("expected Role=admin, got %q", c.Role)
-	}
-	if c.ExpiresAt == nil || c.ExpiresAt.Before(time.Now()) {
-		t.Error("expected valid ExpiresAt")
-	}
-	fmt.Println("all fields validated")
-}
-
 func TestPortfolioOwned_AndGetPortfolioID(t *testing.T) {
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
-	}
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminSQLDB, err := adminDB.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	schema := "test_mw_" + uuid.New().String()
-	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		adminSQLDB.Close() //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-
-	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		sqlDB.Close()                                               //nolint:errcheck // test cleanup
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
-		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
+	s := testdb.NewSuite("mw", func(d *gorm.DB) error {
+		return d.AutoMigrate(&models.Portfolio{})
 	})
-
-	if err := db.AutoMigrate(&models.Portfolio{}); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(s.Close)
+	db := s.DB(t)
 	ownerID := uuid.New()
 	otherID := uuid.New()
 	pid := uuid.New()

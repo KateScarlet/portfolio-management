@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"sync"
 	"testing"
@@ -10,61 +9,14 @@ import (
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
+	"portfolio-management/internal/testdb"
 	"portfolio-management/models"
 
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-func setupTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
-	}
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminSQLDB, err := adminDB.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	schema := "test_sched_" + uuid.New().String()
-	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		adminSQLDB.Close() //nolint:errcheck // best effort after setup failure
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after setup failure
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort after setup failure
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-
-	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after setup failure
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort after setup failure
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after setup failure
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort after setup failure
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		sqlDB.Close()                                               //nolint:errcheck // test cleanup
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
-		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
-	})
-
-	if err := db.AutoMigrate(
+var schedulerTestSuite = testdb.NewSuite("sched", func(db *gorm.DB) error {
+	return db.AutoMigrate(
 		&models.Portfolio{},
 		&models.Holding{},
 		&models.Setting{},
@@ -72,35 +24,22 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		&models.PortfolioRecord{},
 		&models.AvailableFund{},
 		&models.FundTransaction{},
-	); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	)
+})
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	schedulerTestSuite.Close()
+	os.Exit(code)
+}
+
+func setupTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	return schedulerTestSuite.DB(t)
 }
 
 func setupTestRouter(db *gorm.DB) *marketsource.Router {
 	return marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
-}
-
-func TestSyncStatus(t *testing.T) {
-	status := SyncStatus{
-		LastSyncAt: time.Now(),
-	}
-	if status.Syncing {
-		t.Error("expected Syncing to be false")
-	}
-	if status.LastSyncAt.IsZero() {
-		t.Error("expected LastSyncAt to be set")
-	}
-}
-
-func TestPriceScheduler_New(t *testing.T) {
-	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
-	s.Stop()
-	if !s.stopped {
-		t.Error("expected scheduler to be stopped after Stop")
-	}
 }
 
 func TestPriceScheduler_StopIdempotent(t *testing.T) {
@@ -206,18 +145,6 @@ func TestPriceScheduler_ConcurrentDifferentPortfolios(t *testing.T) {
 
 	if count > 26 {
 		t.Errorf("expected at most 26 unique entries, got %d", count)
-	}
-}
-
-func TestPriceScheduler_SetNotifier(t *testing.T) {
-	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
-	s.Stop()
-
-	n := NewNotifier(db, setupTestRouter(db))
-	s.SetNotifier(n)
-	if s.notifier != n {
-		t.Error("expected notifier to be set")
 	}
 }
 

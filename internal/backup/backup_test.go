@@ -6,8 +6,6 @@ import (
 	"encoding/csv"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -15,65 +13,24 @@ import (
 	"uuid"
 
 	"portfolio-management/db"
+	"portfolio-management/internal/testdb"
 	"portfolio-management/models"
 
 	"github.com/shopspring/decimal"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
+var backupTestSuite = testdb.NewSuite("backup", db.Migrate)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	backupTestSuite.Close()
+	os.Exit(code)
+}
+
 func setupBackupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
-	}
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminSQLDB, err := adminDB.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	schema := "test_backup_" + uuid.New().String()
-	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		adminSQLDB.Close() //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-
-	gormDB, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	sqlDB, err := gormDB.DB()
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		sqlDB.Close()                                               //nolint:errcheck // test cleanup
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
-		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
-	})
-
-	if err := db.Migrate(gormDB); err != nil {
-		t.Fatal(err)
-	}
-	return gormDB
+	return backupTestSuite.DB(t)
 }
 
 func seedFullUserData(t *testing.T, gormDB *gorm.DB, username string) (uuid.UUID, uuid.UUID, uuid.UUID) {

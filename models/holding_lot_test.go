@@ -1,62 +1,30 @@
 package models
 
 import (
-	"fmt"
-	"net/url"
 	"os"
 	"testing"
 	"time"
 	"uuid"
 
+	"portfolio-management/internal/testdb"
+
 	"github.com/shopspring/decimal"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
+var modelTestSuite = testdb.NewSuite("models", func(db *gorm.DB) error {
+	return db.AutoMigrate(&HoldingLot{})
+})
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	modelTestSuite.Close()
+	os.Exit(code)
+}
+
 func setupModelTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
-	}
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminSQLDB, err := adminDB.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "test_models_" + uuid.New().String()
-	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		adminSQLDB.Close() //nolint:errcheck // best effort after setup failure
-		t.Fatal(err)
-	}
-
-	testURL, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	query := testURL.Query()
-	query.Set("search_path", schema)
-	testURL.RawQuery = query.Encode()
-	db, err := gorm.Open(postgres.Open(testURL.String()), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	testSQLDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		testSQLDB.Close() //nolint:errcheck // test cleanup
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema))
-		adminSQLDB.Close() //nolint:errcheck // test cleanup
-	})
-	if err := db.AutoMigrate(&HoldingLot{}); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return modelTestSuite.DB(t)
 }
 
 func TestHoldingLotRepository_Lifecycle(t *testing.T) {

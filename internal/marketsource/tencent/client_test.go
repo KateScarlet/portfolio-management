@@ -2,32 +2,7 @@ package tencent
 
 import (
 	"testing"
-
-	"portfolio-management/internal/marketsource"
 )
-
-func TestNormalizeForSource_Tencent(t *testing.T) {
-	tests := []struct {
-		symbol string
-		market string
-		want   string
-	}{
-		{"600519.SH", "CN", "sh600519"},
-		{"000001.SZ", "CN", "sz000001"},
-		{"0700.HK", "HK", "hk00700"},
-		{"2800.HK", "HK", "hk02800"},
-		{"001811.CNOF", "FUND", "jj001811"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.symbol, func(t *testing.T) {
-			got := marketsource.NormalizeForSource(tt.symbol, tt.market, "tencent")
-			if got != tt.want {
-				t.Errorf("NormalizeForSource(%q, %q, %q) = %q, want %q", tt.symbol, tt.market, "tencent", got, tt.want)
-			}
-		})
-	}
-}
 
 func TestParseQuote(t *testing.T) {
 	tests := []struct {

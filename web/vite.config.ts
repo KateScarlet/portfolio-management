@@ -58,9 +58,28 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
   },
   test: {
-    environment: "jsdom",
     globals: true,
-    setupFiles: ["./src/test-setup.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["src/**/*.test.ts"],
+          environment: "node",
+          pool: "threads",
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "ui",
+          include: ["src/**/*.test.tsx"],
+          environment: "jsdom",
+          pool: "vmThreads",
+          setupFiles: ["./src/test-setup.ts"],
+        },
+      },
+    ],
   },
   server: {
     hmr: process.env.DISABLE_HMR !== "true",

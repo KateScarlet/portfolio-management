@@ -126,6 +126,8 @@ func TestNormalizeForSource(t *testing.T) {
 		// CoinGecko
 		{"BTC.CC", "CRYPTO", "coingecko", "bitcoin"},
 		{"ETH.CC", "CRYPTO", "coingecko", "ethereum"},
+		{"BNB.CC", "CRYPTO", "coingecko", "binancecoin"},
+		{"SOL.CC", "CRYPTO", "coingecko", "solana"},
 	}
 
 	for _, tt := range tests {

@@ -31,7 +31,9 @@ func (m *mockSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
 
 func newTestRouter(t *testing.T, src *mockSource) *Router {
 	t.Helper()
-	return NewRouter(nil, map[string]MarketSource{src.name: src})
+	r := NewRouter(nil, map[string]MarketSource{src.name: src})
+	t.Cleanup(r.Close)
+	return r
 }
 
 func TestFetchQuote_CachesResult(t *testing.T) {
@@ -79,10 +81,10 @@ func TestExchangeRate_CachesResult(t *testing.T) {
 func TestFetchQuote_CacheExpires(t *testing.T) {
 	src := &mockSource{name: "eastmoney", markets: []string{"US"}}
 	r := newTestRouter(t, src)
-	r.cacheTTL = 50 * time.Millisecond
+	r.cacheTTL = 10 * time.Millisecond
 
 	_, _ = r.FetchQuote(uuid.UUID{}, "AAPL", "US")
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond)
 	_, _ = r.FetchQuote(uuid.UUID{}, "AAPL", "US")
 
 	if src.quoteCalls.Load() != 2 {
@@ -125,6 +127,7 @@ func TestFetchQuote_DifferentKeysCachedSeparately(t *testing.T) {
 func TestFetchQuote_RejectsZeroPriceWithoutCaching(t *testing.T) {
 	src := &zeroQuoteSource{name: "yahoo", markets: []string{"COMMODITY_INTL"}}
 	r := NewRouter(nil, map[string]MarketSource{"yahoo": src})
+	t.Cleanup(r.Close)
 
 	for range 2 {
 		quote, err := r.FetchQuote(uuid.UUID{}, "GC.INTL", "COMMODITY_INTL")
@@ -170,6 +173,7 @@ func TestExchangeRate_FallbackToNextSource(t *testing.T) {
 		"sina":  src1,
 		"yahoo": src2,
 	})
+	t.Cleanup(r.Close)
 
 	rate, err := r.ExchangeRate(uuid.UUID{}, "USDCNY")
 	if err != nil {
@@ -193,6 +197,7 @@ func TestExchangeRate_SkipsNotSupported(t *testing.T) {
 		"eastmoney": src1,
 		"sina":      src2,
 	})
+	t.Cleanup(r.Close)
 
 	rate, err := r.ExchangeRate(uuid.UUID{}, "USDCNY")
 	if err != nil {
@@ -210,6 +215,7 @@ func TestExchangeRate_AllSourcesFail(t *testing.T) {
 		"eastmoney": src1,
 		"sina":      src2,
 	})
+	t.Cleanup(r.Close)
 
 	_, err := r.ExchangeRate(uuid.UUID{}, "USDCNY")
 	if err == nil {
@@ -233,10 +239,10 @@ func TestExchangeRate_DifferentPairsCachedSeparately(t *testing.T) {
 func TestExchangeRate_CacheExpires(t *testing.T) {
 	src := &mockSource{name: "sina", markets: []string{"EXCHANGE"}}
 	r := newTestRouter(t, src)
-	r.cacheTTL = 50 * time.Millisecond
+	r.cacheTTL = 10 * time.Millisecond
 
 	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond)
 	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
 
 	if src.exchangeCalls.Load() != 2 {
@@ -338,6 +344,7 @@ func (z *zeroRateSource) FetchExchangeRate(string) (decimal.Decimal, error) {
 func TestExchangeRate_RejectsNonPositiveWithoutCaching(t *testing.T) {
 	src := &zeroRateSource{name: "sina", markets: []string{"EXCHANGE"}}
 	r := NewRouter(nil, map[string]MarketSource{"sina": src})
+	t.Cleanup(r.Close)
 
 	for range 2 {
 		rate, err := r.ExchangeRate(uuid.UUID{}, "USDCNY")
@@ -353,6 +360,7 @@ func TestExchangeRate_RejectsNonPositiveWithoutCaching(t *testing.T) {
 func TestRouter_PerUserCachesAndClearUserCaches(t *testing.T) {
 	src := &mockSource{name: "sina", markets: []string{"US", "EXCHANGE"}}
 	r := NewRouter(nil, map[string]MarketSource{"sina": src})
+	t.Cleanup(r.Close)
 	userA := uuid.New()
 	userB := uuid.New()
 
@@ -383,7 +391,7 @@ func TestRouter_TestSourceAndExchangeRejectNonPositive(t *testing.T) {
 		"yahoo": quoteSrc,
 		"sina":  rateSrc,
 	})
-	defer r.Close()
+	t.Cleanup(r.Close)
 
 	if _, err := r.TestSource("yahoo", "US", "AAPL.US"); err == nil {
 		t.Fatal("expected TestSource to reject zero price")
@@ -396,6 +404,7 @@ func TestRouter_TestSourceAndExchangeRejectNonPositive(t *testing.T) {
 func TestRouter_GetUserConfigReturnsDefaultsAndCloseIsIdempotent(t *testing.T) {
 	src := &mockSource{name: "eastmoney", markets: []string{"US"}}
 	r := NewRouter(nil, map[string]MarketSource{"eastmoney": src})
+	t.Cleanup(r.Close)
 
 	cfg := r.GetUserConfig(uuid.New())
 	if len(cfg) == 0 {

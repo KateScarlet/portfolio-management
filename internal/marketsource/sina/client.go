@@ -76,6 +76,16 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 	}
 
 	body := marketsource.GBKToUTF8(resp.Bytes())
+	rate, err := parseExchangeRate(body, pair)
+	if err != nil {
+		return decimal.Zero, err
+	}
+
+	slog.Info("sina forex rate fetched", "pair", pair, "rate", rate)
+	return rate, nil
+}
+
+func parseExchangeRate(body, pair string) (decimal.Decimal, error) {
 	body = strings.TrimSpace(body)
 	if body == "" || body == "var hq_str_=\"\"" {
 		return decimal.Zero, fmt.Errorf("sina no data for forex pair %s", pair)
@@ -103,7 +113,6 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 		return decimal.Zero, fmt.Errorf("sina invalid forex rate for %s: %s", pair, fields[1])
 	}
 
-	slog.Info("sina forex rate fetched", "pair", pair, "rate", rate)
 	return rate, nil
 }
 

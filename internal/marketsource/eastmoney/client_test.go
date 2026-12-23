@@ -57,16 +57,6 @@ func TestFetchExchangeRate_NotInitialized(t *testing.T) {
 	}
 }
 
-func TestFetchExchangeRate_UnsupportedPair(t *testing.T) {
-	Init()
-	c := &Client{}
-	// This will fail because the pair doesn't exist in eastmoney's API
-	_, err := c.FetchExchangeRate("INVALIDPAIR")
-	if err == nil {
-		t.Log("note: this test expects an error for invalid pair")
-	}
-}
-
 func TestParseF43(t *testing.T) {
 	tests := []struct {
 		name   string

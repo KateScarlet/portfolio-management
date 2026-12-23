@@ -3,9 +3,6 @@ package handlers
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
-	"net/url"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -17,7 +14,6 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/route/param"
 	"github.com/shopspring/decimal"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -25,75 +21,6 @@ var (
 	testUserID      = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	testPortfolioID = uuid.MustParse("00000000-0000-0000-0000-000000000002")
 )
-
-func setupTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
-	}
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminSQLDB, err := adminDB.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	schema := "test_" + uuid.New().String()
-	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		adminSQLDB.Close() //nolint:errcheck // best effort after setup failure
-		t.Fatal(err)
-	}
-
-	testURL, err := url.Parse(dsn)
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after setup failure
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort after setup failure
-		t.Fatal(err)
-	}
-	query := testURL.Query()
-	query.Set("search_path", schema)
-	testURL.RawQuery = query.Encode()
-
-	db, err := gorm.Open(postgres.Open(testURL.String()), &gorm.Config{})
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after setup failure
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort after setup failure
-		t.Fatal(err)
-	}
-	testSQLDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		testSQLDB.Close() //nolint:errcheck // test cleanup
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema))
-		adminSQLDB.Close() //nolint:errcheck // test cleanup
-	})
-
-	if err := db.AutoMigrate(
-		&models.Portfolio{}, &models.Account{}, &models.Holding{}, &models.HoldingLot{},
-		&models.Setting{}, &models.PortfolioRecord{}, &models.AvailableFund{},
-		&models.FundTransaction{}, &models.User{}, &models.WebAuthnCredential{},
-		&models.WebAuthnSession{}, &models.Dividend{},
-	); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_available_funds_unique ON available_funds(user_id, portfolio_id, currency)").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&models.Portfolio{
-		ID:        testPortfolioID,
-		UserID:    testUserID,
-		Name:      "默认组合",
-		IsDefault: true,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
 
 func createTestHolding(t *testing.T, db *gorm.DB, shares, price, cost float64) string {
 	t.Helper()

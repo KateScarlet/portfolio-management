@@ -156,22 +156,27 @@ describe("SettingsPanel", () => {
   })
 
   it("keeps the dialog and draft open when saving fails", async () => {
-    const onSave = vi.fn().mockRejectedValue(new Error("network unavailable"))
-    renderPanel({ onSave })
-    fireEvent.click(screen.getByTitle("设置"))
-    fireEvent.click(screen.getByRole("button", { name: "显示" }))
-    fireEvent.click(screen.getByRole("button", { name: "USD $" }))
-    fireEvent.click(screen.getByRole("button", { name: "保存" }))
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const onSave = vi.fn().mockRejectedValue(new Error("network unavailable"))
+      renderPanel({ onSave })
+      fireEvent.click(screen.getByTitle("设置"))
+      fireEvent.click(screen.getByRole("button", { name: "显示" }))
+      fireEvent.click(screen.getByRole("button", { name: "USD $" }))
+      fireEvent.click(screen.getByRole("button", { name: "保存" }))
 
-    await waitFor(() =>
-      expect(showToast).toHaveBeenCalledWith("设置保存失败：network unavailable", "error")
-    )
-    expect(screen.getByRole("button", { name: "保存" })).toBeInTheDocument()
+      await waitFor(() =>
+        expect(showToast).toHaveBeenCalledWith("设置保存失败：network unavailable", "error")
+      )
+      expect(screen.getByRole("button", { name: "保存" })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "保存" }))
-    await waitFor(() =>
-      expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ displayCurrency: "USD" }))
-    )
+      fireEvent.click(screen.getByRole("button", { name: "保存" }))
+      await waitFor(() =>
+        expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ displayCurrency: "USD" }))
+      )
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 
   it.each([
@@ -306,13 +311,14 @@ describe("SettingsPanel", () => {
     expect(api.updateWebAuthnConfig).not.toHaveBeenCalled()
   })
 
-  it("portals the settings dialog to document.body so header backdrop filters cannot clip it", () => {
+  it("portals the settings dialog to document.body so header backdrop filters cannot clip it", async () => {
     const { container } = renderPanel()
     fireEvent.click(screen.getByTitle("设置"))
 
     const dialog = screen.getByRole("dialog", { name: "设置" })
     expect(container.contains(dialog)).toBe(false)
     expect(dialog.parentElement?.parentElement).toBe(document.body)
+    await waitFor(() => expect(api.fetchMarketSources).toHaveBeenCalledOnce())
   })
 
   it("locks body scroll while open and restores it on close", async () => {

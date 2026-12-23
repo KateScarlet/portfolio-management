@@ -4,30 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"portfolio-management/internal/marketsource"
+	"github.com/shopspring/decimal"
 )
-
-func TestNormalizeForSource_Sina(t *testing.T) {
-	tests := []struct {
-		symbol string
-		market string
-		want   string
-	}{
-		{"600519.SH", "CN", "sh600519"},
-		{"000001.SZ", "CN", "sz000001"},
-		{"00700.HK", "HK", "hk00700"},
-		{"AAPL.US", "US", "gb_aapl"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.symbol, func(t *testing.T) {
-			got := marketsource.NormalizeForSource(tt.symbol, tt.market, "sina")
-			if got != tt.want {
-				t.Errorf("NormalizeForSource(%q, %q, %q) = %q, want %q", tt.symbol, tt.market, "sina", got, tt.want)
-			}
-		})
-	}
-}
 
 func TestParseQuote(t *testing.T) {
 	tests := []struct {
@@ -124,13 +102,80 @@ func TestFetchExchangeRate_NotInitialized(t *testing.T) {
 	}
 }
 
-func TestFetchExchangeRate_EmptyResponse(t *testing.T) {
-	Init()
-	c := &Client{}
-	// This will fail because we're not mocking the HTTP response
-	// but it tests the error handling path
-	_, err := c.FetchExchangeRate("INVALIDPAIR")
-	if err == nil {
-		t.Log("note: this test expects an error for invalid pair")
+func TestParseExchangeRate(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		pair    string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "valid rate",
+			body: `var hq_str_fx_susdcny="美元兑人民币,7.2450,7.2400,7.2500";`,
+			pair: "USDCNY",
+			want: "7.245",
+		},
+		{
+			name:    "empty body",
+			body:    "",
+			pair:    "USDCNY",
+			wantErr: true,
+		},
+		{
+			name:    "empty quote string",
+			body:    `var hq_str_=""`,
+			pair:    "INVALIDPAIR",
+			wantErr: true,
+		},
+		{
+			name:    "unexpected format",
+			body:    `unexpected response`,
+			pair:    "USDCNY",
+			wantErr: true,
+		},
+		{
+			name:    "too few fields",
+			body:    `var hq_str_fx_susdcny="美元兑人民币";`,
+			pair:    "USDCNY",
+			wantErr: true,
+		},
+		{
+			name:    "non-numeric rate",
+			body:    `var hq_str_fx_susdcny="美元兑人民币,abc,0";`,
+			pair:    "USDCNY",
+			wantErr: true,
+		},
+		{
+			name:    "zero rate",
+			body:    `var hq_str_fx_susdcny="美元兑人民币,0,0";`,
+			pair:    "USDCNY",
+			wantErr: true,
+		},
+		{
+			name:    "negative rate",
+			body:    `var hq_str_fx_susdcny="美元兑人民币,-7.2,0";`,
+			pair:    "USDCNY",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseExchangeRate(tt.body, tt.pair)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parseExchangeRate(%q, %q) expected error, got %s", tt.body, tt.pair, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseExchangeRate(%q, %q) unexpected error: %v", tt.body, tt.pair, err)
+			}
+			wantDec := decimal.RequireFromString(tt.want)
+			if !got.Equal(wantDec) {
+				t.Fatalf("parseExchangeRate(%q, %q) = %s, want %s", tt.body, tt.pair, got, wantDec)
+			}
+		})
 	}
 }

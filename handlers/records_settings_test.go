@@ -24,11 +24,6 @@ import (
 	"gorm.io/gorm"
 )
 
-func setupRecordsTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	return setupTestDB(t)
-}
-
 func createTestRecord(t *testing.T, db *gorm.DB, timestamp time.Time) string {
 	t.Helper()
 	id := uuid.New()
@@ -50,7 +45,7 @@ func createTestRecord(t *testing.T, db *gorm.DB, timestamp time.Time) string {
 // --- ListRecords ---
 
 func TestListRecords_Empty(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	c := newUserCtx("GET", "/api/records", nil)
 
 	ListRecords(db)(context.Background(), c)
@@ -68,7 +63,7 @@ func TestListRecords_Empty(t *testing.T) {
 }
 
 func TestListRecords_ReturnsUserRecords(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	createTestRecord(t, db, time.Unix(1, 0))
 	createTestRecord(t, db, time.Unix(2, 0))
 
@@ -89,7 +84,7 @@ func TestListRecords_ReturnsUserRecords(t *testing.T) {
 }
 
 func TestListRecords_Unauthorized(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	c := app.NewContext(1)
 	c.Request.SetRequestURI("/api/records")
 
@@ -103,7 +98,7 @@ func TestListRecords_Unauthorized(t *testing.T) {
 // --- CreateRecord ---
 
 func TestCreateRecord_FromHoldings(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	// Need holdings for CreateRecord to work
 	holdingID := uuid.New()
 	db.Create(&models.Holding{
@@ -152,7 +147,7 @@ func TestCreateRecord_FromHoldings(t *testing.T) {
 }
 
 func TestCreateRecord_NoHoldings(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 
 	c := newUserCtx("POST", "/api/records", nil)
 	CreateRecord(db, testRouter())(context.Background(), c)
@@ -180,7 +175,7 @@ func (m *mockExchangeSource) FetchExchangeRate(pair string) (decimal.Decimal, er
 }
 
 func TestCreateRecord_IncludesAvailableFunds(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	holdingID := uuid.New()
 	if err := db.Create(&models.Holding{
 		ID: holdingID, UserID: testUserID, PortfolioID: testPortfolioID, AssetId: "stocks",
@@ -232,7 +227,7 @@ func TestCreateRecord_IncludesAvailableFunds(t *testing.T) {
 }
 
 func TestCreateRecord_AvailableFundsOnly(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	if err := db.Create(&models.AvailableFund{
 		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
 		Currency: "CNY", Amount: decimal.NewFromInt(5000),
@@ -266,7 +261,7 @@ func TestCreateRecord_AvailableFundsOnly(t *testing.T) {
 }
 
 func TestCreateRecord_ConvertsAvailableFundsCurrency(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	if err := db.Create(&models.AvailableFund{
 		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
 		Currency: "USD", Amount: decimal.NewFromInt(1000),
@@ -307,7 +302,7 @@ func TestCreateRecord_ConvertsAvailableFundsCurrency(t *testing.T) {
 // --- DeleteRecord ---
 
 func TestDeleteRecord_Success(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	id := createTestRecord(t, db, time.Unix(1, 0))
 
 	c := app.NewContext(1)
@@ -332,7 +327,7 @@ func TestDeleteRecord_Success(t *testing.T) {
 }
 
 func TestDeleteRecord_NotFound(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	missingID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
 	c := app.NewContext(1)
@@ -767,7 +762,7 @@ func TestTransferIn_MissingCurrency(t *testing.T) {
 }
 
 func TestConvertCurrency_AllowsTinyNonZeroRemainder(t *testing.T) {
-	db := setupRecordsTestDB(t)
+	db := setupTestDB(t)
 	fromAmount := decimal.RequireFromString("0.00000002")
 	toAmount := decimal.RequireFromString("0.00000014")
 	rate := decimal.RequireFromString("7")

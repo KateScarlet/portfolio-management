@@ -22,7 +22,10 @@ import (
 
 const cookieMaxAge = 7 * 24 * 3600
 
-var ErrUserNotFound = errors.New("user not found")
+var (
+	ErrUserNotFound  = errors.New("user not found")
+	passwordHashCost = bcrypt.DefaultCost
+)
 
 func setAuthCookie(c *app.RequestContext, name, value string, maxAge int, cfg *db.Config) {
 	c.SetCookie(name, value, maxAge, "/", "", 2, cfg.IsCookieSecure(), true)
@@ -142,7 +145,7 @@ func Register(db *gorm.DB) app.HandlerFunc {
 			body.Role = "user"
 		}
 
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(body.Password), passwordHashCost)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "加密密码失败"})
 			return
@@ -284,7 +287,7 @@ func DeleteUser(db *gorm.DB, sched ...*scheduler.PriceScheduler) app.HandlerFunc
 }
 
 func CreateUserForSetup(db *gorm.DB, username, password, role string) error {
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), passwordHashCost)
 	if err != nil {
 		return err
 	}

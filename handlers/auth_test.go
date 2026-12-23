@@ -17,15 +17,6 @@ import (
 	"gorm.io/gorm"
 )
 
-func setupAuthTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	db := setupTestDB(t)
-	if err := db.AutoMigrate(&models.User{}, &models.PortfolioRecord{}, &models.WebAuthnCredential{}, &models.Account{}); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
 func createTestUser(t *testing.T, db *gorm.DB, username, role string) uuid.UUID {
 	t.Helper()
 	err := CreateUserForSetup(db, username, "password123", role)
@@ -55,7 +46,7 @@ func authReq(method, path string, body any) *app.RequestContext {
 // --- Register ---
 
 func TestRegister_Success(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 
 	c := authReq("POST", "/api/users", map[string]string{
 		"username": "newuser",
@@ -82,7 +73,7 @@ func TestRegister_Success(t *testing.T) {
 }
 
 func TestRegister_EmptyUsername(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 
 	c := authReq("POST", "/api/users", map[string]string{
 		"username": "",
@@ -97,7 +88,7 @@ func TestRegister_EmptyUsername(t *testing.T) {
 }
 
 func TestRegister_ShortPassword(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 
 	c := authReq("POST", "/api/users", map[string]string{
 		"username": "newuser",
@@ -112,7 +103,7 @@ func TestRegister_ShortPassword(t *testing.T) {
 }
 
 func TestRegister_DuplicateUsername(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 	createTestUser(t, db, "existing", "user")
 
 	c := authReq("POST", "/api/users", map[string]string{
@@ -130,7 +121,7 @@ func TestRegister_DuplicateUsername(t *testing.T) {
 // --- Login ---
 
 func TestLogin_Success(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 	createTestUser(t, db, "loginuser", "user")
 
 	c := authReq("POST", "/api/auth/login", map[string]string{
@@ -158,7 +149,7 @@ func TestLogin_Success(t *testing.T) {
 }
 
 func TestLogin_WrongPassword(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 	createTestUser(t, db, "loginuser2", "user")
 
 	c := authReq("POST", "/api/auth/login", map[string]string{
@@ -174,7 +165,7 @@ func TestLogin_WrongPassword(t *testing.T) {
 }
 
 func TestLogin_NonexistentUser(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 
 	c := authReq("POST", "/api/auth/login", map[string]string{
 		"username": "nobody",
@@ -189,7 +180,7 @@ func TestLogin_NonexistentUser(t *testing.T) {
 }
 
 func TestLogin_EmptyCredentials(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 
 	c := authReq("POST", "/api/auth/login", map[string]string{
 		"username": "",
@@ -206,7 +197,7 @@ func TestLogin_EmptyCredentials(t *testing.T) {
 // --- Me ---
 
 func TestMe_Authenticated(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 	uid := createTestUser(t, db, "meuser", "user")
 
 	c := app.NewContext(1)
@@ -234,7 +225,7 @@ func TestMe_Authenticated(t *testing.T) {
 }
 
 func TestMe_Unauthenticated(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 
 	c := app.NewContext(1)
 	c.Request.SetRequestURI("/api/auth/me")
@@ -249,7 +240,7 @@ func TestMe_Unauthenticated(t *testing.T) {
 // --- ListUsers ---
 
 func TestListUsers_ReturnsAll(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 	createTestUser(t, db, "user1", "user")
 	createTestUser(t, db, "user2", "admin")
 
@@ -274,7 +265,7 @@ func TestListUsers_ReturnsAll(t *testing.T) {
 // --- DeleteUser ---
 
 func TestDeleteUser_CleansUpRelatedData(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 	uid := createTestUser(t, db, "deleteme", "user")
 
 	portfolioID := uuid.New()
@@ -334,7 +325,7 @@ func TestDeleteUser_CleansUpRelatedData(t *testing.T) {
 }
 
 func TestDeleteUser_CannotDeleteSelf(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 	uid := createTestUser(t, db, "selfdelete", "admin")
 
 	c := app.NewContext(1)
@@ -355,7 +346,7 @@ func TestDeleteUser_CannotDeleteSelf(t *testing.T) {
 }
 
 func TestDeleteUser_NotFound(t *testing.T) {
-	db := setupAuthTestDB(t)
+	db := setupTestDB(t)
 	adminID := createTestUser(t, db, "admin", "admin")
 	missingID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 

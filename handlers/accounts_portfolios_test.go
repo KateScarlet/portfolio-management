@@ -160,9 +160,6 @@ func TestDeleteAccount_ReassignsHoldingsAndProtectsDefault(t *testing.T) {
 
 func TestDeleteAccount_MergesDuplicateHoldingsIntoDefault(t *testing.T) {
 	db := setupTestDB(t)
-	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_portfolio_symbol_account ON holdings(portfolio_id, symbol, account_id) WHERE symbol != ''").Error; err != nil {
-		t.Fatal(err)
-	}
 
 	defaultAccount := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Default", IsDefault: true}
 	secondary := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Secondary"}

@@ -2,18 +2,16 @@ package notifications
 
 import (
 	"errors"
-	"fmt"
-	"net/url"
 	"os"
 	"testing"
 	"time"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
+	"portfolio-management/internal/testdb"
 	"portfolio-management/models"
 
 	"github.com/shopspring/decimal"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -34,56 +32,19 @@ func (s stubFXSource) FetchExchangeRate(string) (decimal.Decimal, error) {
 	return s.rate, nil
 }
 
+var notifTestSuite = testdb.NewSuite("notif", func(db *gorm.DB) error {
+	return db.AutoMigrate(&models.Portfolio{}, &models.Holding{}, &models.AvailableFund{}, &models.FundTransaction{}, &models.Setting{})
+})
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	notifTestSuite.Close()
+	os.Exit(code)
+}
+
 func setupNotificationTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
-	}
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminSQLDB, err := adminDB.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	schema := "test_notif_" + uuid.New().String()
-	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		adminSQLDB.Close() //nolint:errcheck // best effort after failure
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after failure
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort after failure
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-
-	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort after failure
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort after failure
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		sqlDB.Close()                                               //nolint:errcheck // test cleanup
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
-		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
-	})
-
-	if err := db.AutoMigrate(&models.Portfolio{}, &models.Holding{}, &models.AvailableFund{}, &models.FundTransaction{}, &models.Setting{}); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return notifTestSuite.DB(t)
 }
 
 func TestParseTargetPcts_DefaultsAndNormalization(t *testing.T) {

@@ -81,9 +81,6 @@ func (failingFXSource) FetchExchangeRate(string) (decimal.Decimal, error) {
 
 func TestNotifier_PerChannelTogglesThresholdsAndSummaryTimestamps(t *testing.T) {
 	db := setupTestDB(t)
-	if err := db.AutoMigrate(&models.AvailableFund{}, &models.FundTransaction{}); err != nil {
-		t.Fatal(err)
-	}
 
 	userID := uuid.New()
 	portfolioID := uuid.New()
@@ -155,9 +152,6 @@ func TestNotifier_PerChannelTogglesThresholdsAndSummaryTimestamps(t *testing.T) 
 
 func TestNotifier_AbortsSummaryOnFXFailure(t *testing.T) {
 	db := setupTestDB(t)
-	if err := db.AutoMigrate(&models.AvailableFund{}, &models.FundTransaction{}); err != nil {
-		t.Fatal(err)
-	}
 
 	userID := uuid.New()
 	portfolioID := uuid.New()
