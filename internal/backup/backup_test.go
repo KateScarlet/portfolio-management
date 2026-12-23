@@ -288,6 +288,94 @@ func TestValidateBackup_RejectsInvalidArchives(t *testing.T) {
 	}
 }
 
+func TestValidateAndRestoreBackup_FallbackAccountHoldingCollision(t *testing.T) {
+	ctx := context.Background()
+	gormDB := setupBackupTestDB(t)
+	userID, _, _ := seedFullUserData(t, gormDB, "fallback_validator")
+
+	valid, err := ExportUserBackup(ctx, gormDB, userID, "fallback_validator", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseHolding := valid.Data.Holdings[0]
+
+	// 1. Replace mode: holding on default account + holding with missing account (same symbol) -> ValidationError
+	replaceCollision := *valid
+	dupSymbol := baseHolding
+	dupSymbol.ID = uuid.New()
+	dupSymbol.AccountID = uuid.New()
+	replaceCollision.Data.Holdings = append(append([]models.Holding(nil), valid.Data.Holdings...), dupSymbol)
+
+	var ve *ValidationError
+	if _, _, err := ValidateBackup(&replaceCollision, RestoreModeReplace); !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError for replace fallback symbol collision, got %v", err)
+	}
+	ve = nil
+	if _, err := RestoreUserBackup(ctx, gormDB, userID, &replaceCollision, RestoreModeReplace, false); !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError from RestoreUserBackup in replace mode, got %v", err)
+	}
+
+	// 2. Replace mode: manual asset (empty symbol) on default account + missing account -> ValidationError
+	manualCollision := *valid
+	m1 := models.Holding{
+		ID:             uuid.New(),
+		PortfolioID:    baseHolding.PortfolioID,
+		AccountID:      valid.Data.Accounts[0].ID,
+		AssetId:        "cash",
+		Symbol:         "",
+		Name:           "定期存款",
+		Currency:       "CNY",
+		Shares:         decimal.Zero,
+		Price:          decimal.Zero,
+		Value:          decimal.NewFromInt(10000),
+		TotalDividends: decimal.Zero,
+	}
+	m2 := m1
+	m2.ID = uuid.New()
+	m2.AccountID = uuid.Nil()
+	manualCollision.Data.Holdings = append(append([]models.Holding(nil), valid.Data.Holdings...), m1, m2)
+
+	ve = nil
+	if _, _, err := ValidateBackup(&manualCollision, RestoreModeReplace); !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError for replace fallback manual asset collision, got %v", err)
+	}
+
+	// 3. Merge mode: two holdings with different missing account IDs (same symbol) -> ValidationError
+	mergeTwoMissing := *valid
+	h1 := baseHolding
+	h1.AccountID = uuid.New()
+	h2 := baseHolding
+	h2.ID = uuid.New()
+	h2.AccountID = uuid.Nil()
+	mergeTwoMissing.Data.Holdings = []models.Holding{h1, h2}
+
+	ve = nil
+	if _, _, err := ValidateBackup(&mergeTwoMissing, RestoreModeMerge); !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError for merge two-missing-account collision, got %v", err)
+	}
+
+	// 4. Merge mode: backup account holding + missing account holding
+	//    - Allowed when target user already has an existing account (mapped to different accounts)
+	//    - Rejected with ValidationError (not DB 500) when target user has 0 existing accounts
+	if _, warnings, err := ValidateBackup(&replaceCollision, RestoreModeMerge); err != nil {
+		t.Fatalf("expected merge ValidateBackup to succeed when one account exists in backup, got %v", err)
+	} else if len(warnings) == 0 {
+		t.Error("expected missing-account warning in merge ValidateBackup")
+	}
+	if _, err := RestoreUserBackup(ctx, gormDB, userID, &replaceCollision, RestoreModeMerge, false); err != nil {
+		t.Fatalf("expected merge RestoreUserBackup to succeed when user has existing default account, got %v", err)
+	}
+
+	emptyUserID := uuid.New()
+	if err := gormDB.Create(&models.User{ID: emptyUserID, Username: "empty_merge_user", Role: "user"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ve = nil
+	if _, err := RestoreUserBackup(ctx, gormDB, emptyUserID, &replaceCollision, RestoreModeMerge, false); !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError for merge fallback collision when user has 0 accounts, got %v", err)
+	}
+}
+
 func TestExportPortfolioCSV_AllKindsAndFormulaProtection(t *testing.T) {
 	ctx := context.Background()
 	gormDB := setupBackupTestDB(t)

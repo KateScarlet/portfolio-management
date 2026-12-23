@@ -72,6 +72,7 @@ func ValidateBackup(file *BackupFile, mode RestoreMode) (BackupCounts, []string,
 	}
 
 	accountIDs := make(map[uuid.UUID]bool, len(d.Accounts))
+	var replaceFallbackAccID uuid.UUID
 	for i, a := range d.Accounts {
 		if a.ID == uuid.Nil() {
 			return BackupCounts{}, nil, validationErr("第 %d 个账户缺少有效 ID", i+1)
@@ -83,6 +84,22 @@ func ValidateBackup(file *BackupFile, mode RestoreMode) (BackupCounts, []string,
 			return BackupCounts{}, nil, validationErr("第 %d 个账户名称不能为空", i+1)
 		}
 		accountIDs[a.ID] = true
+		if mode == RestoreModeReplace && a.IsDefault && replaceFallbackAccID == uuid.Nil() {
+			replaceFallbackAccID = a.ID
+		}
+	}
+	if mode == RestoreModeReplace && replaceFallbackAccID == uuid.Nil() && len(d.Accounts) > 0 {
+		replaceFallbackAccID = d.Accounts[0].ID
+	}
+
+	effectiveAccountKey := func(accID uuid.UUID) string {
+		if accountIDs[accID] {
+			return accID.String()
+		}
+		if mode == RestoreModeReplace && replaceFallbackAccID != uuid.Nil() {
+			return replaceFallbackAccID.String()
+		}
+		return "<fallback>"
 	}
 
 	holdingIDs := make(map[uuid.UUID]bool, len(d.Holdings))
@@ -109,14 +126,15 @@ func ValidateBackup(file *BackupFile, mode RestoreMode) (BackupCounts, []string,
 			warnings = append(warnings, "部分持仓引用的账户不在备份中，恢复时将归入默认账户")
 			missingAccWarned = true
 		}
+		effAccKey := effectiveAccountKey(h.AccountID)
 		if h.Symbol != "" {
-			k := h.PortfolioID.String() + "|" + h.Symbol + "|" + h.AccountID.String()
+			k := h.PortfolioID.String() + "|" + h.Symbol + "|" + effAccKey
 			if symbolKeys[k] {
 				return BackupCounts{}, nil, validationErr("备份中存在重复持仓键: %s", h.Symbol)
 			}
 			symbolKeys[k] = true
 		} else {
-			k := h.PortfolioID.String() + "|" + h.Name + "|" + h.AssetId + "|" + h.AccountID.String()
+			k := h.PortfolioID.String() + "|" + h.Name + "|" + h.AssetId + "|" + effAccKey
 			if manualKeys[k] {
 				return BackupCounts{}, nil, validationErr("备份中存在重复手工资产: %s", h.Name)
 			}
@@ -422,12 +440,28 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 
 		// 3. Holdings
 		newHoldings := make([]models.Holding, 0, len(d.Holdings))
+		resolvedSymbolKeys := make(map[string]bool, len(d.Holdings))
+		resolvedManualKeys := make(map[string]bool, len(d.Holdings))
 		for _, h := range d.Holdings {
 			newID := uuid.New()
 			holdingIDMap[h.ID] = newID
+			pfID := portfolioIDMap[h.PortfolioID]
 			accID := fallbackAccountID
 			if mapped, ok := accountIDMap[h.AccountID]; ok {
 				accID = mapped
+			}
+			if h.Symbol != "" {
+				k := pfID.String() + "|" + h.Symbol + "|" + accID.String()
+				if resolvedSymbolKeys[k] {
+					return validationErr("备份中存在重复持仓键: %s", h.Symbol)
+				}
+				resolvedSymbolKeys[k] = true
+			} else {
+				k := pfID.String() + "|" + h.Name + "|" + h.AssetId + "|" + accID.String()
+				if resolvedManualKeys[k] {
+					return validationErr("备份中存在重复手工资产: %s", h.Name)
+				}
+				resolvedManualKeys[k] = true
 			}
 			currency := strings.TrimSpace(h.Currency)
 			if currency == "" {
@@ -436,7 +470,7 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 			newHoldings = append(newHoldings, models.Holding{
 				ID:             newID,
 				UserID:         userID,
-				PortfolioID:    portfolioIDMap[h.PortfolioID],
+				PortfolioID:    pfID,
 				AccountID:      accID,
 				AssetId:        h.AssetId,
 				Symbol:         h.Symbol,
