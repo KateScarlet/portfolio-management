@@ -204,6 +204,10 @@ func Compute(input ComputeInput) (Result, error) {
 	fullNav[0] = 1.0
 
 	half := decimal.NewFromFloat(0.5)
+	cfIdx := 0
+	for cfIdx < len(sortedCF) && !sortedCF[cfIdx].Timestamp.After(dedup[0].Timestamp) {
+		cfIdx++
+	}
 	for i := 1; i < n; i++ {
 		prev := dedup[i-1]
 		curr := dedup[i]
@@ -212,17 +216,17 @@ func Compute(input ComputeInput) (Result, error) {
 		cfSum := decimal.Zero
 		wcf := decimal.Zero
 		foundCF := false
-		for _, cf := range sortedCF {
-			if cf.Timestamp.After(prev.Timestamp) && !cf.Timestamp.After(curr.Timestamp) {
-				foundCF = true
-				cfSum = cfSum.Add(cf.Amount)
-				w := 0.5
-				if totalSec > 0 {
-					w = curr.Timestamp.Sub(cf.Timestamp).Seconds() / totalSec
-					w = math.Max(0, math.Min(1, w))
-				}
-				wcf = wcf.Add(cf.Amount.Mul(decimal.NewFromFloat(w)))
+		for cfIdx < len(sortedCF) && !sortedCF[cfIdx].Timestamp.After(curr.Timestamp) {
+			cf := sortedCF[cfIdx]
+			cfIdx++
+			foundCF = true
+			cfSum = cfSum.Add(cf.Amount)
+			w := 0.5
+			if totalSec > 0 {
+				w = curr.Timestamp.Sub(cf.Timestamp).Seconds() / totalSec
+				w = math.Max(0, math.Min(1, w))
 			}
+			wcf = wcf.Add(cf.Amount.Mul(decimal.NewFromFloat(w)))
 		}
 
 		if !foundCF && !curr.Principal.Equal(prev.Principal) {
