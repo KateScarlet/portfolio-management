@@ -128,6 +128,19 @@ export async function deleteRecord(pid: string, id: string): Promise<void> {
   })
 }
 
+export async function fetchPortfolioAnalytics(
+  pid: string,
+  options?: { range?: import("./types").AnalyticsRange; currency?: string }
+): Promise<import("./types").PortfolioAnalytics> {
+  const params = new URLSearchParams()
+  if (options?.range) params.set("range", options.range)
+  if (options?.currency) params.set("currency", options.currency)
+  const qs = params.toString()
+  return request<import("./types").PortfolioAnalytics>(
+    `/api/portfolios/${pid}/analytics${qs ? "?" + qs : ""}`
+  )
+}
+
 export async function fetchSettings(pid: string): Promise<Record<string, string>> {
   return request<Record<string, string>>(`/api/portfolios/${pid}/settings`)
 }

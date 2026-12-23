@@ -25,6 +25,7 @@ import Dashboard from "./components/Dashboard"
 import HoldingsManager from "./components/HoldingsManager"
 import RebalancePanel from "./components/RebalancePanel"
 import HistoryPanel from "./components/HistoryPanel"
+import PerformancePanel from "./components/PerformancePanel"
 import SettingsPanel from "./components/SettingsPanel"
 import SetupWizard from "./components/SetupWizard"
 import LoginPage from "./components/LoginPage"
@@ -856,6 +857,13 @@ export default function App() {
             </div>
 
             <div className="flex flex-col gap-6">
+              <PerformancePanel
+                portfolioId={currentPortfolio.id}
+                displayCurrency={settings.displayCurrency}
+                colorScheme={settings.colorScheme}
+                onSaveRecord={saveRecord}
+                refreshToken={`${history.length}:${total.toString()}:${principal.toString()}`}
+              />
               <HoldingsManager
                 portfolioId={currentPortfolio.id}
                 holdings={holdings}

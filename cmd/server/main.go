@@ -159,6 +159,7 @@ func main() {
 	pf.GET("/records", handlers.ListRecords(database))
 	pf.POST("/records", handlers.CreateRecord(database, router))
 	pf.DELETE("/records/:id", handlers.DeleteRecord(database))
+	pf.GET("/analytics", handlers.GetPortfolioAnalytics(database, router))
 
 	pf.GET("/settings", handlers.ListSettings(database))
 	pf.PUT("/settings", handlers.BatchUpdateSettings(database, priceScheduler))

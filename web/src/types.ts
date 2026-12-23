@@ -346,3 +346,49 @@ export interface Dividend {
   createdAt: string
   updatedAt: string
 }
+
+export type AnalyticsRange = "1M" | "3M" | "6M" | "YTD" | "1Y" | "ALL"
+
+export interface AnalyticsSeriesPoint {
+  timestamp: string
+  date: string
+  total: string
+  principal: string
+  profit: string
+  nav: number
+  twr: number
+  drawdown: number
+  assets?: Record<AssetId, string>
+  isLive: boolean
+}
+
+export interface AnalyticsMetrics {
+  currentTotal: string
+  currentPrincipal: string
+  netProfit: string
+  periodProfit: string
+  simpleReturn: number | null
+  twr: number | null
+  annualizedReturn: number | null
+  xirr: number | null
+  maxDrawdown: number | null
+  maxDrawdownPeakDate?: string
+  maxDrawdownTroughDate?: string
+  currentDrawdown: number | null
+  volatility: number | null
+  sharpeRatio: number | null
+  sortinoRatio: number | null
+  calmarRatio: number | null
+  winRate: number | null
+}
+
+export interface PortfolioAnalytics {
+  currency: string
+  range: AnalyticsRange
+  riskFreeRate: number
+  pointCount: number
+  snapshotCount: number
+  spanDays: number
+  series: AnalyticsSeriesPoint[]
+  metrics: AnalyticsMetrics
+}
