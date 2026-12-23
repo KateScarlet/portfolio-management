@@ -57,7 +57,7 @@ func executeNotificationTest(
 		}
 		owned, err := userOwnsPortfolio(db, user.UserID, portfolioID)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "数据库错误"})
+			writeInternalError(c, err)
 			return
 		}
 		if !owned {
@@ -76,7 +76,7 @@ func executeNotificationTest(
 		case "price":
 			var holdings []models.Holding
 			if err := db.Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Limit(5).Find(&holdings).Error; err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "查询持仓失败: " + err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			if len(holdings) == 0 {
@@ -89,7 +89,7 @@ func executeNotificationTest(
 			settings := notifications.LoadPortfolioSettings(db, portfolio.ID)
 			snap, err := notifications.BuildDriftSnapshot(db, router, user.UserID, portfolio.ID, settings, false)
 			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "查询持仓失败: " + err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			if snap.Total.IsZero() {
@@ -106,12 +106,12 @@ func executeNotificationTest(
 			settings := notifications.LoadPortfolioSettings(db, portfolio.ID)
 			holdings, err := gorm.G[models.Holding](db).Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(ctx)
 			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "查询持仓失败: " + err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			data, err := notifications.BuildSummaryData(db, router, user.UserID, portfolio.ID, settings, holdings, time.Now(), false, false)
 			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": "生成摘要失败: " + err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			sendErr = sender.sendSummaryTest(portfolio.Name, data)

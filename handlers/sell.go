@@ -210,18 +210,14 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			return nil
 		})
 		if err != nil {
-			if he, ok := errors.AsType[*httpError](err); ok {
-				c.JSON(he.status, map[string]string{"error": he.msg})
-			} else {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			}
+			writeHTTPError(c, err)
 			return
 		}
 
 		// Reload lots for response
 		lots, err := models.LoadLots(db, holding.ID)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		c.JSON(consts.StatusOK, map[string]any{

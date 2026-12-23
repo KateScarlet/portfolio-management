@@ -96,7 +96,8 @@ func SetupComplete(h *server.Hertz) app.HandlerFunc {
 
 		database, err := db.Init(cfg)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "初始化数据库失败: " + err.Error()})
+			slog.Error("failed to initialize database during setup", "error", err)
+			writeError(c, consts.StatusInternalServerError, "初始化数据库失败，请检查数据库连接配置")
 			return
 		}
 		if sqlDB, dbErr := database.DB(); dbErr == nil {
@@ -117,12 +118,12 @@ func SetupComplete(h *server.Hertz) app.HandlerFunc {
 		if err != nil {
 			cleanupErr := os.Remove(db.ConfigFile())
 			if cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
-				c.JSON(consts.StatusInternalServerError, map[string]string{
-					"error": "初始化失败，且无法清理未完成的配置: " + cleanupErr.Error(),
-				})
+				slog.Error("setup failed and config cleanup failed", "error", err, "cleanupError", cleanupErr)
+				writeError(c, consts.StatusInternalServerError, "初始化失败，且无法清理未完成的配置")
 				return
 			}
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "完成初始化失败: " + err.Error()})
+			slog.Error("failed to complete setup", "error", err)
+			writeError(c, consts.StatusInternalServerError, "完成初始化失败")
 			return
 		}
 

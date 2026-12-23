@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"log/slog"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
@@ -35,8 +34,7 @@ func GetPrice(router *marketsource.Router) app.HandlerFunc {
 
 		result, err := router.FetchQuote(userID, symbol, market)
 		if err != nil {
-			slog.Error("failed to fetch quote", "symbol", symbol, "market", market, "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 

@@ -31,7 +31,7 @@ func ListSettings(db *gorm.DB) app.HandlerFunc {
 
 		settings, err := gorm.G[models.Setting](db).Where("portfolio_id = ?", portfolioID).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		result := make(map[string]string)
@@ -81,7 +81,7 @@ func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 
 		err := upsertSetting(db, ctx, key, body.Value, user.UserID, portfolioID)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -118,7 +118,7 @@ func GetAvailableFunds(db *gorm.DB) app.HandlerFunc {
 
 		funds, err := gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -193,7 +193,7 @@ func BatchUpdateSettings(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFu
 			return nil
 		})
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 

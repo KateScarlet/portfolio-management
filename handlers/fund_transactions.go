@@ -100,7 +100,7 @@ func GetFundPrincipal(db *gorm.DB) app.HandlerFunc {
 			ORDER BY currency ASC
 		`, portfolioID).Scan(&rows).Error
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -136,7 +136,7 @@ func ListFundTransactions(db *gorm.DB) app.HandlerFunc {
 
 		var totalCount int64
 		if err := query.Session(&gorm.Session{}).Count(&totalCount).Error; err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
@@ -151,7 +151,7 @@ func ListFundTransactions(db *gorm.DB) app.HandlerFunc {
 
 		var transactions []models.FundTransaction
 		if err := findQuery.Find(&transactions).Error; err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		if transactions == nil {

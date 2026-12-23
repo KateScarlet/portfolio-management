@@ -25,7 +25,7 @@ func ListPortfolios(db *gorm.DB) app.HandlerFunc {
 
 		portfolios, err := gorm.G[models.Portfolio](db).Where("user_id = ?", user.UserID).Order("is_default DESC, created_at ASC").Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		c.JSON(consts.StatusOK, portfolios)
@@ -64,7 +64,7 @@ func CreatePortfolio(db *gorm.DB) app.HandlerFunc {
 		}
 
 		if err := gorm.G[models.Portfolio](db).Create(ctx, &portfolio); err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -119,7 +119,7 @@ func UpdatePortfolio(db *gorm.DB) app.HandlerFunc {
 			Where("user_id = ? AND id = ?", user.UserID, id).
 			Updates(updates)
 		if res.Error != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": res.Error.Error()})
+			writeInternalError(c, res.Error)
 			return
 		}
 		if res.RowsAffected == 0 {
@@ -153,7 +153,7 @@ func DeletePortfolio(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.
 
 		var count int64
 		if err := db.WithContext(ctx).Model(&models.Portfolio{}).Where("user_id = ?", user.UserID).Count(&count).Error; err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		if count <= 1 {
@@ -189,7 +189,7 @@ func DeletePortfolio(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.
 			return nil
 		})
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 

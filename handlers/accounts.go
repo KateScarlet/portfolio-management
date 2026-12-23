@@ -27,7 +27,7 @@ func ListAccounts(db *gorm.DB) app.HandlerFunc {
 
 		accounts, err := gorm.G[models.Account](db).Where("user_id = ?", user.UserID).Order("is_default DESC, created_at ASC").Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		c.JSON(consts.StatusOK, accounts)
@@ -67,7 +67,7 @@ func CreateAccount(db *gorm.DB) app.HandlerFunc {
 		}
 
 		if err := gorm.G[models.Account](db).Create(ctx, &account); err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -126,7 +126,7 @@ func UpdateAccount(db *gorm.DB) app.HandlerFunc {
 			Where("user_id = ? AND id = ?", user.UserID, id).
 			Updates(updates)
 		if res.Error != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": res.Error.Error()})
+			writeInternalError(c, res.Error)
 			return
 		}
 		if res.RowsAffected == 0 {
@@ -238,11 +238,7 @@ func DeleteAccount(db *gorm.DB) app.HandlerFunc {
 			return nil
 		})
 		if err != nil {
-			if he, ok := errors.AsType[*httpError](err); ok {
-				c.JSON(he.status, map[string]string{"error": he.msg})
-			} else {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
-			}
+			writeHTTPError(c, err)
 			return
 		}
 
@@ -269,7 +265,7 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 		// Load all accounts for name lookup
 		accounts, err := gorm.G[models.Account](db).Where("user_id = ?", user.UserID).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		accountNameMap := make(map[uuid.UUID]string, len(accounts))
@@ -280,7 +276,7 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 		// Load all holdings across all portfolios
 		holdings, err := gorm.G[models.Holding](db).Where("user_id = ?", user.UserID).Order("asset_id").Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -291,7 +287,7 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 		}
 		lotsMap, err := models.LoadLotsByHoldingIDs(db.WithContext(ctx), holdingIDs)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -310,7 +306,7 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 		// Currency conversion
 		if displayCurrency := c.Query("currency"); displayCurrency != "" {
 			if err := convertHoldingsCurrency(holdings, lotsMap, displayCurrency, router, user.UserID); err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 		}
@@ -350,7 +346,7 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 
 		holdings, err := gorm.G[models.Holding](db).Where("user_id = ? AND account_id = ?", user.UserID, accountID).Order("asset_id").Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -361,13 +357,13 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 		}
 		lotsMap, err := models.LoadLotsByHoldingIDs(db.WithContext(ctx), holdingIDs)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
 		if displayCurrency := c.Query("currency"); displayCurrency != "" {
 			if err := convertHoldingsCurrency(holdings, lotsMap, displayCurrency, router, user.UserID); err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 		}

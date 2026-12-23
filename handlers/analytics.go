@@ -37,26 +37,26 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 
 		records, err := gorm.G[models.PortfolioRecord](db).Where("portfolio_id = ?", portfolioID).Order("timestamp ASC").Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
 		txs, err := gorm.G[models.FundTransaction](db).Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}).
 			Order("created_at ASC").Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
 		holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", portfolioID).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
 		funds, err := gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -67,7 +67,7 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			r := &records[i]
 			rate, err := conv.Rate(r.Currency)
 			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			assets := make(map[string]decimal.Decimal, len(r.Assets))
@@ -89,7 +89,7 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			tx := &txs[i]
 			amt, err := conv.Convert(tx.Amount, tx.Currency)
 			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			if tx.Type == "transfer_out" {
@@ -116,7 +116,7 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			}
 			val, err := conv.Convert(h.Value, h.Currency)
 			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			liveAssets[h.AssetId] = liveAssets[h.AssetId].Add(val)
@@ -127,7 +127,7 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			f := &funds[i]
 			amt, err := conv.Convert(f.Amount, f.Currency)
 			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			liveTotal = liveTotal.Add(amt)
@@ -157,7 +157,7 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 range 参数"})
 				return
 			}
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 

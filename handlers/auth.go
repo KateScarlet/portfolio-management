@@ -194,7 +194,7 @@ func ListUsers(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		users, err := gorm.G[models.User](db).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -269,7 +269,7 @@ func DeleteUser(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.Handl
 			if errors.Is(err, ErrUserNotFound) {
 				c.JSON(consts.StatusNotFound, map[string]string{"error": "用户不存在"})
 			} else {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 			}
 			return
 		}

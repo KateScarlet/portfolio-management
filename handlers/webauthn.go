@@ -531,7 +531,7 @@ func WebAuthnDeleteCredential(gormDB *gorm.DB) app.HandlerFunc {
 		}
 		result := gormDB.Where("id = ? AND user_id = ?", credID, claims.UserID).Delete(&models.WebAuthnCredential{})
 		if result.Error != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
+			writeInternalError(c, result.Error)
 			return
 		}
 		if result.RowsAffected == 0 {

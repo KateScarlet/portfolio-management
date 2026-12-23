@@ -28,13 +28,13 @@ func ExportBackup(db *gorm.DB) app.HandlerFunc {
 		includeSecrets := c.Query("includeSecrets") == "true"
 		archive, err := backup.ExportUserBackup(ctx, db, user.UserID, user.Username, includeSecrets)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
 		payload, err := json.Marshal(archive)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -75,7 +75,7 @@ func RestoreBackup(db *gorm.DB, router *marketsource.Router, s *scheduler.PriceS
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": ve.Message})
 				return
 			}
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -117,7 +117,7 @@ func ExportPortfolioCSV(db *gorm.DB) app.HandlerFunc {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": ve.Message})
 				return
 			}
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -179,7 +179,7 @@ func ImportHoldingsCSV(db *gorm.DB) app.HandlerFunc {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": ve.Message})
 				return
 			}
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 

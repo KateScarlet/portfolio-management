@@ -30,7 +30,7 @@ func ListRecords(db *gorm.DB) app.HandlerFunc {
 
 		var totalCount int64
 		if err := db.WithContext(ctx).Model(&models.PortfolioRecord{}).Where("portfolio_id = ?", portfolioID).Count(&totalCount).Error; err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
@@ -45,7 +45,7 @@ func ListRecords(db *gorm.DB) app.HandlerFunc {
 
 		var records []models.PortfolioRecord
 		if err := query.Find(&records).Error; err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		if records == nil {
@@ -78,7 +78,7 @@ func CreateRecord(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -117,7 +117,7 @@ func DeleteRecord(db *gorm.DB) app.HandlerFunc {
 		}
 		rows, err := gorm.G[models.PortfolioRecord](db).Where("portfolio_id = ? AND id = ?", portfolioID, id).Delete(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		if rows == 0 {

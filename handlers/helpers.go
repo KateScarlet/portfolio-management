@@ -15,7 +15,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const maxPageLimit = 500
+const (
+	maxPageLimit           = 500
+	internalServerErrorMsg = "服务器内部错误"
+)
 
 type httpError struct {
 	status int
@@ -24,12 +27,24 @@ type httpError struct {
 
 func (e *httpError) Error() string { return e.msg }
 
+func writeError(c *app.RequestContext, status int, msg string) {
+	c.JSON(status, map[string]string{"error": msg})
+}
+
+func writeInternalError(c *app.RequestContext, err error) {
+	slog.Error("internal server error", "method", string(c.Method()), "path", string(c.Path()), "error", err)
+	writeError(c, consts.StatusInternalServerError, internalServerErrorMsg)
+}
+
 func writeHTTPError(c *app.RequestContext, err error) {
 	if he, ok := errors.AsType[*httpError](err); ok {
-		c.JSON(he.status, map[string]string{"error": he.msg})
+		if he.status >= consts.StatusInternalServerError {
+			slog.Error("internal http error", "method", string(c.Method()), "path", string(c.Path()), "status", he.status, "error", he.msg)
+		}
+		writeError(c, he.status, he.msg)
 		return
 	}
-	c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+	writeInternalError(c, err)
 }
 
 func userOwnsPortfolio(db *gorm.DB, userID, portfolioID uuid.UUID) (bool, error) {

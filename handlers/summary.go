@@ -39,7 +39,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 
 		portfolios, err := gorm.G[models.Portfolio](db).Where("user_id = ?", user.UserID).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -64,7 +64,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 
 		allHoldings, err := gorm.G[models.Holding](db).Where("portfolio_id IN ?", portfolioIDs).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		holdingsByPortfolio := make(map[uuid.UUID][]models.Holding, len(portfolios))
@@ -75,7 +75,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 
 		allFunds, err := gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id IN ?", user.UserID, portfolioIDs).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		fundsByPortfolio := make(map[uuid.UUID][]models.AvailableFund, len(portfolios))
@@ -86,7 +86,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 
 		allTxs, err := gorm.G[models.FundTransaction](db).Where("portfolio_id IN ? AND type IN ?", portfolioIDs, []string{"transfer_in", "transfer_out"}).Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 		principalByPortfolioCurrency := make(map[uuid.UUID]map[string]decimal.Decimal, len(portfolios))
@@ -112,7 +112,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			for _, h := range holdingsByPortfolio[p.ID] {
 				val, err := conv.Convert(h.Value, h.Currency)
 				if err != nil {
-					c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(c, err)
 					return
 				}
 				assets[h.AssetId] = assets[h.AssetId].Add(val)
@@ -123,7 +123,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			for _, f := range fundsByPortfolio[p.ID] {
 				amt, err := conv.Convert(f.Amount, f.Currency)
 				if err != nil {
-					c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(c, err)
 					return
 				}
 				fundsTotal = fundsTotal.Add(amt)
@@ -133,7 +133,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			for currency, amount := range principalByPortfolioCurrency[p.ID] {
 				amt, err := conv.Convert(amount, currency)
 				if err != nil {
-					c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(c, err)
 					return
 				}
 				principal = principal.Add(amt)

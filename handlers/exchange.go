@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"log/slog"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
@@ -27,8 +26,7 @@ func GetExchange(router *marketsource.Router) app.HandlerFunc {
 
 		rate, err := router.ExchangeRate(userID, pair)
 		if err != nil {
-			slog.Error("failed to fetch exchange rate", "pair", pair, "error", err)
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 

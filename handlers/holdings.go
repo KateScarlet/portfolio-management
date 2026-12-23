@@ -77,7 +77,7 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 
 		holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", portfolioID).Order("asset_id, id").Find(ctx)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
@@ -88,13 +88,13 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 		}
 		lotsMap, err := models.LoadLotsByHoldingIDs(db.WithContext(ctx), holdingIDs)
 		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(c, err)
 			return
 		}
 
 		if displayCurrency := c.Query("currency"); displayCurrency != "" {
 			if err := convertHoldingsCurrency(holdings, lotsMap, displayCurrency, router, user.UserID); err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 		}
@@ -104,7 +104,7 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			// Load accounts for name lookup
 			accounts, err := gorm.G[models.Account](db).Where("user_id = ?", user.UserID).Find(ctx)
 			if err != nil {
-				c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(c, err)
 				return
 			}
 			accountNameMap := make(map[uuid.UUID]string, len(accounts))
