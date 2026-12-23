@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -12,6 +13,7 @@ import (
 	"portfolio-management/internal/testdb"
 	"portfolio-management/models"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -205,4 +207,81 @@ func TestPriceScheduler_StopPortfolioAndStopUser(t *testing.T) {
 		t.Fatalf("expected userA states removed and userB kept, p2=%v p3=%v", p2After, p3After)
 	}
 	s.StopUser(userB)
+}
+
+type countingQuoteSource struct {
+	prices map[string]decimal.Decimal
+	calls  atomic.Int32
+}
+
+func (c *countingQuoteSource) Name() string               { return "eastmoney" }
+func (c *countingQuoteSource) SupportedMarkets() []string { return []string{"US"} }
+func (c *countingQuoteSource) FetchQuote(symbol, market string) (*marketsource.Quote, error) {
+	c.calls.Add(1)
+	price, ok := c.prices[symbol]
+	if !ok {
+		return nil, fmt.Errorf("unknown symbol %s", symbol)
+	}
+	return &marketsource.Quote{Symbol: symbol, Price: price, Currency: "USD"}, nil
+}
+func (c *countingQuoteSource) FetchExchangeRate(string) (decimal.Decimal, error) {
+	return decimal.Zero, marketsource.ErrNotSupported
+}
+
+func TestPriceScheduler_SyncDeduplicatesTargetsAndBatchUpdates(t *testing.T) {
+	db := setupTestDB(t)
+	src := &countingQuoteSource{
+		prices: map[string]decimal.Decimal{
+			"AAPL": decimal.RequireFromString("200.5"),
+			"MSFT": decimal.RequireFromString("400"),
+		},
+	}
+	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"eastmoney": src})
+	t.Cleanup(router.Close)
+
+	s := New(db, router)
+	s.Stop()
+
+	userID := uuid.New()
+	portfolioID := uuid.New()
+	acc1 := uuid.New()
+	acc2 := uuid.New()
+
+	h1 := models.Holding{ID: uuid.New(), UserID: userID, PortfolioID: portfolioID, AccountID: acc1, AssetId: "stocks", Symbol: "AAPL", Name: "Apple", Market: "US", Currency: "USD", Shares: decimal.NewFromInt(10)}
+	h2 := models.Holding{ID: uuid.New(), UserID: userID, PortfolioID: portfolioID, AccountID: acc2, AssetId: "stocks", Symbol: "AAPL", Name: "Apple", Market: "US", Currency: "USD", Shares: decimal.NewFromInt(20)}
+	h3 := models.Holding{ID: uuid.New(), UserID: userID, PortfolioID: portfolioID, AccountID: acc1, AssetId: "stocks", Symbol: "MSFT", Name: "Microsoft", Market: "US", Currency: "USD", Shares: decimal.NewFromInt(5)}
+	for _, h := range []models.Holding{h1, h2, h3} {
+		if err := db.Create(&h).Error; err != nil {
+			t.Fatalf("create holding: %v", err)
+		}
+	}
+
+	status, ok := s.TriggerSyncForPortfolioSync(userID, portfolioID)
+	if !ok {
+		t.Fatal("expected sync to run")
+	}
+	if status.LastSyncErr != "" {
+		t.Fatalf("unexpected sync error: %s", status.LastSyncErr)
+	}
+	if got := src.calls.Load(); got != 2 {
+		t.Fatalf("expected 2 deduplicated quote fetches (AAPL + MSFT), got %d", got)
+	}
+
+	var updated []models.Holding
+	if err := db.Where("portfolio_id = ?", portfolioID).Find(&updated).Error; err != nil {
+		t.Fatalf("query updated holdings: %v", err)
+	}
+	byID := make(map[uuid.UUID]models.Holding, len(updated))
+	for _, h := range updated {
+		byID[h.ID] = h
+	}
+	if !byID[h1.ID].Price.Equal(decimal.RequireFromString("200.5")) || !byID[h1.ID].Value.Equal(decimal.RequireFromString("2005")) {
+		t.Fatalf("unexpected h1 after batch update: price=%s value=%s", byID[h1.ID].Price, byID[h1.ID].Value)
+	}
+	if !byID[h2.ID].Price.Equal(decimal.RequireFromString("200.5")) || !byID[h2.ID].Value.Equal(decimal.RequireFromString("4010")) {
+		t.Fatalf("unexpected h2 after batch update: price=%s value=%s", byID[h2.ID].Price, byID[h2.ID].Value)
+	}
+	if !byID[h3.ID].Price.Equal(decimal.NewFromInt(400)) || !byID[h3.ID].Value.Equal(decimal.NewFromInt(2000)) {
+		t.Fatalf("unexpected h3 after batch update: price=%s value=%s", byID[h3.ID].Price, byID[h3.ID].Value)
+	}
 }

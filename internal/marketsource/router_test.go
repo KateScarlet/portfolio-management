@@ -2,6 +2,7 @@ package marketsource
 
 import (
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -416,4 +417,60 @@ func TestRouter_GetUserConfigReturnsDefaultsAndCloseIsIdempotent(t *testing.T) {
 
 	r.Close()
 	r.Close()
+}
+
+type slowSource struct {
+	name          string
+	markets       []string
+	delay         time.Duration
+	quoteCalls    atomic.Int32
+	exchangeCalls atomic.Int32
+}
+
+func (s *slowSource) Name() string               { return s.name }
+func (s *slowSource) SupportedMarkets() []string { return s.markets }
+func (s *slowSource) FetchQuote(symbol, market string) (*Quote, error) {
+	s.quoteCalls.Add(1)
+	time.Sleep(s.delay)
+	return &Quote{Symbol: symbol, Price: decimal.NewFromInt(123), Currency: "USD"}, nil
+}
+func (s *slowSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
+	s.exchangeCalls.Add(1)
+	time.Sleep(s.delay)
+	return decimal.RequireFromString("7.25"), nil
+}
+
+func TestRouter_SingleflightDeduplicatesConcurrentRequests(t *testing.T) {
+	src := &slowSource{name: "eastmoney", markets: []string{"US", "EXCHANGE"}, delay: 40 * time.Millisecond}
+	r := NewRouter(nil, map[string]MarketSource{"eastmoney": src, "sina": src})
+	t.Cleanup(r.Close)
+	userID := uuid.New()
+
+	const workers = 16
+	var wg sync.WaitGroup
+	wg.Add(workers * 2)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			q, err := r.FetchQuote(userID, "AAPL", "US")
+			if err != nil || !q.Price.Equal(decimal.NewFromInt(123)) {
+				t.Errorf("unexpected quote result: q=%v err=%v", q, err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			rate, err := r.ExchangeRate(userID, "USDCNY")
+			if err != nil || !rate.Equal(decimal.RequireFromString("7.25")) {
+				t.Errorf("unexpected rate result: rate=%s err=%v", rate, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := src.quoteCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 upstream quote call under concurrent load, got %d", got)
+	}
+	if got := src.exchangeCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 upstream exchange rate call under concurrent load, got %d", got)
+	}
 }

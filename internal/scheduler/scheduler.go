@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"uuid"
@@ -299,10 +300,21 @@ func (s *PriceScheduler) isStopped() bool {
 	return s.stopped
 }
 
+type quoteKey struct {
+	symbol string
+	market string
+}
+
 type syncResult struct {
+	key      quoteKey
+	holdings []*models.Holding
+	result   *marketsource.Quote
+	err      error
+}
+
+type holdingPriceUpdate struct {
 	holding *models.Holding
-	result  *marketsource.Quote
-	err     error
+	price   decimal.Decimal
 }
 
 const (
@@ -368,22 +380,35 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 	syncedPrices := make(map[string]decimal.Decimal)
 	holdingUpdates := make([]HoldingUpdate, 0, len(holdings))
 
+	// Deduplicate quote fetches by (symbol, market) across accounts in the same portfolio.
+	grouped := make(map[quoteKey][]*models.Holding, len(holdings))
+	uniqueKeys := make([]quoteKey, 0, len(holdings))
+	for i := range holdings {
+		k := quoteKey{symbol: holdings[i].Symbol, market: holdings[i].Market}
+		if _, exists := grouped[k]; !exists {
+			uniqueKeys = append(uniqueKeys, k)
+		}
+		grouped[k] = append(grouped[k], &holdings[i])
+	}
+
 	sem := make(chan struct{}, maxConcurrentFetch)
-	results := make(chan syncResult, len(holdings))
+	results := make(chan syncResult, len(uniqueKeys))
 
 	var wg sync.WaitGroup
-	for i := range holdings {
+	for i, k := range uniqueKeys {
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(h *models.Holding) {
+		go func(key quoteKey, hs []*models.Holding) {
 			defer func() {
 				<-sem
 				wg.Done()
 			}()
-			result, err := s.router.FetchQuote(userID, h.Symbol, h.Market)
-			results <- syncResult{holding: h, result: result, err: err}
-		}(&holdings[i])
-		time.Sleep(fetchRateLimit)
+			result, err := s.router.FetchQuote(userID, key.symbol, key.market)
+			results <- syncResult{key: key, holdings: hs, result: result, err: err}
+		}(k, grouped[k])
+		if i < len(uniqueKeys)-1 {
+			time.Sleep(fetchRateLimit)
+		}
 	}
 
 	go func() {
@@ -391,34 +416,40 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 		close(results)
 	}()
 
+	pendingUpdates := make([]holdingPriceUpdate, 0, len(holdings))
 	for r := range results {
 		if r.err != nil {
-			slog.Error("failed to fetch price", "userId", userID.String(), "portfolioId", portfolioID.String(), "name", r.holding.Name, "symbol", r.holding.Symbol, "error", r.err)
-			failed++
+			slog.Error("failed to fetch price", "userId", userID.String(), "portfolioId", portfolioID.String(), "symbol", r.key.symbol, "market", r.key.market, "affectedHoldings", len(r.holdings), "error", r.err)
+			failed += len(r.holdings)
 			continue
 		}
-
-		updates := map[string]any{
-			"price": r.result.Price,
-			"value": gorm.Expr("shares * ?", r.result.Price),
+		for _, h := range r.holdings {
+			pendingUpdates = append(pendingUpdates, holdingPriceUpdate{
+				holding: h,
+				price:   r.result.Price,
+			})
 		}
-		if err := s.db.Model(&models.Holding{}).Where("id = ? AND portfolio_id = ?", r.holding.ID, portfolioID).Updates(updates).Error; err != nil {
-			slog.Error("failed to update holding", "userId", userID.String(), "portfolioId", portfolioID.String(), "id", r.holding.ID, "error", err)
-			failed++
-			continue
-		}
+	}
 
-		synced++
-		syncedPrices[r.holding.Symbol] = r.result.Price
-		holdingUpdates = append(holdingUpdates, HoldingUpdate{
-			HoldingID: r.holding.ID.String(),
-			Symbol:    r.holding.Symbol,
-			Market:    r.holding.Market,
-			Currency:  r.holding.Currency,
-			Price:     r.result.Price.String(),
-			Value:     r.holding.Shares.Mul(r.result.Price).String(),
-		})
-		slog.Info("synced holding", "userId", userID.String(), "portfolioId", portfolioID.String(), "name", r.holding.Name, "symbol", r.holding.Symbol, "price", r.result.Price)
+	if len(pendingUpdates) > 0 {
+		if err := s.batchUpdateHoldingPrices(portfolioID, pendingUpdates); err != nil {
+			slog.Error("failed to batch update holdings", "userId", userID.String(), "portfolioId", portfolioID.String(), "count", len(pendingUpdates), "error", err)
+			failed += len(pendingUpdates)
+		} else {
+			for _, u := range pendingUpdates {
+				synced++
+				syncedPrices[u.holding.Symbol] = u.price
+				holdingUpdates = append(holdingUpdates, HoldingUpdate{
+					HoldingID: u.holding.ID.String(),
+					Symbol:    u.holding.Symbol,
+					Market:    u.holding.Market,
+					Currency:  u.holding.Currency,
+					Price:     u.price.String(),
+					Value:     u.holding.Shares.Mul(u.price).String(),
+				})
+				slog.Debug("synced holding", "userId", userID.String(), "portfolioId", portfolioID.String(), "name", u.holding.Name, "symbol", u.holding.Symbol, "price", u.price)
+			}
+		}
 	}
 
 	state.mu.Lock()
@@ -558,4 +589,23 @@ func (s *PriceScheduler) publishEvent(userID, portfolioID uuid.UUID, eventType s
 		Data:        data,
 		Timestamp:   s.now(),
 	})
+}
+
+func (s *PriceScheduler) batchUpdateHoldingPrices(portfolioID uuid.UUID, updates []holdingPriceUpdate) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("UPDATE holdings AS h SET price = v.price, value = h.shares * v.price FROM (VALUES ")
+	args := make([]any, 0, len(updates)*2+1)
+	for i, u := range updates {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString("(CAST(? AS uuid), CAST(? AS numeric))")
+		args = append(args, u.holding.ID, u.price)
+	}
+	b.WriteString(") AS v(id, price) WHERE h.id = v.id AND h.portfolio_id = ?")
+	args = append(args, portfolioID)
+	return s.db.Exec(b.String(), args...).Error
 }

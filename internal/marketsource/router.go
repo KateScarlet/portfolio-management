@@ -12,6 +12,7 @@ import (
 
 	"github.com/jellydator/ttlcache/v3"
 	"github.com/shopspring/decimal"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
@@ -20,13 +21,15 @@ type userConfigEntry struct {
 }
 
 type Router struct {
-	db         *gorm.DB
-	sources    map[string]MarketSource
-	defaults   map[string][]string
-	quoteCache *ttlcache.Cache[string, *Quote]
-	rateCache  *ttlcache.Cache[string, decimal.Decimal]
-	userCache  *ttlcache.Cache[string, *userConfigEntry]
-	cacheTTL   time.Duration
+	db          *gorm.DB
+	sources     map[string]MarketSource
+	defaults    map[string][]string
+	quoteCache  *ttlcache.Cache[string, *Quote]
+	rateCache   *ttlcache.Cache[string, decimal.Decimal]
+	userCache   *ttlcache.Cache[string, *userConfigEntry]
+	quoteFlight singleflight.Group
+	rateFlight  singleflight.Group
+	cacheTTL    time.Duration
 }
 
 func NewRouter(db *gorm.DB, sources map[string]MarketSource) *Router {
@@ -58,86 +61,105 @@ func (r *Router) FetchQuote(userID uuid.UUID, symbol, market string) (*Quote, er
 	cacheKey := userID.String() + ":" + symbol + ":" + market
 	if item := r.quoteCache.Get(cacheKey); item != nil {
 		q := item.Value()
-		slog.Info("price fetched from cache", "source", "cache", "symbol", symbol, "market", market)
+		slog.Debug("price fetched from cache", "source", "cache", "symbol", symbol, "market", market)
 		return q, nil
 	}
 
-	sources := r.resolveSources(userID, market)
+	val, err, _ := r.quoteFlight.Do(cacheKey, func() (any, error) {
+		if item := r.quoteCache.Get(cacheKey); item != nil {
+			return item.Value(), nil
+		}
 
-	slog.Info("fetching quote", "userId", userID, "symbol", symbol, "market", market, "sources", sources)
+		sources := r.resolveSources(userID, market)
+		slog.Info("fetching quote", "userId", userID, "symbol", symbol, "market", market, "sources", sources)
 
-	var lastErr error
-	for _, name := range sources {
-		src, ok := r.sources[name]
-		if !ok {
-			continue
+		var lastErr error
+		for _, name := range sources {
+			src, ok := r.sources[name]
+			if !ok {
+				continue
+			}
+			q, err := src.FetchQuote(symbol, market)
+			if err != nil {
+				slog.Warn("source fetch failed, trying next",
+					"source", name, "symbol", symbol, "market", market, "error", err)
+				lastErr = err
+				continue
+			}
+			if q == nil || !q.Price.IsPositive() {
+				err := fmt.Errorf("invalid non-positive price for %s", symbol)
+				slog.Warn("source returned invalid quote, trying next",
+					"source", name, "symbol", symbol, "market", market, "error", err)
+				lastErr = err
+				continue
+			}
+			slog.Info("price fetched", "source", name, "symbol", symbol, "market", market)
+			r.quoteCache.Set(cacheKey, q, r.cacheTTL)
+			return q, nil
 		}
-		q, err := src.FetchQuote(symbol, market)
-		if err != nil {
-			slog.Warn("source fetch failed, trying next",
-				"source", name, "symbol", symbol, "market", market, "error", err)
-			lastErr = err
-			continue
+
+		if lastErr != nil {
+			return nil, lastErr
 		}
-		if q == nil || !q.Price.IsPositive() {
-			err := fmt.Errorf("invalid non-positive price for %s", symbol)
-			slog.Warn("source returned invalid quote, trying next",
-				"source", name, "symbol", symbol, "market", market, "error", err)
-			lastErr = err
-			continue
-		}
-		slog.Info("price fetched", "source", name, "symbol", symbol, "market", market)
-		r.quoteCache.Set(cacheKey, q, r.cacheTTL)
-		return q, nil
+		return nil, fmt.Errorf("no source available for market %s", market)
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	if lastErr != nil {
-		return nil, lastErr
-	}
-	return nil, fmt.Errorf("no source available for market %s", market)
+	return val.(*Quote), nil
 }
 
 func (r *Router) ExchangeRate(userID uuid.UUID, pair string) (decimal.Decimal, error) {
 	cacheKey := userID.String() + ":" + pair
 	if item := r.rateCache.Get(cacheKey); item != nil {
-		slog.Info("exchange rate fetched from cache", "source", "cache", "pair", pair)
+		slog.Debug("exchange rate fetched from cache", "source", "cache", "pair", pair)
 		return item.Value(), nil
 	}
 
-	sources := r.resolveSources(userID, "EXCHANGE")
-
-	var lastErr error
-	for _, name := range sources {
-		src, ok := r.sources[name]
-		if !ok {
-			continue
+	val, err, _ := r.rateFlight.Do(cacheKey, func() (any, error) {
+		if item := r.rateCache.Get(cacheKey); item != nil {
+			return item.Value(), nil
 		}
-		rate, err := src.FetchExchangeRate(pair)
-		if err != nil {
-			if errors.Is(err, ErrNotSupported) {
+
+		sources := r.resolveSources(userID, "EXCHANGE")
+
+		var lastErr error
+		for _, name := range sources {
+			src, ok := r.sources[name]
+			if !ok {
 				continue
 			}
-			slog.Warn("exchange rate fetch failed, trying next",
-				"source", name, "pair", pair, "error", err)
-			lastErr = err
-			continue
+			rate, err := src.FetchExchangeRate(pair)
+			if err != nil {
+				if errors.Is(err, ErrNotSupported) {
+					continue
+				}
+				slog.Warn("exchange rate fetch failed, trying next",
+					"source", name, "pair", pair, "error", err)
+				lastErr = err
+				continue
+			}
+			if !rate.IsPositive() {
+				err := fmt.Errorf("invalid non-positive exchange rate for %s", pair)
+				slog.Warn("source returned invalid exchange rate, trying next",
+					"source", name, "pair", pair, "error", err)
+				lastErr = err
+				continue
+			}
+			slog.Info("exchange rate fetched", "source", name, "pair", pair)
+			r.rateCache.Set(cacheKey, rate, r.cacheTTL)
+			return rate, nil
 		}
-		if !rate.IsPositive() {
-			err := fmt.Errorf("invalid non-positive exchange rate for %s", pair)
-			slog.Warn("source returned invalid exchange rate, trying next",
-				"source", name, "pair", pair, "error", err)
-			lastErr = err
-			continue
-		}
-		slog.Info("exchange rate fetched", "source", name, "pair", pair)
-		r.rateCache.Set(cacheKey, rate, r.cacheTTL)
-		return rate, nil
-	}
 
-	if lastErr != nil {
-		return decimal.Zero, lastErr
+		if lastErr != nil {
+			return decimal.Zero, lastErr
+		}
+		return decimal.Zero, fmt.Errorf("no source available for exchange rate %s", pair)
+	})
+	if err != nil {
+		return decimal.Zero, err
 	}
-	return decimal.Zero, fmt.Errorf("no source available for exchange rate %s", pair)
+	return val.(decimal.Decimal), nil
 }
 
 func (r *Router) ClearAllCaches() {
