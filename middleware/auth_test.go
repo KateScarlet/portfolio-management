@@ -50,7 +50,7 @@ func TestAuthRequired_ValidToken(t *testing.T) {
 	token := makeToken(uuid.MustParse("00000000-0000-0000-0000-000000000001"), "alice", "user", false)
 	c.Request.Header.Set("Authorization", "Bearer "+token)
 
-	handler := AuthRequired()
+	handler := AuthRequired(nil)
 	handler(context.Background(), c)
 
 	if c.Response.StatusCode() != http.StatusOK {
@@ -78,7 +78,7 @@ func TestAuthRequired_ValidToken(t *testing.T) {
 func TestAuthRequired_NoToken(t *testing.T) {
 	c := newRequestContext()
 
-	handler := AuthRequired()
+	handler := AuthRequired(nil)
 	handler(context.Background(), c)
 
 	if c.Response.StatusCode() != http.StatusUnauthorized {
@@ -90,7 +90,7 @@ func TestAuthRequired_InvalidToken(t *testing.T) {
 	c := newRequestContext()
 	c.Request.Header.Set("Authorization", "Bearer invalid.jwt.token")
 
-	handler := AuthRequired()
+	handler := AuthRequired(nil)
 	handler(context.Background(), c)
 
 	if c.Response.StatusCode() != http.StatusUnauthorized {
@@ -103,7 +103,7 @@ func TestAuthRequired_ExpiredToken(t *testing.T) {
 	token := makeToken(uuid.MustParse("00000000-0000-0000-0000-000000000001"), "alice", "user", true)
 	c.Request.Header.Set("Authorization", "Bearer "+token)
 
-	handler := AuthRequired()
+	handler := AuthRequired(nil)
 	handler(context.Background(), c)
 
 	if c.Response.StatusCode() != http.StatusUnauthorized {
@@ -124,7 +124,7 @@ func TestAuthRequired_WrongSecret(t *testing.T) {
 	s, _ := token.SignedString([]byte("wrong-secret"))
 	c.Request.Header.Set("Authorization", "Bearer "+s)
 
-	handler := AuthRequired()
+	handler := AuthRequired(nil)
 	handler(context.Background(), c)
 
 	if c.Response.StatusCode() != http.StatusUnauthorized {
@@ -159,7 +159,7 @@ func TestAuthRequired_RejectsNonHS256Alg(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newRequestContext()
 			c.Request.Header.Set("Authorization", "Bearer "+tc.token)
-			AuthRequired()(context.Background(), c)
+			AuthRequired(nil)(context.Background(), c)
 			if c.Response.StatusCode() != http.StatusUnauthorized {
 				t.Errorf("expected 401 for %s token, got %d", tc.name, c.Response.StatusCode())
 			}
@@ -172,7 +172,7 @@ func TestAuthRequired_FromCookie(t *testing.T) {
 	token := makeToken(uuid.MustParse("00000000-0000-0000-0000-000000000001"), "alice", "user", false)
 	c.Request.Header.Set("Cookie", "auth_token="+token)
 
-	handler := AuthRequired()
+	handler := AuthRequired(nil)
 	handler(context.Background(), c)
 
 	if c.Response.StatusCode() != http.StatusOK {
@@ -186,7 +186,7 @@ func TestAuthRequired_BearerPrefixRequired(t *testing.T) {
 	// Set without "Bearer " prefix
 	c.Request.Header.Set("Authorization", token)
 
-	handler := AuthRequired()
+	handler := AuthRequired(nil)
 	handler(context.Background(), c)
 
 	// Should fall through to cookie check, which also has no token
@@ -344,7 +344,7 @@ func TestFullFlow_AuthThenAdmin(t *testing.T) {
 	c.Request.Header.Set("Authorization", "Bearer "+token)
 
 	// Step 1: AuthRequired
-	authHandler := AuthRequired()
+	authHandler := AuthRequired(nil)
 	authHandler(context.Background(), c)
 	if c.Response.StatusCode() != http.StatusOK {
 		t.Fatalf("AuthRequired failed: %d", c.Response.StatusCode())
@@ -364,7 +364,7 @@ func TestFullFlow_AuthThenAdmin_NonAdmin(t *testing.T) {
 	c.Request.Header.Set("Authorization", "Bearer "+token)
 
 	// Step 1: AuthRequired passes
-	authHandler := AuthRequired()
+	authHandler := AuthRequired(nil)
 	authHandler(context.Background(), c)
 	if c.Response.StatusCode() != http.StatusOK {
 		t.Fatalf("AuthRequired failed: %d", c.Response.StatusCode())
@@ -396,7 +396,7 @@ func TestAuthRequired_MalformedBearerFormat(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := newRequestContext()
 			c.Request.Header.Set("Authorization", tt.auth)
-			AuthRequired()(context.Background(), c)
+			AuthRequired(nil)(context.Background(), c)
 			if c.Response.StatusCode() != tt.code {
 				t.Errorf("expected %d, got %d", tt.code, c.Response.StatusCode())
 			}

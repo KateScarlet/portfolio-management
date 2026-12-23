@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 	"uuid"
@@ -45,7 +44,7 @@ func (h *SSEHandler) Handle(ctx context.Context, c *app.RequestContext) {
 	h.connMu.Lock()
 	if h.userConns[user.UserID] >= maxConnsPerUser {
 		h.connMu.Unlock()
-		c.JSON(http.StatusTooManyRequests, map[string]string{"error": "连接数过多"})
+		c.JSON(consts.StatusTooManyRequests, map[string]string{"error": "连接数过多"})
 		return
 	}
 	h.userConns[user.UserID]++

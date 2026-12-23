@@ -216,10 +216,14 @@ export default function App() {
     return result
   }, [holdings, settings.displayCurrency, exchangeRates])
 
-  const totalFundsDisplay = availableFunds.reduce((sum, f) => {
-    const rate = exchangeRates[f.currency]
-    return rate ? sum.plus(toDecimal(f.amount).times(rate)) : sum
-  }, new Decimal(0))
+  const totalFundsDisplay = useMemo(
+    () =>
+      availableFunds.reduce((sum, f) => {
+        const rate = exchangeRates[f.currency]
+        return rate ? sum.plus(toDecimal(f.amount).times(rate)) : sum
+      }, new Decimal(0)),
+    [availableFunds, exchangeRates]
+  )
 
   const handleSSEEvent = useCallback(
     (event: SSEEvent) => {
@@ -265,9 +269,17 @@ export default function App() {
 
         case "price.updated": {
           const data = event.data as PriceUpdatedData
-          const byHoldingId = new Map(
-            data.holdings.filter((u) => u.holdingId).map((u) => [u.holdingId!, u])
-          )
+          const byHoldingId = new Map<string, PriceUpdatedData["holdings"][number]>()
+          const bySymbol = new Map<string, PriceUpdatedData["holdings"]>()
+          for (const u of data.holdings) {
+            if (u.holdingId) byHoldingId.set(u.holdingId, u)
+            const bucket = bySymbol.get(u.symbol)
+            if (bucket) {
+              bucket.push(u)
+            } else {
+              bySymbol.set(u.symbol, [u])
+            }
+          }
           setHoldings((prev) =>
             prev.map((h) => {
               const findMatch = (holdingId?: string) => {
@@ -275,12 +287,13 @@ export default function App() {
                   const byId = byHoldingId.get(holdingId)
                   if (byId) return byId
                 }
-                return data.holdings.find(
-                  (u) =>
-                    u.symbol === h.symbol &&
-                    (!u.market || u.market === h.market) &&
-                    (!u.currency || u.currency === h.currency)
-                )
+                return bySymbol
+                  .get(h.symbol)
+                  ?.find(
+                    (u) =>
+                      (!u.market || u.market === h.market) &&
+                      (!u.currency || u.currency === h.currency)
+                  )
               }
 
               if (h.accounts && h.accounts.length > 0) {

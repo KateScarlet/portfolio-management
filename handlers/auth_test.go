@@ -287,7 +287,7 @@ func TestDeleteUser_CleansUpRelatedData(t *testing.T) {
 		Role:     "admin",
 	})
 
-	DeleteUser(db)(context.Background(), c)
+	DeleteUser(db, nil)(context.Background(), c)
 
 	if c.Response.StatusCode() != 200 {
 		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
@@ -338,7 +338,7 @@ func TestDeleteUser_CannotDeleteSelf(t *testing.T) {
 		Role:     "admin",
 	})
 
-	DeleteUser(db)(context.Background(), c)
+	DeleteUser(db, nil)(context.Background(), c)
 
 	if c.Response.StatusCode() != 400 {
 		t.Errorf("expected 400, got %d", c.Response.StatusCode())
@@ -360,7 +360,7 @@ func TestDeleteUser_NotFound(t *testing.T) {
 		Role:     "admin",
 	})
 
-	DeleteUser(db)(context.Background(), c)
+	DeleteUser(db, nil)(context.Background(), c)
 
 	if c.Response.StatusCode() != 404 {
 		t.Errorf("expected 404, got %d", c.Response.StatusCode())

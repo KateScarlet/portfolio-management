@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
+import Decimal from "decimal.js"
 import { AssetId, Holding, MergedHolding, PortfolioRecord } from "./types"
 import * as api from "./api"
 import { toDecimal } from "./utils"
@@ -40,13 +41,25 @@ export function usePortfolio(
     }
   }, [portfolioId])
 
-  const assets: Record<AssetId, string> = { stocks: "0", bonds: "0", cash: "0", commodities: "0" }
-  holdings.forEach((h) => {
-    if (h.currency !== displayCurrency && !exchangeRates[h.currency]) return
-    const rate = h.currency === displayCurrency ? "1" : exchangeRates[h.currency]
-    const convertedValue = toDecimal(h.value).times(rate)
-    assets[h.assetId] = toDecimal(assets[h.assetId]).plus(convertedValue).toString()
-  })
+  const assets = useMemo<Record<AssetId, string>>(() => {
+    const totals: Record<AssetId, Decimal> = {
+      stocks: new Decimal(0),
+      bonds: new Decimal(0),
+      cash: new Decimal(0),
+      commodities: new Decimal(0),
+    }
+    for (const h of holdings) {
+      if (h.currency !== displayCurrency && !exchangeRates[h.currency]) continue
+      const rate = h.currency === displayCurrency ? "1" : exchangeRates[h.currency]
+      totals[h.assetId] = totals[h.assetId].plus(toDecimal(h.value).times(rate))
+    }
+    return {
+      stocks: totals.stocks.toString(),
+      bonds: totals.bonds.toString(),
+      cash: totals.cash.toString(),
+      commodities: totals.commodities.toString(),
+    }
+  }, [holdings, displayCurrency, exchangeRates])
 
   const refetchHoldings = useCallback(async () => {
     if (!portfolioId) return

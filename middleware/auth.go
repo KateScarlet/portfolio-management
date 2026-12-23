@@ -35,11 +35,7 @@ func SetJWTSecret(secret string) {
 	JWTSecret = []byte(secret)
 }
 
-func AuthRequired(dbs ...*gorm.DB) app.HandlerFunc {
-	var db *gorm.DB
-	if len(dbs) > 0 {
-		db = dbs[0]
-	}
+func AuthRequired(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		tokenStr := extractToken(c)
 		if tokenStr == "" {

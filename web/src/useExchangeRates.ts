@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import { AvailableFund } from "./types"
 import * as api from "./api"
 import { useToast } from "./components/toast-context"
@@ -14,16 +14,27 @@ export function useExchangeRates(
   const { showToast } = useToast()
   const prevDisplayCurrency = useRef(displayCurrency)
 
+  const currenciesKey = useMemo(
+    () =>
+      [
+        ...new Set(
+          [...availableFunds.map((f) => f.currency), ...holdingCurrencies].filter(
+            (c) => Boolean(c) && c !== displayCurrency
+          )
+        ),
+      ]
+        .sort()
+        .join(","),
+    [availableFunds, holdingCurrencies, displayCurrency]
+  )
+
   useEffect(() => {
     if (prevDisplayCurrency.current !== displayCurrency) {
       prevDisplayCurrency.current = displayCurrency
       setExchangeRates({ [displayCurrency]: "1" })
     }
 
-    const allCurrencies = [...availableFunds.map((f) => f.currency), ...holdingCurrencies].filter(
-      (c) => c !== displayCurrency
-    )
-    const unique = [...new Set(allCurrencies)]
+    const unique = currenciesKey ? currenciesKey.split(",") : []
     if (unique.length === 0) return
 
     let cancelled = false
@@ -55,7 +66,7 @@ export function useExchangeRates(
     return () => {
       cancelled = true
     }
-  }, [availableFunds, holdingCurrencies, displayCurrency, showToast])
+  }, [currenciesKey, displayCurrency, showToast])
 
   return exchangeRates
 }

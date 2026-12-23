@@ -210,11 +210,7 @@ func ListUsers(db *gorm.DB) app.HandlerFunc {
 	}
 }
 
-func DeleteUser(db *gorm.DB, sched ...*scheduler.PriceScheduler) app.HandlerFunc {
-	var priceScheduler *scheduler.PriceScheduler
-	if len(sched) > 0 {
-		priceScheduler = sched[0]
-	}
+func DeleteUser(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		idStr := c.Param("id")
 		id, err := uuid.Parse(idStr)

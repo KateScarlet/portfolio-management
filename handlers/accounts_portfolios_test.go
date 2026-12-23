@@ -416,7 +416,7 @@ func TestPortfolios_ValidationAndDefaultProtection(t *testing.T) {
 
 	deleteCtx := newResourceCtx("DELETE", "/api/portfolios/"+testPortfolioID.String(), nil)
 	deleteCtx.Params = param.Params{{Key: "id", Value: testPortfolioID.String()}}
-	DeletePortfolio(db)(context.Background(), deleteCtx)
+	DeletePortfolio(db, nil)(context.Background(), deleteCtx)
 	if deleteCtx.Response.StatusCode() != 400 {
 		t.Fatalf("delete default: expected 400, got %d", deleteCtx.Response.StatusCode())
 	}
@@ -456,7 +456,7 @@ func TestDeletePortfolio_CleansRelatedData(t *testing.T) {
 
 	deleteCtx := newResourceCtx("DELETE", "/api/portfolios/"+portfolio.ID.String(), nil)
 	deleteCtx.Params = param.Params{{Key: "id", Value: portfolio.ID.String()}}
-	DeletePortfolio(db)(context.Background(), deleteCtx)
+	DeletePortfolio(db, nil)(context.Background(), deleteCtx)
 	if deleteCtx.Response.StatusCode() != 200 {
 		t.Fatalf("delete: expected 200, got %d: %s", deleteCtx.Response.StatusCode(), deleteCtx.Response.Body())
 	}

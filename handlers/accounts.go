@@ -83,8 +83,7 @@ func UpdateAccount(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		id := c.Param("id")
-		_, err := gorm.G[models.Account](db).Where("user_id = ? AND id = ?", user.UserID, id).First(ctx)
+		id, err := uuid.Parse(c.Param("id"))
 		if err != nil {
 			c.JSON(consts.StatusNotFound, map[string]string{"error": "账户不存在"})
 			return
@@ -121,14 +120,17 @@ func UpdateAccount(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		if _, err := gorm.G[map[string]any](db).Table("accounts").Where("user_id = ? AND id = ?", user.UserID, id).Updates(ctx, updates); err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+		var account models.Account
+		res := db.WithContext(ctx).Model(&account).
+			Clauses(clause.Returning{}).
+			Where("user_id = ? AND id = ?", user.UserID, id).
+			Updates(updates)
+		if res.Error != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": res.Error.Error()})
 			return
 		}
-
-		account, err := gorm.G[models.Account](db).Where("user_id = ? AND id = ?", user.UserID, id).First(ctx)
-		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+		if res.RowsAffected == 0 {
+			c.JSON(consts.StatusNotFound, map[string]string{"error": "账户不存在"})
 			return
 		}
 		c.JSON(consts.StatusOK, account)

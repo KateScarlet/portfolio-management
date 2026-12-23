@@ -12,6 +12,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func ListPortfolios(db *gorm.DB) app.HandlerFunc {
@@ -79,8 +80,7 @@ func UpdatePortfolio(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		id := c.Param("id")
-		portfolio, err := gorm.G[models.Portfolio](db).Where("user_id = ? AND id = ?", user.UserID, id).First(ctx)
+		id, err := uuid.Parse(c.Param("id"))
 		if err != nil {
 			c.JSON(consts.StatusNotFound, map[string]string{"error": "投资组合不存在"})
 			return
@@ -113,25 +113,24 @@ func UpdatePortfolio(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		if _, err := gorm.G[map[string]any](db).Table("portfolios").Where("user_id = ? AND id = ?", user.UserID, id).Updates(ctx, updates); err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+		var portfolio models.Portfolio
+		res := db.WithContext(ctx).Model(&portfolio).
+			Clauses(clause.Returning{}).
+			Where("user_id = ? AND id = ?", user.UserID, id).
+			Updates(updates)
+		if res.Error != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": res.Error.Error()})
 			return
 		}
-
-		portfolio, err = gorm.G[models.Portfolio](db).Where("user_id = ? AND id = ?", user.UserID, id).First(ctx)
-		if err != nil {
-			c.JSON(consts.StatusInternalServerError, map[string]string{"error": err.Error()})
+		if res.RowsAffected == 0 {
+			c.JSON(consts.StatusNotFound, map[string]string{"error": "投资组合不存在"})
 			return
 		}
 		c.JSON(consts.StatusOK, portfolio)
 	}
 }
 
-func DeletePortfolio(db *gorm.DB, sched ...*scheduler.PriceScheduler) app.HandlerFunc {
-	var priceScheduler *scheduler.PriceScheduler
-	if len(sched) > 0 {
-		priceScheduler = sched[0]
-	}
+func DeletePortfolio(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		user := middleware.GetUser(c)
 		if user == nil {
