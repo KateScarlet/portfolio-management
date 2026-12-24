@@ -567,11 +567,14 @@ export async function buildProviderOAuthURL(data: {
   provider: string
   accountId?: string
   credentials?: Record<string, string>
-}): Promise<{ authUrl: string }> {
-  return request<{ authUrl: string }>("/api/account-providers/oauth/url", {
-    method: "POST",
-    body: JSON.stringify(data),
-  })
+}): Promise<{ authUrl: string; sessionId?: string; oauthFlow?: "callback" | "scan" }> {
+  return request<{ authUrl: string; sessionId?: string; oauthFlow?: "callback" | "scan" }>(
+    "/api/account-providers/oauth/url",
+    {
+      method: "POST",
+      body: JSON.stringify(data),
+    }
+  )
 }
 
 export async function exchangeProviderOAuthCode(data: {
@@ -579,6 +582,7 @@ export async function exchangeProviderOAuthCode(data: {
   accountId?: string
   credentials?: Record<string, string>
   callbackUrl: string
+  sessionId?: string
 }): Promise<{
   success: boolean
   message: string

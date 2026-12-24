@@ -74,6 +74,7 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
   )
   const [newCredentials, setNewCredentials] = useState<Record<string, string>>({})
   const [newOAuthCallback, setNewOAuthCallback] = useState("")
+  const [newOAuthSessionId, setNewOAuthSessionId] = useState("")
   const [newSyncMode, setNewSyncMode] = useState<AccountSyncMode>("transactions")
   const [newSyncInterval, setNewSyncInterval] = useState("60")
   const [newSyncEnabled, setNewSyncEnabled] = useState(true)
@@ -85,6 +86,7 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
   const [editTargetPortfolioId, setEditTargetPortfolioId] = useState("")
   const [editCredentials, setEditCredentials] = useState<Record<string, string>>({})
   const [editOAuthCallback, setEditOAuthCallback] = useState("")
+  const [editOAuthSessionId, setEditOAuthSessionId] = useState("")
   const [editSyncMode, setEditSyncMode] = useState<AccountSyncMode>("snapshot")
   const [editSyncInterval, setEditSyncInterval] = useState("60")
   const [editSyncEnabled, setEditSyncEnabled] = useState(true)
@@ -127,6 +129,7 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
     setNewBroker("")
     setNewCredentials({})
     setNewOAuthCallback("")
+    setNewOAuthSessionId("")
     setNewSyncMode(selectedCreateProvider?.defaultSyncMode || "transactions")
     setNewSyncInterval("60")
     setNewSyncEnabled(true)
@@ -194,9 +197,21 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
         credentials,
       })
       window.open(res.authUrl, "_blank", "noopener,noreferrer")
-      setNotice(
-        "已打开授权页面，完成登录后请将浏览器跳转后的完整回调 URL 粘贴到下方输入框并换取 Token"
-      )
+      if (res.oauthFlow === "scan" || res.sessionId) {
+        const sid = res.sessionId || ""
+        if (accountId) {
+          setEditOAuthSessionId(sid)
+        } else {
+          setNewOAuthSessionId(sid)
+        }
+        setNotice(
+          "已打开扫码授权页面，请使用手机 App 扫码并在手机端确认授权，完成后点击「2. 我已扫码确认，获取 Token」"
+        )
+      } else {
+        setNotice(
+          "已打开授权页面，完成登录后请将浏览器跳转后的完整回调 URL 粘贴到下方输入框并换取 Token"
+        )
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "生成 OAuth 授权链接失败")
     } finally {
@@ -206,8 +221,10 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
 
   const handleExchangeCreateOAuth = async () => {
     if (!selectedCreateProvider) return
-    if (!newOAuthCallback.trim()) {
-      setError("请先粘贴浏览器回调 URL 或授权码")
+    const isScan = selectedCreateProvider.oauthFlow === "scan"
+    const codeOrSession = isScan ? newOAuthSessionId.trim() : newOAuthCallback.trim()
+    if (!codeOrSession) {
+      setError(isScan ? "请先点击「1. 打开扫码授权页」并完成手机端确认" : "请先粘贴浏览器回调 URL 或授权码")
       return
     }
     setPendingAction("oauth-exchange-create")
@@ -217,13 +234,15 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
       const res = await api.exchangeProviderOAuthCode({
         provider: selectedCreateProvider.id,
         credentials: newCredentials,
-        callbackUrl: newOAuthCallback.trim(),
+        callbackUrl: codeOrSession,
+        sessionId: isScan ? codeOrSession : undefined,
       })
       if (res.credentials) {
         setNewCredentials(res.credentials)
       }
       setNewOAuthCallback("")
-      setNotice(res.message || "OAuth Token 获取成功，已自动填入 Refresh Token")
+      setNewOAuthSessionId("")
+      setNotice(res.message || "OAuth Token 获取成功，已自动填入授权凭证")
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "换取 OAuth Token 失败")
     } finally {
@@ -233,8 +252,11 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
 
   const handleExchangeEditOAuth = async (account: Account) => {
     if (!account.syncConfig?.provider) return
-    if (!editOAuthCallback.trim()) {
-      setError("请先粘贴浏览器回调 URL 或授权码")
+    const providerMeta = providers.find((p) => p.id === account.syncConfig?.provider)
+    const isScan = providerMeta?.oauthFlow === "scan"
+    const codeOrSession = isScan ? editOAuthSessionId.trim() : editOAuthCallback.trim()
+    if (!codeOrSession) {
+      setError(isScan ? "请先点击「1. 打开扫码授权页」并完成手机端确认" : "请先粘贴浏览器回调 URL 或授权码")
       return
     }
     setPendingAction(`oauth-exchange:${account.id}`)
@@ -249,9 +271,11 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
         provider: account.syncConfig.provider,
         accountId: account.id,
         credentials: nonEmptyCreds,
-        callbackUrl: editOAuthCallback.trim(),
+        callbackUrl: codeOrSession,
+        sessionId: isScan ? codeOrSession : undefined,
       })
       setEditOAuthCallback("")
+      setEditOAuthSessionId("")
       setNotice(res.message || "OAuth 授权已更新并保存")
       await onRefresh()
     } catch (caught) {
@@ -322,6 +346,7 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
     )
     setEditCredentials({})
     setEditOAuthCallback("")
+    setEditOAuthSessionId("")
     setEditSyncMode(account.syncConfig?.syncMode || "snapshot")
     setEditSyncInterval(String(account.syncConfig?.syncIntervalMinutes ?? 60))
     setEditSyncEnabled(account.syncConfig?.enabled ?? true)
@@ -726,7 +751,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                     <div className="space-y-2 rounded-lg border border-blue-200/80 bg-blue-50/60 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium text-blue-900">
-                          OAuth 2.0 浏览器授权助手（7 天有效）
+                          {selectedCreateProvider.oauthFlow === "scan"
+                            ? "扫码授权助手（PKCE，自动轮换 Token）"
+                            : "OAuth 2.0 浏览器授权助手（7 天有效）"}
                         </span>
                         <button
                           type="button"
@@ -736,30 +763,53 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                           disabled={isBusy}
                           className={cn(BTN_SECONDARY, "h-7 px-2.5 text-[11px]")}
                         >
-                          1. 打开授权页
+                          {selectedCreateProvider.oauthFlow === "scan"
+                            ? "1. 打开扫码授权页"
+                            : "1. 打开授权页"}
                         </button>
                       </div>
-                      <div className="flex flex-col gap-2 sm:flex-row">
-                        <input
-                          type="text"
-                          value={newOAuthCallback}
-                          onChange={(e) => setNewOAuthCallback(e.target.value)}
-                          placeholder="2. 登录后粘贴浏览器跳转后的完整回调 URL（含 ?code=...）"
-                          autoComplete="off"
-                          className={cn(INPUT_CLASS, "font-mono text-xs")}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleExchangeCreateOAuth()}
-                          disabled={isBusy}
-                          className={cn(BTN_PRIMARY, "h-9 shrink-0 px-3 text-xs")}
-                        >
-                          {pendingAction === "oauth-exchange-create" ? (
-                            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                          ) : null}
-                          换取 Token
-                        </button>
-                      </div>
+                      {selectedCreateProvider.oauthFlow === "scan" ? (
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <span className="text-xs text-blue-800/90">
+                            {newOAuthSessionId
+                              ? "已生成扫码会话，请在手机 App 扫码并确认后点击右侧按钮"
+                              : "先点击「1. 打开扫码授权页」在新标签页中扫码确认"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleExchangeCreateOAuth()}
+                            disabled={isBusy || !newOAuthSessionId}
+                            className={cn(BTN_PRIMARY, "h-9 shrink-0 px-3 text-xs")}
+                          >
+                            {pendingAction === "oauth-exchange-create" ? (
+                              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                            ) : null}
+                            2. 我已扫码确认，获取 Token
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <input
+                            type="text"
+                            value={newOAuthCallback}
+                            onChange={(e) => setNewOAuthCallback(e.target.value)}
+                            placeholder="2. 登录后粘贴浏览器跳转后的完整回调 URL（含 ?code=...）"
+                            autoComplete="off"
+                            className={cn(INPUT_CLASS, "font-mono text-xs")}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleExchangeCreateOAuth()}
+                            disabled={isBusy}
+                            className={cn(BTN_PRIMARY, "h-9 shrink-0 px-3 text-xs")}
+                          >
+                            {pendingAction === "oauth-exchange-create" ? (
+                              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                            ) : null}
+                            换取 Token
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1049,7 +1099,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                                 <div className="space-y-2 rounded-lg border border-blue-200/80 bg-blue-50/60 p-3">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <span className="text-xs font-medium text-blue-900">
-                                      OAuth 2.0 重新授权（7 天到期续期）
+                                      {editProviderMeta.oauthFlow === "scan"
+                                        ? "重新扫码授权"
+                                        : "OAuth 2.0 重新授权（7 天到期续期）"}
                                     </span>
                                     <button
                                       type="button"
@@ -1063,30 +1115,53 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                                       disabled={isBusy}
                                       className={cn(BTN_SECONDARY, "h-7 px-2.5 text-[11px]")}
                                     >
-                                      1. 打开授权页
+                                      {editProviderMeta.oauthFlow === "scan"
+                                        ? "1. 打开扫码授权页"
+                                        : "1. 打开授权页"}
                                     </button>
                                   </div>
-                                  <div className="flex flex-col gap-2 sm:flex-row">
-                                    <input
-                                      type="text"
-                                      value={editOAuthCallback}
-                                      onChange={(e) => setEditOAuthCallback(e.target.value)}
-                                      placeholder="2. 粘贴浏览器回调 URL（含 ?code=...）直接更新 Token"
-                                      autoComplete="off"
-                                      className={cn(INPUT_CLASS, "font-mono text-xs")}
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleExchangeEditOAuth(account)}
-                                      disabled={isBusy}
-                                      className={cn(BTN_PRIMARY, "h-9 shrink-0 px-3 text-xs")}
-                                    >
-                                      {pendingAction === `oauth-exchange:${account.id}` ? (
-                                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                                      ) : null}
-                                      更新授权
-                                    </button>
-                                  </div>
+                                  {editProviderMeta.oauthFlow === "scan" ? (
+                                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                      <span className="text-xs text-blue-800/90">
+                                        {editOAuthSessionId
+                                          ? "已生成扫码会话，手机确认后点击右侧按钮更新授权"
+                                          : "先点击「1. 打开扫码授权页」在新标签页中扫码确认"}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleExchangeEditOAuth(account)}
+                                        disabled={isBusy || !editOAuthSessionId}
+                                        className={cn(BTN_PRIMARY, "h-9 shrink-0 px-3 text-xs")}
+                                      >
+                                        {pendingAction === `oauth-exchange:${account.id}` ? (
+                                          <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                                        ) : null}
+                                        2. 我已扫码确认，更新授权
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-col gap-2 sm:flex-row">
+                                      <input
+                                        type="text"
+                                        value={editOAuthCallback}
+                                        onChange={(e) => setEditOAuthCallback(e.target.value)}
+                                        placeholder="2. 粘贴浏览器回调 URL（含 ?code=...）直接更新 Token"
+                                        autoComplete="off"
+                                        className={cn(INPUT_CLASS, "font-mono text-xs")}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleExchangeEditOAuth(account)}
+                                        disabled={isBusy}
+                                        className={cn(BTN_PRIMARY, "h-9 shrink-0 px-3 text-xs")}
+                                      >
+                                        {pendingAction === `oauth-exchange:${account.id}` ? (
+                                          <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                                        ) : null}
+                                        更新授权
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               )}
 

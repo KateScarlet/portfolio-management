@@ -1053,6 +1053,7 @@ export default function App() {
                   onRefreshAvailableFunds={handleRefreshAvailableFunds}
                   onSyncComplete={handleSyncComplete}
                   accounts={accounts}
+                  portfolios={portfolios}
                   exchangeRates={exchangeRates}
                   assetFilter={holdingsAssetFilter}
                   onAssetFilterChange={setHoldingsAssetFilter}

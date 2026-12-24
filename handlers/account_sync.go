@@ -167,12 +167,29 @@ func BuildProviderOAuthURL(db *gorm.DB, sched *scheduler.AccountSyncScheduler) a
 			return
 		}
 
+		if scanProvider, ok := oauthProvider.(accountsync.ScanOAuthProvider); ok {
+			authURL, sessionID, err := scanProvider.StartScanSession(ctx, creds)
+			if err != nil {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			c.JSON(consts.StatusOK, map[string]string{
+				"authUrl":   authURL,
+				"sessionId": sessionID,
+				"oauthFlow": "scan",
+			})
+			return
+		}
+
 		authURL, err := oauthProvider.BuildAuthURL(creds)
 		if err != nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		c.JSON(consts.StatusOK, map[string]string{"authUrl": authURL})
+		c.JSON(consts.StatusOK, map[string]string{
+			"authUrl":   authURL,
+			"oauthFlow": "callback",
+		})
 	}
 }
 
@@ -191,6 +208,7 @@ func ExchangeProviderOAuthCode(db *gorm.DB, sched *scheduler.AccountSyncSchedule
 			AccountID   string                  `json:"accountId"`
 			Credentials accountsync.Credentials `json:"credentials"`
 			CallbackURL string                  `json:"callbackUrl"`
+			SessionID   string                  `json:"sessionId"`
 		}
 		if err := c.BindJSON(&body); err != nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -205,7 +223,11 @@ func ExchangeProviderOAuthCode(db *gorm.DB, sched *scheduler.AccountSyncSchedule
 			return
 		}
 
-		updatedCreds, err := oauthProvider.ExchangeCode(ctx, creds, body.CallbackURL)
+		codeOrSession := strings.TrimSpace(body.CallbackURL)
+		if codeOrSession == "" {
+			codeOrSession = strings.TrimSpace(body.SessionID)
+		}
+		updatedCreds, err := oauthProvider.ExchangeCode(ctx, creds, codeOrSession)
 		if err != nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "换取授权 Token 失败: " + err.Error()})
 			return

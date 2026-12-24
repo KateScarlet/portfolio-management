@@ -19,6 +19,7 @@ import {
   Holding,
   HoldingLot,
   MergedHolding,
+  Portfolio,
   ColorScheme,
 } from "../types"
 import AssetIcon from "./AssetIcon"
@@ -84,6 +85,7 @@ interface HoldingsManagerProps {
   onRefreshAvailableFunds: () => Promise<void>
   onSyncComplete: (status: { lastSyncAt: string; lastSyncErr?: string; syncing: boolean }) => void
   accounts?: Account[]
+  portfolios?: Portfolio[]
   exchangeRates?: Record<string, string>
   assetFilter?: AssetId | "all"
   onAssetFilterChange?: (next: AssetId | "all") => void
@@ -103,6 +105,7 @@ export default function HoldingsManager({
   onRefreshAvailableFunds,
   onSyncComplete,
   accounts = [],
+  portfolios = [],
   exchangeRates = {},
   assetFilter,
   onAssetFilterChange,
@@ -129,6 +132,11 @@ export default function HoldingsManager({
   const [editingCostTargetId, setEditingCostTargetId] = useState<string>("")
   const [tempCostPrice, setTempCostPrice] = useState<string>("")
   const [savingCost, setSavingCost] = useState(false)
+  const [movingHolding, setMovingHolding] = useState<MergedHolding | null>(null)
+  const [movingTargetHoldingId, setMovingTargetHoldingId] = useState<string>("")
+  const [movingAccountId, setMovingAccountId] = useState<string>("")
+  const [movingPortfolioId, setMovingPortfolioId] = useState<string>("")
+  const [savingMove, setSavingMove] = useState(false)
   const [deletingLot, setDeletingLot] = useState<{
     holdingId: string
     holding: Holding
@@ -141,6 +149,11 @@ export default function HoldingsManager({
     () => new Set(accounts.filter((a) => a.managementType === "api").map((a) => a.id)),
     [accounts]
   )
+  const manualAccounts = useMemo(
+    () => accounts.filter((a) => a.managementType !== "api"),
+    [accounts]
+  )
+  const canMoveHoldings = manualAccounts.length > 1 || portfolios.length > 1
   const isHoldingAllAPIManaged = useCallback(
     (h: MergedHolding) => {
       if (h.accounts && h.accounts.length > 0) {
@@ -150,6 +163,68 @@ export default function HoldingsManager({
     },
     [apiAccountIds]
   )
+
+  const openMoveModal = useCallback(
+    (h: MergedHolding) => {
+      const manualSubs = (h.accounts || []).filter((a) => !apiAccountIds.has(a.accountId))
+      const target = manualSubs[0]
+      setMovingHolding(h)
+      setMovingTargetHoldingId(target?.holdingId || h.id)
+      setMovingAccountId(target?.accountId || h.accountId)
+      setMovingPortfolioId(portfolioId)
+    },
+    [apiAccountIds, portfolioId]
+  )
+
+  const handleSaveMove = useCallback(async () => {
+    if (!movingHolding || !movingTargetHoldingId) return
+    const manualSubs = (movingHolding.accounts || []).filter((a) => !apiAccountIds.has(a.accountId))
+    const currentSub = manualSubs.find((a) => a.holdingId === movingTargetHoldingId)
+    const currentAccountId = currentSub?.accountId || movingHolding.accountId
+
+    const updates: Partial<Holding> = {}
+    if (movingAccountId && movingAccountId !== currentAccountId) {
+      updates.accountId = movingAccountId
+    }
+    if (movingPortfolioId && movingPortfolioId !== portfolioId) {
+      updates.portfolioId = movingPortfolioId
+    }
+    if (!updates.accountId && !updates.portfolioId) {
+      setMovingHolding(null)
+      return
+    }
+
+    setSavingMove(true)
+    try {
+      await onUpdateHolding(movingTargetHoldingId, updates)
+      if (updates.portfolioId && expandedId === movingHolding.id) {
+        setExpandedId(null)
+      }
+      showToast(
+        updates.portfolioId && updates.accountId
+          ? "已迁移持仓至目标组合与账户"
+          : updates.portfolioId
+            ? "已迁移持仓至目标组合"
+            : "已更新持仓所属账户",
+        "success"
+      )
+      setMovingHolding(null)
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "调整持仓归属失败", "error")
+    } finally {
+      setSavingMove(false)
+    }
+  }, [
+    apiAccountIds,
+    expandedId,
+    movingAccountId,
+    movingHolding,
+    movingPortfolioId,
+    movingTargetHoldingId,
+    onUpdateHolding,
+    portfolioId,
+    showToast,
+  ])
 
   const openEditCostModal = useCallback(
     (h: MergedHolding) => {
@@ -894,6 +969,16 @@ export default function HoldingsManager({
                               >
                                 分红
                               </button>
+                              {canMoveHoldings && (
+                                <button
+                                  type="button"
+                                  onClick={() => openMoveModal(h)}
+                                  className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+                                  title="调整组合或账户"
+                                >
+                                  移动
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setDeletingHolding(h)}
@@ -1168,6 +1253,16 @@ export default function HoldingsManager({
                         >
                           分红
                         </button>
+                        {canMoveHoldings && (
+                          <button
+                            type="button"
+                            onClick={() => openMoveModal(h)}
+                            className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+                            title="调整组合或账户"
+                          >
+                            移动
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setDeletingHolding(h)}
@@ -1354,6 +1449,112 @@ export default function HoldingsManager({
                 className="rounded-xl bg-[#14161A] px-4 py-2 text-xs font-medium text-white hover:bg-[#2B303B] disabled:opacity-50"
               >
                 {savingCost ? "保存中..." : "保存成本价"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {movingHolding && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-[#E6E9EF] bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#14161A]">调整持仓组合 / 账户</h3>
+              <button
+                type="button"
+                onClick={() => setMovingHolding(null)}
+                className="rounded-lg p-1 text-[#9AA2B1] hover:bg-[#F4F5F7] hover:text-[#14161A]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-[#5A6272]">
+              {movingHolding.name || movingHolding.symbol}
+              {movingHolding.symbol ? `（${movingHolding.symbol}）` : ""}
+            </p>
+            {(() => {
+              const manualSubs = (movingHolding.accounts || []).filter(
+                (a) => !apiAccountIds.has(a.accountId)
+              )
+              if (manualSubs.length <= 1) return null
+              return (
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-medium text-[#5A6272]">
+                    选择要调整的子持仓
+                  </label>
+                  <select
+                    value={movingTargetHoldingId}
+                    onChange={(e) => {
+                      const nextId = e.target.value
+                      setMovingTargetHoldingId(nextId)
+                      const sub = manualSubs.find((a) => a.holdingId === nextId)
+                      if (sub) setMovingAccountId(sub.accountId)
+                    }}
+                    className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
+                  >
+                    {manualSubs.map((a) => (
+                      <option key={a.holdingId} value={a.holdingId}>
+                        {a.accountName}（{formatShares(a.shares)}）
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )
+            })()}
+            {manualAccounts.length > 0 && (
+              <div className="mt-3">
+                <label className="mb-1 block text-xs font-medium text-[#5A6272]">所属账户</label>
+                <select
+                  value={movingAccountId}
+                  onChange={(e) => setMovingAccountId(e.target.value)}
+                  className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
+                >
+                  {manualAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {portfolios.length > 0 && (
+              <div className="mt-3">
+                <label className="mb-1 block text-xs font-medium text-[#5A6272]">所属组合</label>
+                <select
+                  value={movingPortfolioId}
+                  onChange={(e) => setMovingPortfolioId(e.target.value)}
+                  className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
+                >
+                  {portfolios.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.id === portfolioId ? "（当前）" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {movingPortfolioId && movingPortfolioId !== portfolioId && (
+              <p className="mt-2.5 rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800">
+                跨组合迁移会一并迁移该持仓关联的分红记录，不会变动原组合的可用资金余额。
+              </p>
+            )}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMovingHolding(null)}
+                disabled={savingMove}
+                className="rounded-xl border border-[#DCE0E8] bg-white px-4 py-2 text-xs font-medium text-[#4B5262] hover:bg-[#F4F5F7] disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveMove()}
+                disabled={savingMove}
+                className="rounded-xl bg-[#14161A] px-4 py-2 text-xs font-medium text-white hover:bg-[#2B303B] disabled:opacity-50"
+              >
+                {savingMove ? "保存中..." : "确认调整"}
               </button>
             </div>
           </div>

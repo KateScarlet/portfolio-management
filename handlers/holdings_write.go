@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -275,7 +276,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 
 		allowedFields := map[string]bool{
 			"name": true, "symbol": true, "market": true, "price": true,
-			"costPrice": true, "date": true, "value": true, "accountId": true,
+			"costPrice": true, "date": true, "value": true, "accountId": true, "portfolioId": true,
 		}
 		safeUpdates := make(map[string]any)
 		for k, v := range updates {
@@ -297,7 +298,20 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				return
 			}
 			targetAccountID = accountID
-			safeUpdates["accountId"] = accountID
+			delete(safeUpdates, "accountId")
+			safeUpdates["account_id"] = accountID
+		}
+
+		var targetPortfolioID uuid.UUID
+		if portfolioRaw, ok := safeUpdates["portfolioId"]; ok {
+			pID, err := uuid.Parse(fmt.Sprint(portfolioRaw))
+			if err != nil || pID == uuid.Nil() {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的组合ID"})
+				return
+			}
+			targetPortfolioID = pID
+			delete(safeUpdates, "portfolioId")
+			safeUpdates["portfolio_id"] = pID
 		}
 
 		var hasNewPrice bool
@@ -384,6 +398,46 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			if targetAccountID != uuid.Nil() {
 				if err := ensureManualAccount(tx, user.UserID, targetAccountID); err != nil {
 					return err
+				}
+			}
+
+			effectivePortfolioID := holding.PortfolioID
+			if targetPortfolioID != uuid.Nil() {
+				var targetPortfolio models.Portfolio
+				if err := tx.Where("id = ? AND user_id = ?", targetPortfolioID, user.UserID).First(&targetPortfolio).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return &httpError{status: consts.StatusNotFound, msg: "目标组合不存在"}
+					}
+					return err
+				}
+				effectivePortfolioID = targetPortfolioID
+			}
+
+			effectiveAccountID := holding.AccountID
+			if targetAccountID != uuid.Nil() {
+				effectiveAccountID = targetAccountID
+			}
+			effectiveName := holding.Name
+			if nameRaw, ok := safeUpdates["name"]; ok {
+				effectiveName = strings.TrimSpace(fmt.Sprint(nameRaw))
+			}
+
+			if effectivePortfolioID != holding.PortfolioID || effectiveAccountID != holding.AccountID {
+				var dupCount int64
+				dupQuery := tx.Model(&models.Holding{}).Where(
+					"user_id = ? AND portfolio_id = ? AND account_id = ? AND id != ?",
+					user.UserID, effectivePortfolioID, effectiveAccountID, holding.ID,
+				)
+				if effectiveSymbol != "" {
+					dupQuery = dupQuery.Where("symbol = ? AND symbol != ''", effectiveSymbol)
+				} else {
+					dupQuery = dupQuery.Where("name = ? AND asset_id = ? AND symbol = ''", effectiveName, holding.AssetId)
+				}
+				if err := dupQuery.Count(&dupCount).Error; err != nil {
+					return err
+				}
+				if dupCount > 0 {
+					return &httpError{status: consts.StatusConflict, msg: "目标组合/账户中已存在相同的持仓"}
 				}
 			}
 
@@ -493,16 +547,24 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			if len(safeUpdates) > 0 {
 				if err := tx.Model(&holding).Updates(safeUpdates).Error; err != nil {
 					if errors.Is(err, gorm.ErrDuplicatedKey) {
-						return &httpError{status: consts.StatusConflict, msg: "目标账户中已存在相同的持仓"}
+						return &httpError{status: consts.StatusConflict, msg: "目标组合/账户中已存在相同的持仓"}
 					}
 					if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
-						return &httpError{status: consts.StatusConflict, msg: "目标账户中已存在相同的持仓"}
+						return &httpError{status: consts.StatusConflict, msg: "目标组合/账户中已存在相同的持仓"}
 					}
 					return err
 				}
 			}
 
-			if err := tx.Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).First(&holding, "id = ?", holdingID).Error; err != nil {
+			if effectivePortfolioID != holding.PortfolioID {
+				if err := tx.Model(&models.Dividend{}).
+					Where("holding_id = ? AND user_id = ?", holding.ID, user.UserID).
+					Update("portfolio_id", effectivePortfolioID).Error; err != nil {
+					return err
+				}
+			}
+
+			if err := tx.Where("portfolio_id = ? AND user_id = ?", effectivePortfolioID, user.UserID).First(&holding, "id = ?", holdingID).Error; err != nil {
 				return err
 			}
 			loadedLots, err := models.LoadLots(tx, holding.ID)

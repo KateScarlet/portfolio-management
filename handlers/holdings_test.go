@@ -1264,3 +1264,101 @@ func TestUpdateLot_SellFeeExceedsProceeds(t *testing.T) {
 		t.Fatalf("expected 400 when sell fee >= proceeds, got %d: %s", c.Response.StatusCode(), c.Response.Body())
 	}
 }
+
+func TestUpdateHolding_ChangeAccountAndPortfolio(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	var defaultAccount models.Account
+	if err := db.Where("user_id = ? AND is_default = ?", testUserID, true).First(&defaultAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	secondAccount := models.Account{
+		ID: uuid.New(), UserID: testUserID, Name: "二号手工账户", ManagementType: models.AccountManagementManual,
+	}
+	apiAccount := models.Account{
+		ID: uuid.New(), UserID: testUserID, Name: "API账户", ManagementType: models.AccountManagementAPI,
+	}
+	secondPortfolio := models.Portfolio{
+		ID: uuid.New(), UserID: testUserID, Name: "长期组合",
+	}
+	if err := db.Create(&secondAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&secondPortfolio).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	h := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "stocks", Symbol: "AAPL.US", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(200), Value: decimal.NewFromInt(2000), Cost: decimal.NewFromInt(1800),
+	}
+	div := models.Dividend{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, HoldingID: h.ID,
+		Type: "cash", GrossAmount: decimal.NewFromInt(20), NetAmount: decimal.NewFromInt(20),
+		Currency: "USD", PaymentDate: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), FundTxID: uuid.Nil(),
+	}
+	if err := db.Create(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&div).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Moving to API account must be rejected (403)
+	cAPI := newUserCtx("PUT", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String(), map[string]any{
+		"accountId": apiAccount.ID.String(),
+	})
+	cAPI.Params = append(cAPI.Params, param.Param{Key: "id", Value: h.ID.String()})
+	UpdateHolding(db)(context.Background(), cAPI)
+	if cAPI.Response.StatusCode() != 403 {
+		t.Fatalf("expected 403 moving holding into API account, got %d: %s", cAPI.Response.StatusCode(), cAPI.Response.Body())
+	}
+
+	// 2. Moving to another manual account & portfolio succeeds and cascades dividend portfolio_id
+	cMove := newUserCtx("PUT", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String(), map[string]any{
+		"accountId":   secondAccount.ID.String(),
+		"portfolioId": secondPortfolio.ID.String(),
+	})
+	cMove.Params = append(cMove.Params, param.Param{Key: "id", Value: h.ID.String()})
+	UpdateHolding(db)(context.Background(), cMove)
+	if cMove.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 moving holding, got %d: %s", cMove.Response.StatusCode(), cMove.Response.Body())
+	}
+
+	var updatedHolding models.Holding
+	if err := db.First(&updatedHolding, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updatedHolding.AccountID != secondAccount.ID || updatedHolding.PortfolioID != secondPortfolio.ID {
+		t.Fatalf("unexpected holding account/portfolio after move: %+v", updatedHolding)
+	}
+	var updatedDiv models.Dividend
+	if err := db.First(&updatedDiv, "id = ?", div.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updatedDiv.PortfolioID != secondPortfolio.ID {
+		t.Fatalf("expected dividend portfolioId to cascade to %s, got %s", secondPortfolio.ID, updatedDiv.PortfolioID)
+	}
+
+	// 3. Duplicate conflict in target portfolio/account returns 409
+	dupHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "stocks", Symbol: "AAPL.US", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(200), Value: decimal.NewFromInt(1000), Cost: decimal.NewFromInt(900),
+	}
+	if err := db.Create(&dupHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	cDup := newUserCtx("PUT", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+dupHolding.ID.String(), map[string]any{
+		"accountId":   secondAccount.ID.String(),
+		"portfolioId": secondPortfolio.ID.String(),
+	})
+	cDup.Params = append(cDup.Params, param.Param{Key: "id", Value: dupHolding.ID.String()})
+	UpdateHolding(db)(context.Background(), cDup)
+	if cDup.Response.StatusCode() != 409 {
+		t.Fatalf("expected 409 on duplicate target holding, got %d: %s", cDup.Response.StatusCode(), cDup.Response.Body())
+	}
+}

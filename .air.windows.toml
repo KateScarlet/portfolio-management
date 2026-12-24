@@ -1,0 +1,25 @@
+# Air 配置文件（Windows）
+# 使用方式: air -c .air.windows.toml
+
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/main.exe ./cmd/server"
+  bin = "./tmp/main.exe"
+  include_ext = ["go", "tpl", "tmpl", "html", "sql"]
+  exclude_dir = ["tmp", "vendor", "node_modules", ".git", "web"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 500
+
+[color]
+  build = "yellow"
+  main = "magenta"
+  watcher = "cyan"
+  log = "white"
+
+[log]
+  time = false
+
+[misc]
+  clean_on_exit = false

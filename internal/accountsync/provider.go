@@ -32,6 +32,7 @@ type ProviderMeta struct {
 	SupportedSyncModes []string              `json:"supportedSyncModes"`
 	DefaultSyncMode    string                `json:"defaultSyncMode"`
 	SupportsOAuth      bool                  `json:"supportsOAuth,omitempty"`
+	OAuthFlow          string                `json:"oauthFlow,omitempty"`
 }
 
 // SyncedPosition represents a normalized holding snapshot returned by an external provider.
@@ -101,6 +102,14 @@ type OAuthProvider interface {
 	Provider
 	BuildAuthURL(creds Credentials) (string, error)
 	ExchangeCode(ctx context.Context, creds Credentials, callbackURLOrCode string) (Credentials, error)
+}
+
+// ScanOAuthProvider is optionally implemented by providers whose OAuth flow is
+// driven by a server-created scan-login session (such as 同花顺爱基金) rather
+// than a browser redirect callback URL.
+type ScanOAuthProvider interface {
+	OAuthProvider
+	StartScanSession(ctx context.Context, creds Credentials) (authURL string, sessionID string, err error)
 }
 
 // Registry holds registered account sync providers.

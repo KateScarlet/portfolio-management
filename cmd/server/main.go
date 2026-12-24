@@ -15,6 +15,7 @@ import (
 	"portfolio-management/internal/accountsync"
 	"portfolio-management/internal/accountsync/binance"
 	"portfolio-management/internal/accountsync/schwab"
+	"portfolio-management/internal/accountsync/thsfund"
 	"portfolio-management/internal/marketsource"
 	"portfolio-management/internal/marketsource/coingecko"
 	"portfolio-management/internal/marketsource/eastmoney"
@@ -111,6 +112,7 @@ func main() {
 	accountSyncRegistry := accountsync.NewRegistry(
 		binance.New(),
 		schwab.New(),
+		thsfund.New(),
 	)
 	accountSyncScheduler := scheduler.NewAccountSyncScheduler(
 		database,

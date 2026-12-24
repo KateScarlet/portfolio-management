@@ -73,6 +73,7 @@ export interface AccountProvider {
   supportedSyncModes: AccountSyncMode[]
   defaultSyncMode: AccountSyncMode
   supportsOAuth?: boolean
+  oauthFlow?: "callback" | "scan"
 }
 
 export interface AccountSyncSummary {
