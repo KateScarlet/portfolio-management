@@ -987,7 +987,10 @@ export default function HoldingsManager({
                                 <button
                                   type="button"
                                   onClick={() => openMoveModal(h)}
-                                  className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+                                  className={cn(
+                                    ACTION_PILL,
+                                    "hover:bg-indigo-50 hover:text-indigo-700"
+                                  )}
                                   title="调整组合或账户"
                                 >
                                   移动
@@ -1530,7 +1533,8 @@ export default function HoldingsManager({
                   )}
                   {isSelectedAPI ? (
                     <p className="mt-3 rounded-lg bg-indigo-50 px-2.5 py-2 text-[11px] text-indigo-800">
-                      API 托管持仓不可更换账户，仅支持调整所属投资组合（后续同步将保留新的组合归属）。
+                      API
+                      托管持仓不可更换账户，仅支持调整所属投资组合（后续同步将保留新的组合归属）。
                     </p>
                   ) : (
                     manualAccounts.length > 0 && (

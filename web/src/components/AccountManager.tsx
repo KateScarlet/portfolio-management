@@ -224,7 +224,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
     const isScan = selectedCreateProvider.oauthFlow === "scan"
     const codeOrSession = isScan ? newOAuthSessionId.trim() : newOAuthCallback.trim()
     if (!codeOrSession) {
-      setError(isScan ? "请先点击「1. 打开扫码授权页」并完成手机端确认" : "请先粘贴浏览器回调 URL 或授权码")
+      setError(
+        isScan ? "请先点击「1. 打开扫码授权页」并完成手机端确认" : "请先粘贴浏览器回调 URL 或授权码"
+      )
       return
     }
     setPendingAction("oauth-exchange-create")
@@ -256,7 +258,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
     const isScan = providerMeta?.oauthFlow === "scan"
     const codeOrSession = isScan ? editOAuthSessionId.trim() : editOAuthCallback.trim()
     if (!codeOrSession) {
-      setError(isScan ? "请先点击「1. 打开扫码授权页」并完成手机端确认" : "请先粘贴浏览器回调 URL 或授权码")
+      setError(
+        isScan ? "请先点击「1. 打开扫码授权页」并完成手机端确认" : "请先粘贴浏览器回调 URL 或授权码"
+      )
       return
     }
     setPendingAction(`oauth-exchange:${account.id}`)

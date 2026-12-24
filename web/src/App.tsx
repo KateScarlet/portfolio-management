@@ -155,23 +155,19 @@ export default function App() {
   const cardLayoutRef = useRef<PortfolioCardLayoutItem[]>(cardLayout)
   const layoutSaveSeqRef = useRef(0)
 
+  const userId = user?.id
+
   useEffect(() => {
     cardLayoutRef.current = cardLayout
   }, [cardLayout])
-
-  useEffect(() => {
-    if (viewMode !== "portfolio") {
-      setEditingLayout(false)
-    }
-  }, [viewMode])
 
   const updateCardLayout = useCallback(
     (updater: (prev: PortfolioCardLayoutItem[]) => PortfolioCardLayoutItem[]) => {
       const next = updater(cardLayoutRef.current)
       cardLayoutRef.current = next
       setCardLayout(next)
-      saveCardLayout(next, user?.id)
-      if (!user?.id) return
+      saveCardLayout(next, userId)
+      if (!userId) return
       const seq = ++layoutSaveSeqRef.current
       setLayoutSaving(true)
       setLayoutSaveError("")
@@ -182,7 +178,7 @@ export default function App() {
           const normalized = normalizeCardLayout(res.layout)
           cardLayoutRef.current = normalized
           setCardLayout(normalized)
-          saveCardLayout(normalized, user.id)
+          saveCardLayout(normalized, userId)
         })
         .catch((err) => {
           if (layoutSaveSeqRef.current !== seq) return
@@ -195,7 +191,7 @@ export default function App() {
           }
         })
     },
-    [user?.id]
+    [userId]
   )
 
   useLayoutEffect(() => {
@@ -487,7 +483,15 @@ export default function App() {
     if (setupMode === false) {
       api
         .fetchMe()
-        .then((u) => setUser(u))
+        .then((u) => {
+          setUser(u)
+          if (u?.id) {
+            const cached = loadCardLayout(u.id)
+            cardLayoutRef.current = cached
+            setCardLayout(cached)
+            setLayoutSaveError("")
+          }
+        })
         .catch(() => setUser(null))
         .finally(() => setAuthChecked(true))
     }
@@ -596,12 +600,8 @@ export default function App() {
   }, [user, applyAccounts])
 
   useEffect(() => {
-    if (!user?.id) return
+    if (!userId) return
     let cancelled = false
-    const cached = loadCardLayout(user.id)
-    cardLayoutRef.current = cached
-    setCardLayout(cached)
-    setLayoutSaveError("")
     api
       .fetchCardLayout()
       .then((res) => {
@@ -609,7 +609,8 @@ export default function App() {
         const normalized = normalizeCardLayout(res.layout)
         cardLayoutRef.current = normalized
         setCardLayout(normalized)
-        saveCardLayout(normalized, user.id)
+        setLayoutSaveError("")
+        saveCardLayout(normalized, userId)
       })
       .catch((e) => {
         console.error("Failed to load card layout", e)
@@ -617,7 +618,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [user?.id, settingsReloadNonce])
+  }, [userId, settingsReloadNonce])
 
   useEffect(() => {
     if (!currentPortfolio) return
@@ -1028,7 +1029,10 @@ export default function App() {
                 role="tab"
                 aria-selected={viewMode === "account"}
                 aria-controls="view-panel"
-                onClick={() => setViewMode("account")}
+                onClick={() => {
+                  setViewMode("account")
+                  setEditingLayout(false)
+                }}
                 className={`relative z-1 whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-3 sm:py-1 ${
                   viewMode === "account" ? "text-[#14161A]" : "text-[#5A6272] hover:text-[#14161A]"
                 }`}
@@ -1281,7 +1285,9 @@ export default function App() {
                         ? "rounded-2xl border-2 border-dashed border-indigo-200/90 bg-indigo-50/20 p-2"
                         : ""
                     } ${isDragging ? "opacity-50" : ""} ${
-                      isDragOver ? "border-indigo-500 bg-indigo-50/60 ring-2 ring-indigo-300/60" : ""
+                      isDragOver
+                        ? "border-indigo-500 bg-indigo-50/60 ring-2 ring-indigo-300/60"
+                        : ""
                     }`}
                   >
                     {editingLayout && (

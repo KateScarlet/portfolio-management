@@ -126,10 +126,7 @@ export function toggleCardWidth(
  * Preserves the classic 5/7 split whenever `dashboard` and `rebalance` are both
  * compact and sit adjacent to each other; otherwise compact cards use 6 columns.
  */
-export function getCardColSpanClass(
-  layout: PortfolioCardLayoutItem[],
-  index: number
-): string {
+export function getCardColSpanClass(layout: PortfolioCardLayoutItem[], index: number): string {
   const item = layout[index]
   if (!item || item.width === "full") {
     return "lg:col-span-12"
