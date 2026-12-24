@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react"
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react"
 import Decimal from "decimal.js"
-import { ChartPie, LoaderCircle, LogOut, RefreshCw } from "lucide-react"
+import { ChartPie, Eye, EyeOff, LoaderCircle, LogOut, RefreshCw } from "lucide-react"
 import { BTN_ICON } from "./components/ui/styles"
 import { usePortfolio } from "./usePortfolio"
 import { useExchangeRates } from "./useExchangeRates"
@@ -46,6 +46,15 @@ import AccountManager from "./components/AccountManager"
 
 const STORAGE_KEY = "selectedPortfolioId"
 const ACCOUNT_STORAGE_KEY = "selectedAccountId"
+const PRIVACY_STORAGE_KEY = "privacyMode"
+
+function getStoredPrivacyMode(): boolean {
+  try {
+    return localStorage.getItem(PRIVACY_STORAGE_KEY) === "true"
+  } catch {
+    return false
+  }
+}
 
 function getStoredViewMode(): "portfolio" | "account" {
   try {
@@ -104,10 +113,38 @@ export default function App() {
   const [currentPortfolio, setCurrentPortfolioState] = useState<Portfolio | null>(null)
   const [showPortfolioManager, setShowPortfolioManager] = useState(false)
   const [viewMode, setViewMode] = useState<"portfolio" | "account">(() => getStoredViewMode())
+  const [privacyMode, setPrivacyMode] = useState<boolean>(() => getStoredPrivacyMode())
   const [accounts, setAccounts] = useState<Account[]>([])
   const [currentAccount, setCurrentAccount] = useState<Account | null>(null)
   const [showAccountManager, setShowAccountManager] = useState(false)
   const accountsLoadedRef = useRef(false)
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.privacy = privacyMode ? "masked" : "visible"
+    try {
+      localStorage.setItem(PRIVACY_STORAGE_KEY, String(privacyMode))
+    } catch {
+      // Ignore localStorage errors
+    }
+  }, [privacyMode])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.code === "KeyP") {
+        const target = event.target as HTMLElement | null
+        if (
+          target &&
+          (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+        ) {
+          return
+        }
+        event.preventDefault()
+        setPrivacyMode((prev) => !prev)
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [])
 
   useEffect(() => {
     try {
@@ -790,6 +827,16 @@ export default function App() {
                 )}
               <button
                 type="button"
+                onClick={() => setPrivacyMode((prev) => !prev)}
+                aria-pressed={privacyMode}
+                className={`${BTN_ICON} ${privacyMode ? "bg-[#EFF1F5] text-[#14161A]" : ""}`}
+                title={privacyMode ? "显示金额 (Alt+P)" : "隐私模式：隐藏金额 (Alt+P)"}
+                aria-label={privacyMode ? "显示金额" : "隐藏金额"}
+              >
+                {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
                 onClick={handleShowSummary}
                 className={BTN_ICON}
                 title="查看投资组合汇总"
@@ -926,6 +973,14 @@ export default function App() {
                   currentPortfolioId={currentPortfolio.id}
                   onRefreshFunds={handleRefreshAvailableFunds}
                   displayCurrency={settings.displayCurrency}
+                  activeAssetFilter={holdingsAssetFilter}
+                  onSelectAsset={(assetId) => {
+                    setHoldingsAssetFilter((prev) => (prev === assetId ? "all" : assetId))
+                    holdingsSectionRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "start",
+                    })
+                  }}
                 />
               </div>
               <div className="flex h-full flex-col gap-4 sm:gap-6 lg:col-span-7">
@@ -972,7 +1027,7 @@ export default function App() {
                         : `每月${settings.snapshotDayOfMonth >= 31 ? "月末" : `${settings.snapshotDayOfMonth}日`} ${settings.snapshotTime}`
                 }
               />
-              <div ref={holdingsSectionRef}>
+              <div ref={holdingsSectionRef} className="scroll-mt-28 lg:scroll-mt-20">
                 <HoldingsManager
                   portfolioId={currentPortfolio.id}
                   holdings={holdings}

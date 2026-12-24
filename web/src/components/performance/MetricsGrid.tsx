@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Info } from "lucide-react"
 import { AnalyticsMetrics, ColorScheme } from "../../types"
 import { cn, formatCurrencyByCode, formatPercent, getProfitColor } from "../../utils"
@@ -51,6 +51,26 @@ export default function MetricsGrid({
   displayCurrency,
 }: MetricsGridProps) {
   const [activeTooltip, setActiveTooltip] = useState<string | null>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!activeTooltip) return
+    const handlePointerDown = (event: MouseEvent) => {
+      if (gridRef.current && !gridRef.current.contains(event.target as Node)) {
+        setActiveTooltip(null)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setActiveTooltip(null)
+    }
+    document.addEventListener("mousedown", handlePointerDown)
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown)
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [activeTooltip])
+
   const sharpeMeta = metrics.sharpeRatio !== null ? getSharpeLabel(metrics.sharpeRatio) : null
   const drawdownSub =
     metrics.maxDrawdownPeakDate && metrics.maxDrawdownTroughDate
@@ -70,6 +90,7 @@ export default function MetricsGrid({
         latestNav !== null
           ? `单位净值 ${latestNav.toFixed(4)}`
           : `区间盈亏 ${formatCurrencyByCode(metrics.periodProfit, displayCurrency)}`,
+      subSensitive: latestNav === null,
     },
     {
       label: "年化收益率 (CAGR)",
@@ -135,13 +156,19 @@ export default function MetricsGrid({
   ]
 
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
-      {cards.map((card) => {
+    <div ref={gridRef} className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
+      {cards.map((card, index) => {
         const isTooltipOpen = activeTooltip === card.label
+        const isPrimaryMetric = index < 4
         return (
           <div
             key={card.label}
-            className="min-w-0 rounded-xl border border-[#EEF0F4] bg-[#FAFBFD] p-3 transition-colors hover:border-[#DCE0E8] sm:p-3.5"
+            className={cn(
+              "min-w-0 rounded-xl border p-3 transition-colors sm:p-3.5",
+              isPrimaryMetric
+                ? "border-[#E6E9EF] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-[#CFD5DF]"
+                : "border-[#EEF0F4] bg-[#FAFBFD] hover:border-[#DCE0E8]"
+            )}
           >
             <div className="flex items-center justify-between gap-1.5">
               <span className="truncate text-[11px] font-medium text-[#767E8F]">{card.label}</span>
@@ -179,7 +206,14 @@ export default function MetricsGrid({
                 </span>
               )}
             </div>
-            <p className="mt-1 truncate font-mono text-[11px] text-[#767E8F]">{card.sub}</p>
+            <p
+              className={cn(
+                "mt-1 truncate font-mono text-[11px] text-[#767E8F]",
+                card.subSensitive && "privacy-sensitive"
+              )}
+            >
+              {card.sub}
+            </p>
             {isTooltipOpen && (
               <p className="mt-2 rounded-lg border border-[#E6E9EF] bg-white px-2.5 py-1.5 text-[11px] leading-relaxed text-[#4B5262]">
                 {card.tooltip}

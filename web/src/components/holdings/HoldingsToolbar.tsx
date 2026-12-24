@@ -226,7 +226,7 @@ export default function HoldingsToolbar({
             {filteredSummary?.allRatesAvailable && filteredCount > 0 && (
               <span>
                 小计{" "}
-                <span className="font-mono font-medium text-[#14161A]">
+                <span className="privacy-sensitive font-mono font-medium text-[#14161A]">
                   {formatCurrencyByCode(filteredSummary.totalDisplay, displayCurrency)}
                 </span>
               </span>

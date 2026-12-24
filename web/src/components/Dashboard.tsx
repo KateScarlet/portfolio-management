@@ -30,6 +30,8 @@ interface DashboardProps {
   currentPortfolioId: string
   onRefreshFunds: () => void
   displayCurrency: string
+  activeAssetFilter?: AssetId | "all"
+  onSelectAsset?: (assetId: AssetId) => void
 }
 
 const FUND_BTN_CLASS =
@@ -48,8 +50,11 @@ export default function Dashboard({
   currentPortfolioId,
   onRefreshFunds,
   displayCurrency,
+  activeAssetFilter = "all",
+  onSelectAsset,
 }: DashboardProps) {
   const [showDetails, setShowDetails] = useState(false)
+  const [hoveredAsset, setHoveredAsset] = useState<AssetId | null>(null)
   const [fundOperation, setFundOperation] = useState<{
     type: OperationType
     currency?: string
@@ -60,6 +65,7 @@ export default function Dashboard({
       const id = key as AssetId
       const value = toDecimal(assets[id]).toNumber()
       return {
+        id,
         name: ASSET_DEFINITIONS[id].name,
         value,
         color: ASSET_DEFINITIONS[id].color,
@@ -86,14 +92,14 @@ export default function Dashboard({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#767E8F]">
           <span>
             累计投入{" "}
-            <span className="font-mono font-medium text-[#4B5262]">
+            <span className="privacy-sensitive font-mono font-medium text-[#4B5262]">
               {formatCurrencyByCode(principal, displayCurrency)}
             </span>
           </span>
           {toDecimal(totalFees).gt(0) && (
             <span>
               手续费{" "}
-              <span className="font-mono font-medium text-[#4B5262]">
+              <span className="privacy-sensitive font-mono font-medium text-[#4B5262]">
                 {formatCurrencyByCode(totalFees, displayCurrency)}
               </span>
             </span>
@@ -101,7 +107,7 @@ export default function Dashboard({
         </div>
       </div>
 
-      <h2 className="mb-2.5 break-all font-mono text-[1.75rem] font-semibold leading-tight tracking-tight text-[#14161A] sm:break-normal sm:text-[2.25rem]">
+      <h2 className="privacy-sensitive mb-2.5 break-all font-mono text-[1.75rem] font-semibold leading-tight tracking-tight text-[#14161A] sm:break-normal sm:text-[2.25rem]">
         {formatCurrencyByCode(total, displayCurrency)}
       </h2>
 
@@ -119,8 +125,11 @@ export default function Dashboard({
           )}
           <span>
             {isPositive ? "+" : ""}
-            {formatPercent(returnRate)} ({isPositive ? "+" : ""}
-            {formatCurrencyByCode(profit.toString(), displayCurrency)})
+            {formatPercent(returnRate)}{" "}
+            <span className="privacy-sensitive">
+              ({isPositive ? "+" : ""}
+              {formatCurrencyByCode(profit.toString(), displayCurrency)})
+            </span>
           </span>
         </div>
       </div>
@@ -139,21 +148,32 @@ export default function Dashboard({
                 paddingAngle={2}
                 dataKey="value"
                 stroke="none"
+                onMouseEnter={(_, index) => setHoveredAsset(chartData[index]?.id ?? null)}
+                onMouseLeave={() => setHoveredAsset(null)}
               >
-                {chartData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.color} />
+                {chartData.map((entry) => (
+                  <Cell
+                    key={entry.id}
+                    fill={entry.color}
+                    fillOpacity={hoveredAsset && hoveredAsset !== entry.id ? 0.35 : 1}
+                    style={{ transition: "fill-opacity 180ms ease", cursor: onSelectAsset ? "pointer" : "default" }}
+                    onClick={onSelectAsset ? () => onSelectAsset(entry.id) : undefined}
+                  />
                 ))}
               </Pie>
               <Tooltip
-                formatter={(value) => formatCurrencyByCode(String(value), displayCurrency)}
-                itemStyle={{ color: "#374151", fontSize: "12px", fontFamily: "var(--font-mono)" }}
                 wrapperStyle={{ zIndex: 10 }}
-                contentStyle={{
-                  borderRadius: "0.75rem",
-                  border: "1px solid #E6E9EF",
-                  boxShadow: "0 8px 24px -6px rgba(15, 23, 42, 0.1)",
-                  backgroundColor: "#fff",
-                  padding: "8px 12px",
+                content={({ active, payload }) => {
+                  if (!active || !payload || payload.length === 0) return null
+                  const item = payload[0]
+                  return (
+                    <div className="rounded-xl border border-[#E6E9EF] bg-white px-3 py-2 text-xs shadow-[0_8px_24px_-6px_rgba(15,23,42,0.1)]">
+                      <span className="text-[#5A6272]">{item.name}：</span>
+                      <span className="privacy-sensitive font-mono font-medium text-[#14161A]">
+                        {formatCurrencyByCode(String(item.value ?? 0), displayCurrency)}
+                      </span>
+                    </div>
+                  )
                 }}
               />
             </PieChart>
@@ -167,17 +187,37 @@ export default function Dashboard({
           </div>
         )}
         {totalD.gt(0) && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-            <p
-              className={cn(
-                "font-mono text-2xl font-semibold tracking-tight",
-                getProfitColor(isPositive, colorScheme)
-              )}
-            >
-              {isPositive ? "+" : ""}
-              {formatPercent(returnRate)}
-            </p>
-            <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">累计收益</p>
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
+            {hoveredAsset ? (
+              <>
+                <p className="font-mono text-2xl font-semibold tracking-tight text-[#14161A]">
+                  {formatPercent(
+                    toDecimal(totalAssets).gt(0)
+                      ? toDecimal(assets[hoveredAsset] || "0").div(totalAssets).toNumber()
+                      : 0
+                  )}
+                </p>
+                <p className="mt-0.5 text-[11px] font-medium text-[#5A6272]">
+                  {ASSET_DEFINITIONS[hoveredAsset].name}
+                </p>
+                <p className="privacy-sensitive mt-0.5 max-w-28 truncate font-mono text-[10px] text-[#9AA2B1]">
+                  {formatCurrencyByCode(assets[hoveredAsset] || "0", displayCurrency)}
+                </p>
+              </>
+            ) : (
+              <>
+                <p
+                  className={cn(
+                    "font-mono text-2xl font-semibold tracking-tight",
+                    getProfitColor(isPositive, colorScheme)
+                  )}
+                >
+                  {isPositive ? "+" : ""}
+                  {formatPercent(returnRate)}
+                </p>
+                <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">累计收益</p>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -190,11 +230,27 @@ export default function Dashboard({
             ? toDecimal(value).div(totalAssets).toNumber()
             : 0
           const def = ASSET_DEFINITIONS[id]
+          const isSelected = activeAssetFilter === id
+          const isHovered = hoveredAsset === id
 
           return (
-            <div
+            <button
               key={id}
-              className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD] px-3 py-2.5 transition-colors hover:border-[#DCE0E8]"
+              type="button"
+              onClick={onSelectAsset ? () => onSelectAsset(id) : undefined}
+              onMouseEnter={() => setHoveredAsset(id)}
+              onMouseLeave={() => setHoveredAsset(null)}
+              aria-pressed={onSelectAsset ? isSelected : undefined}
+              title={onSelectAsset ? `点击筛选${def.name}持仓` : undefined}
+              className={cn(
+                "w-full rounded-xl border px-3 py-2.5 text-left transition-all",
+                isSelected
+                  ? "border-[#14161A] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                  : isHovered
+                    ? "border-[#CFD5DF] bg-white"
+                    : "border-[#EEF0F4] bg-[#FAFBFD] hover:border-[#DCE0E8] hover:bg-white",
+                !onSelectAsset && "cursor-default"
+              )}
             >
               <div className="flex items-center gap-2">
                 <div
@@ -209,10 +265,19 @@ export default function Dashboard({
                   {formatPercent(percentage)}
                 </span>
               </div>
-              <p className="mt-1 truncate pl-4 font-mono text-[11px] text-[#767E8F]">
+              <p className="privacy-sensitive mt-1 truncate pl-4 font-mono text-[11px] text-[#767E8F]">
                 {formatCurrencyByCode(value, displayCurrency)}
               </p>
-            </div>
+              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#EEF0F4]">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, percentage * 100))}%`,
+                    backgroundColor: def.color === "#E9ECEF" ? "#BFC6D2" : def.color,
+                  }}
+                />
+              </div>
+            </button>
           )
         })}
       </div>
@@ -226,7 +291,9 @@ export default function Dashboard({
             className="inline-flex items-center gap-1 font-mono text-sm font-semibold text-[#14161A] transition-colors hover:text-sky-700"
             title="点击查看详情"
           >
-            {formatCurrencyByCode(totalFunds.toString(), displayCurrency)}
+            <span className="privacy-sensitive">
+              {formatCurrencyByCode(totalFunds.toString(), displayCurrency)}
+            </span>
             <ChevronDown
               className={cn(
                 "h-3.5 w-3.5 text-[#767E8F] transition-transform duration-200",
@@ -241,7 +308,7 @@ export default function Dashboard({
             {availableFunds.map((f) => (
               <div key={f.currency} className="flex items-center justify-between px-1">
                 <span className="text-xs text-[#767E8F]">{f.currency}</span>
-                <span className="font-mono text-xs font-medium text-[#14161A]">
+                <span className="privacy-sensitive font-mono text-xs font-medium text-[#14161A]">
                   {formatCurrencyByCode(f.amount, f.currency)}
                 </span>
               </div>

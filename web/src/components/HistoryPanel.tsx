@@ -31,6 +31,8 @@ interface HistoryPanelProps {
   displayCurrency: string
 }
 
+const INITIAL_VISIBLE_COUNT = 10
+
 export default function HistoryPanel({
   history,
   onDeleteRecord,
@@ -41,10 +43,14 @@ export default function HistoryPanel({
   const isDesktop = useMediaQuery("(min-width: 768px)")
   const [deletingRecord, setDeletingRecord] = useState<PortfolioRecord | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [showAll, setShowAll] = useState(false)
 
   if (history.length === 0) {
     return null
   }
+
+  const hasMore = history.length > INITIAL_VISIBLE_COUNT
+  const visibleHistory = showAll ? history : history.slice(0, INITIAL_VISIBLE_COUNT)
 
   return (
     <div className={cn(CARD_CLASS, "flex flex-col overflow-hidden")}>
@@ -61,18 +67,18 @@ export default function HistoryPanel({
             <thead className={TABLE_HEAD_CLASS}>
               <tr>
                 <th className="px-6 py-3">日期</th>
-                <th className="px-6 py-3">总价值</th>
-                <th className="px-6 py-3">净投入</th>
-                <th className="px-6 py-3">累计盈亏</th>
-                <th className="px-6 py-3">股票</th>
-                <th className="px-6 py-3">债券</th>
-                <th className="px-6 py-3">商品</th>
-                <th className="px-6 py-3">现金</th>
+                <th className="px-6 py-3 text-right">总价值</th>
+                <th className="px-6 py-3 text-right">净投入</th>
+                <th className="px-6 py-3 text-right">累计盈亏</th>
+                <th className="px-6 py-3 text-right">股票</th>
+                <th className="px-6 py-3 text-right">债券</th>
+                <th className="px-6 py-3 text-right">商品</th>
+                <th className="px-6 py-3 text-right">现金</th>
                 <th className="px-6 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F3F6] bg-white text-[#14161A]">
-              {history.map((record) => {
+              {visibleHistory.map((record) => {
                 const recordCurrency = record.currency || displayCurrency
                 const principal = record.principal
                 const profit = toDecimal(record.total).minus(principal)
@@ -101,18 +107,18 @@ export default function HistoryPanel({
                           {record.source === "auto" && <span className={BADGE_CURRENCY}>自动</span>}
                         </span>
                       </td>
-                      <td className="px-6 py-3.5 font-mono text-sm font-semibold text-[#14161A]">
+                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-sm font-semibold text-[#14161A]">
                         {formatCurrencyByCode(record.total, recordCurrency)}
                       </td>
-                      <td className="px-6 py-3.5 font-mono text-sm text-[#4B5262]">
+                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-sm text-[#4B5262]">
                         {toDecimal(principal).isPositive()
                           ? formatCurrencyByCode(principal, recordCurrency)
                           : "-"}
                       </td>
-                      <td className="px-6 py-3.5 font-mono text-sm">
+                      <td className="px-6 py-3.5 text-right font-mono text-sm">
                         {toDecimal(principal).isPositive() ? (
                           <div className={getProfitColor(isPositive, colorScheme)}>
-                            <p className="font-medium">
+                            <p className="privacy-sensitive font-medium">
                               {isPositive ? "+" : ""}
                               {formatCurrencyByCode(profit.toString(), recordCurrency)}
                             </p>
@@ -125,16 +131,16 @@ export default function HistoryPanel({
                           <span className="text-[#9AA2B1]">-</span>
                         )}
                       </td>
-                      <td className="px-6 py-3.5 font-mono text-xs text-[#767E8F]">
+                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]">
                         {formatCurrencyByCode(record.assets.stocks || 0, recordCurrency)}
                       </td>
-                      <td className="px-6 py-3.5 font-mono text-xs text-[#767E8F]">
+                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]">
                         {formatCurrencyByCode(record.assets.bonds || 0, recordCurrency)}
                       </td>
-                      <td className="px-6 py-3.5 font-mono text-xs text-[#767E8F]">
+                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]">
                         {formatCurrencyByCode(record.assets.commodities || 0, recordCurrency)}
                       </td>
-                      <td className="px-6 py-3.5 font-mono text-xs text-[#767E8F]">
+                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]">
                         {formatCurrencyByCode(record.assets.cash || 0, recordCurrency)}
                       </td>
                       <td className="px-6 py-3.5 text-right">
@@ -187,15 +193,15 @@ export default function HistoryPanel({
                                       <td className="py-2 text-right text-[#4B5262]">
                                         {formatPrice(h.price, h.currency || "CNY")}
                                       </td>
-                                      <td className="py-2 text-right font-medium text-[#14161A]">
+                                      <td className="privacy-sensitive py-2 text-right font-medium text-[#14161A]">
                                         {formatCurrencyByCode(h.value, h.currency || "CNY")}
                                       </td>
-                                      <td className="py-2 text-right text-[#5A6272]">
+                                      <td className="privacy-sensitive py-2 text-right text-[#5A6272]">
                                         {formatCurrencyByCode(h.cost, h.currency || "CNY")}
                                       </td>
                                       <td
                                         className={cn(
-                                          "py-2 text-right font-medium",
+                                          "privacy-sensitive py-2 text-right font-medium",
                                           getProfitColor(!pnl.isNegative(), colorScheme)
                                         )}
                                       >
@@ -219,7 +225,7 @@ export default function HistoryPanel({
         </div>
       ) : (
         <div className="divide-y divide-[#EEF0F4] bg-white">
-          {history.map((record) => {
+          {visibleHistory.map((record) => {
             const recordCurrency = record.currency || displayCurrency
             const principal = record.principal
             const profit = toDecimal(record.total).minus(principal)
@@ -266,12 +272,12 @@ export default function HistoryPanel({
                   onClick={() => setExpandedId(isExpanded ? null : record.id)}
                 >
                   <div className="min-w-0">
-                    <p className="font-mono text-base font-semibold text-[#14161A]">
+                    <p className="privacy-sensitive font-mono text-base font-semibold text-[#14161A]">
                       {formatCurrencyByCode(record.total, recordCurrency)}
                     </p>
                     <p className="mt-0.5 text-[11px] text-[#767E8F]">
                       净投入{" "}
-                      <span className="font-mono">
+                      <span className="privacy-sensitive font-mono">
                         {toDecimal(principal).isPositive()
                           ? formatCurrencyByCode(principal, recordCurrency)
                           : "-"}
@@ -285,7 +291,7 @@ export default function HistoryPanel({
                         getProfitColor(isPositive, colorScheme)
                       )}
                     >
-                      <p className="font-medium">
+                      <p className="privacy-sensitive font-medium">
                         {isPositive ? "+" : ""}
                         {formatCurrencyByCode(profit.toString(), recordCurrency)}
                       </p>
@@ -302,25 +308,25 @@ export default function HistoryPanel({
                 <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-[#FAFBFD] px-3 py-2 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[#767E8F]">股票</span>
-                    <span className="truncate font-mono text-[#4B5262]">
+                    <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
                       {formatCurrencyByCode(record.assets.stocks || 0, recordCurrency)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[#767E8F]">债券</span>
-                    <span className="truncate font-mono text-[#4B5262]">
+                    <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
                       {formatCurrencyByCode(record.assets.bonds || 0, recordCurrency)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[#767E8F]">商品</span>
-                    <span className="truncate font-mono text-[#4B5262]">
+                    <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
                       {formatCurrencyByCode(record.assets.commodities || 0, recordCurrency)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[#767E8F]">现金</span>
-                    <span className="truncate font-mono text-[#4B5262]">
+                    <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
                       {formatCurrencyByCode(record.assets.cash || 0, recordCurrency)}
                     </span>
                   </div>
@@ -355,12 +361,12 @@ export default function HistoryPanel({
                                 )}
                               </div>
                               <div className="shrink-0 text-right font-mono">
-                                <p className="font-semibold text-[#14161A]">
+                                <p className="privacy-sensitive font-semibold text-[#14161A]">
                                   {formatCurrencyByCode(h.value, currency)}
                                 </p>
                                 <p
                                   className={cn(
-                                    "mt-0.5 text-[11px] font-medium",
+                                    "privacy-sensitive mt-0.5 text-[11px] font-medium",
                                     getProfitColor(!pnl.isNegative(), colorScheme)
                                   )}
                                 >
@@ -373,7 +379,12 @@ export default function HistoryPanel({
                               <span>
                                 {toDecimal(h.shares).toFixed(2)} × {formatPrice(h.price, currency)}
                               </span>
-                              <span>成本 {formatCurrencyByCode(h.cost, currency)}</span>
+                              <span>
+                                成本{" "}
+                                <span className="privacy-sensitive">
+                                  {formatCurrencyByCode(h.cost, currency)}
+                                </span>
+                              </span>
                             </div>
                           </div>
                         )
@@ -384,6 +395,21 @@ export default function HistoryPanel({
               </div>
             )
           })}
+        </div>
+      )}
+
+      {hasMore && (
+        <div className="border-t border-[#EEF0F4] bg-[#FAFBFD]/70 px-4 py-2.5 text-center">
+          <button
+            type="button"
+            onClick={() => setShowAll((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-[#5A6272] transition-colors hover:bg-[#EEF0F4] hover:text-[#14161A]"
+          >
+            {showAll ? "收起历史记录" : `展开全部 ${history.length} 条记录`}
+            <ChevronDown
+              className={cn("h-3.5 w-3.5 transition-transform", showAll && "rotate-180")}
+            />
+          </button>
         </div>
       )}
 

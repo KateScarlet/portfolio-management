@@ -267,10 +267,15 @@ export default function AccountView({
           <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
             {hasCost || hasDividends ? (
               <div>
-                <p>{hasCost ? formatCurrencyByCode(h.cost, h.currency || "CNY") : "-"}</p>
+                <p className="privacy-sensitive">
+                  {hasCost ? formatCurrencyByCode(h.cost, h.currency || "CNY") : "-"}
+                </p>
                 {hasDividends && (
                   <p className="text-[11px] text-amber-700">
-                    累计分红 {formatCurrencyByCode(h.totalDividends || "0", h.currency || "CNY")}
+                    累计分红{" "}
+                    <span className="privacy-sensitive">
+                      {formatCurrencyByCode(h.totalDividends || "0", h.currency || "CNY")}
+                    </span>
                   </p>
                 )}
               </div>
@@ -280,7 +285,7 @@ export default function AccountView({
           </td>
           <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
             <div>
-              <p className={cn("font-medium", profitColor)}>
+              <p className={cn("privacy-sensitive font-medium", profitColor)}>
                 {profit.isPositive() ? "+" : ""}
                 {formatCurrencyByCode(profit.toString(), h.currency || "CNY")}
               </p>
@@ -292,16 +297,21 @@ export default function AccountView({
               ) : hasActivity ? (
                 <p className="text-[11px] text-emerald-600">
                   已回本
-                  {cost.isNegative()
-                    ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), h.currency || "CNY")}`
-                    : ""}
+                  {cost.isNegative() ? (
+                    <span className="privacy-sensitive">
+                      {" · 净回收 "}
+                      {formatCurrencyByCode(cost.abs().toString(), h.currency || "CNY")}
+                    </span>
+                  ) : (
+                    ""
+                  )}
                 </p>
               ) : (
                 <p className="text-[11px] text-[#9AA2B1]">-</p>
               )}
             </div>
           </td>
-          <td className="px-6 py-4 text-right font-mono text-sm font-semibold text-[#14161A]">
+          <td className="privacy-sensitive px-6 py-4 text-right font-mono text-sm font-semibold text-[#14161A]">
             {formatCurrencyByCode(h.value, h.currency || "CNY")}
           </td>
           <td
@@ -366,10 +376,10 @@ export default function AccountView({
                         <td className="py-2 text-right font-mono text-[#4B5262]">
                           {lot.costPrice ? formatPrice(lot.costPrice, h.currency || "CNY") : "-"}
                         </td>
-                        <td className="py-2 text-right font-mono text-[#14161A]">
+                        <td className="privacy-sensitive py-2 text-right font-mono text-[#14161A]">
                           {lot.cost ? formatCurrencyByCode(lot.cost, h.currency || "CNY") : "-"}
                         </td>
-                        <td className="py-2 text-right font-mono text-[#767E8F]">
+                        <td className="privacy-sensitive py-2 text-right font-mono text-[#767E8F]">
                           {lot.fee ? formatCurrencyByCode(lot.fee, h.currency || "CNY") : "-"}
                         </td>
                       </tr>
@@ -435,10 +445,10 @@ export default function AccountView({
           </div>
 
           <div className="shrink-0 text-right font-mono">
-            <p className="text-sm font-semibold text-[#14161A]">
+            <p className="privacy-sensitive text-sm font-semibold text-[#14161A]">
               {formatCurrencyByCode(h.value, currency)}
             </p>
-            <p className={cn("mt-0.5 text-xs font-medium", profitColor)}>
+            <p className={cn("privacy-sensitive mt-0.5 text-xs font-medium", profitColor)}>
               {profit.isPositive() ? "+" : ""}
               {formatCurrencyByCode(profit.toString(), currency)}
             </p>
@@ -450,9 +460,14 @@ export default function AccountView({
             ) : hasActivity ? (
               <p className="text-[11px] text-emerald-600">
                 已回本
-                {cost.isNegative()
-                  ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), currency)}`
-                  : ""}
+                {cost.isNegative() ? (
+                  <span className="privacy-sensitive">
+                    {" · 净回收 "}
+                    {formatCurrencyByCode(cost.abs().toString(), currency)}
+                  </span>
+                ) : (
+                  ""
+                )}
               </p>
             ) : (
               <p className="text-[11px] text-[#9AA2B1]">-</p>
@@ -476,10 +491,15 @@ export default function AccountView({
             <p className="text-[11px] text-[#767E8F]">净投入</p>
             {hasCost || hasDividends ? (
               <div className="mt-0.5 font-mono text-[#4B5262]">
-                <p className="truncate">{hasCost ? formatCurrencyByCode(h.cost, currency) : "-"}</p>
+                <p className="privacy-sensitive truncate">
+                  {hasCost ? formatCurrencyByCode(h.cost, currency) : "-"}
+                </p>
                 {hasDividends && (
                   <p className="truncate text-[11px] text-amber-700">
-                    分红 {formatCurrencyByCode(h.totalDividends || "0", currency)}
+                    分红{" "}
+                    <span className="privacy-sensitive">
+                      {formatCurrencyByCode(h.totalDividends || "0", currency)}
+                    </span>
                   </p>
                 )}
               </div>
@@ -531,7 +551,7 @@ export default function AccountView({
                         {lot.date ? new Date(lot.date).toLocaleDateString() : "-"}
                       </span>
                     </span>
-                    <span className="font-mono font-medium text-[#14161A]">
+                    <span className="privacy-sensitive font-mono font-medium text-[#14161A]">
                       {lot.cost ? formatCurrencyByCode(lot.cost, currency) : "-"}
                     </span>
                   </div>
@@ -541,7 +561,12 @@ export default function AccountView({
                       {lot.costPrice ? formatPrice(lot.costPrice, currency) : "-"}
                     </span>
                     {lot.fee && toDecimal(lot.fee).isPositive() && (
-                      <span>手续费 {formatCurrencyByCode(lot.fee, currency)}</span>
+                      <span>
+                        手续费{" "}
+                        <span className="privacy-sensitive">
+                          {formatCurrencyByCode(lot.fee, currency)}
+                        </span>
+                      </span>
                     )}
                   </div>
                 </div>

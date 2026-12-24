@@ -264,18 +264,24 @@ export default function LotRow({
             </span>
             <span className="text-[#4B5262] sm:w-28 sm:text-right">
               <span className="font-sans text-[#9AA2B1]">成本 </span>
-              {formatCurrencyByCode(lot.cost || 0, holding.currency || "CNY")}
+              <span className="privacy-sensitive">
+                {formatCurrencyByCode(lot.cost || 0, holding.currency || "CNY")}
+              </span>
             </span>
             <span className="text-[#14161A] sm:w-28 sm:text-right">
               <span className="font-sans text-[#9AA2B1]">价值 </span>
-              {formatCurrencyByCode(lot.valueAdded || 0, holding.currency || "CNY")}
+              <span className="privacy-sensitive">
+                {formatCurrencyByCode(lot.valueAdded || 0, holding.currency || "CNY")}
+              </span>
             </span>
           </>
         )}
         {toDecimal(lot.fee).isPositive() && (
           <span className="text-[11px] text-[#767E8F]">
             <span className="font-sans text-[#9AA2B1]">手续费 </span>
-            {formatCurrencyByCode(lot.fee || 0, holding.currency || "CNY")}
+            <span className="privacy-sensitive">
+              {formatCurrencyByCode(lot.fee || 0, holding.currency || "CNY")}
+            </span>
           </span>
         )}
         <div className="flex shrink-0 items-center gap-1 font-sans">

@@ -62,6 +62,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+.privacy-sensitive {
+  transition: filter 180ms ease;
+}
+
+[data-privacy="masked"] .privacy-sensitive,
+[data-privacy="masked"] .privacy-chart-yaxis .recharts-yAxis .recharts-cartesian-axis-tick-value {
+  filter: blur(7px);
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .privacy-sensitive {
+    transition: none;
+  }
+}
+
 @keyframes view-content-enter-from-left {
   from {
     opacity: 0;

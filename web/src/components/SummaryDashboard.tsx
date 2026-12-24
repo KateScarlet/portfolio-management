@@ -138,17 +138,20 @@ export default function SummaryDashboard({
             hint="当前全部组合市值"
             icon={<WalletCards size={18} />}
             featured
+            sensitive
           />
           <MetricCard
             label="累计投入"
             value={formatCurrencyByCode(summary.principal, displayCurrency)}
             hint="净转入本金"
+            sensitive
           />
           <MetricCard
             label="累计收益"
             value={formatCurrencyByCode(totalPerformance.profit.toString(), displayCurrency)}
             hint="总资产减累计投入"
             valueClass={performanceClass(totalPerformance.profit.comparedTo(0))}
+            sensitive
           />
           <MetricCard
             label="收益率"
@@ -184,7 +187,7 @@ export default function SummaryDashboard({
               >
                 <div className="absolute inset-7 flex flex-col items-center justify-center rounded-full bg-white shadow-[inset_0_0_0_1px_#EEF0F4]">
                   <span className="text-[11px] text-[#767E8F]">总资产</span>
-                  <span className="mt-1 max-w-27 truncate font-mono text-sm font-semibold text-[#14161A]">
+                  <span className="privacy-sensitive mt-1 max-w-27 truncate font-mono text-sm font-semibold text-[#14161A]">
                     {formatCurrencyByCode(summary.total, displayCurrency)}
                   </span>
                 </div>
@@ -211,7 +214,7 @@ export default function SummaryDashboard({
                       <p className="mt-1.5 font-mono text-base font-semibold text-[#14161A]">
                         {percent.toFixed(1)}%
                       </p>
-                      <p className="mt-0.5 truncate font-mono text-[11px] text-[#767E8F]">
+                      <p className="privacy-sensitive mt-0.5 truncate font-mono text-[11px] text-[#767E8F]">
                         {formatCurrencyByCode(value, displayCurrency)}
                       </p>
                     </div>
@@ -263,7 +266,7 @@ export default function SummaryDashboard({
                               </p>
                             </div>
                             <div className="shrink-0 text-right">
-                              <p className="font-mono text-sm font-semibold text-[#14161A]">
+                              <p className="privacy-sensitive font-mono text-sm font-semibold text-[#14161A]">
                                 {formatCurrencyByCode(portfolio.total, displayCurrency)}
                               </p>
                               <p
@@ -299,7 +302,7 @@ export default function SummaryDashboard({
                           <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-[#767E8F]">
                             <span>
                               投入{" "}
-                              <span className="font-mono">
+                              <span className="privacy-sensitive font-mono">
                                 {formatCurrencyByCode(portfolio.principal, displayCurrency)}
                               </span>
                             </span>
@@ -310,7 +313,12 @@ export default function SummaryDashboard({
                               )}
                             >
                               收益{" "}
-                              {formatCurrencyByCode(performance.profit.toString(), displayCurrency)}
+                              <span className="privacy-sensitive">
+                                {formatCurrencyByCode(
+                                  performance.profit.toString(),
+                                  displayCurrency
+                                )}
+                              </span>
                             </span>
                           </div>
                         </div>
@@ -365,6 +373,7 @@ function MetricCard({
   hint,
   icon,
   featured = false,
+  sensitive = false,
   valueClass = "text-[#14161A]",
 }: {
   label: string
@@ -372,6 +381,7 @@ function MetricCard({
   hint: string
   icon?: ReactNode
   featured?: boolean
+  sensitive?: boolean
   valueClass?: string
 }) {
   return (
@@ -390,6 +400,7 @@ function MetricCard({
       <p
         className={cn(
           "mt-3 truncate font-mono text-base font-semibold tracking-tight sm:text-xl",
+          sensitive && "privacy-sensitive",
           featured ? "text-white" : valueClass
         )}
       >

@@ -196,7 +196,7 @@ export default function RebalancePanel({
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-600" />
               <span>
                 可用资金{" "}
-                <strong className="font-mono">
+                <strong className="privacy-sensitive font-mono">
                   {formatCurrencyByCode(plan.unallocatedCash, displayCurrency)}
                 </strong>
                 ，可优先只买不卖降低偏离
@@ -243,7 +243,10 @@ export default function RebalancePanel({
                       onClick={() => setCashInput(toCleanAmountInput(plan.unallocatedCash))}
                       className={presetBtnClass}
                     >
-                      可用资金 {formatCurrencyByCode(plan.unallocatedCash, displayCurrency)}
+                      可用资金{" "}
+                      <span className="privacy-sensitive">
+                        {formatCurrencyByCode(plan.unallocatedCash, displayCurrency)}
+                      </span>
                     </button>
                   )}
                   {fullRebalanceCashD.gt(0) && (
@@ -252,7 +255,10 @@ export default function RebalancePanel({
                       onClick={() => setCashInput(toCleanAmountInput(plan.fullRebalanceCashNeeded))}
                       className={presetBtnClass}
                     >
-                      完全达标 {formatCurrencyByCode(plan.fullRebalanceCashNeeded, displayCurrency)}
+                      完全达标{" "}
+                      <span className="privacy-sensitive">
+                        {formatCurrencyByCode(plan.fullRebalanceCashNeeded, displayCurrency)}
+                      </span>
                     </button>
                   )}
                   <button
@@ -303,7 +309,7 @@ export default function RebalancePanel({
               {totalBuyD.gt(0) && (
                 <span>
                   预计买入{" "}
-                  <span className="font-mono font-medium text-emerald-700">
+                  <span className="privacy-sensitive font-mono font-medium text-emerald-700">
                     {formatCurrencyByCode(plan.totalBuy, displayCurrency)}
                   </span>
                 </span>
@@ -311,7 +317,7 @@ export default function RebalancePanel({
               {totalSellD.gt(0) && (
                 <span>
                   预计卖出{" "}
-                  <span className="font-mono font-medium text-amber-700">
+                  <span className="privacy-sensitive font-mono font-medium text-amber-700">
                     {formatCurrencyByCode(plan.totalSell, displayCurrency)}
                   </span>
                 </span>
@@ -319,7 +325,7 @@ export default function RebalancePanel({
               {mode === "buy-only" && fullRebalanceCashD.gt(0) && (
                 <span>
                   零卖出达标需新增{" "}
-                  <span className="font-mono font-medium text-[#14161A]">
+                  <span className="privacy-sensitive font-mono font-medium text-[#14161A]">
                     {formatCurrencyByCode(plan.fullRebalanceCashNeeded, displayCurrency)}
                   </span>
                 </span>
@@ -394,7 +400,7 @@ export default function RebalancePanel({
                   <AssetIcon assetId={item.id} />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-[#14161A]">{item.def.name}</p>
-                    <p className="font-mono text-[11px] text-[#767E8F]">
+                    <p className="privacy-sensitive font-mono text-[11px] text-[#767E8F]">
                       {formatCurrencyByCode(item.currentValue, displayCurrency)}
                     </p>
                   </div>
@@ -427,7 +433,7 @@ export default function RebalancePanel({
                   >
                     {item.action === "buy" ? "补仓" : item.action === "sell" ? "减仓" : "保持"}
                     {item.action !== "keep" && (
-                      <span className="font-mono">
+                      <span className="privacy-sensitive font-mono">
                         {formatCurrencyByCode(absDelta.toString(), displayCurrency)}
                       </span>
                     )}
@@ -512,7 +518,7 @@ export default function RebalancePanel({
                               </div>
                             </div>
                             <div className="shrink-0 text-right font-mono">
-                              <p className="font-medium text-[#14161A]">{nativeText}</p>
+                              <p className="privacy-sensitive font-medium text-[#14161A]">{nativeText}</p>
                               {hs.rateMissing ? (
                                 <p className="text-[10px] text-amber-700">缺少汇率</p>
                               ) : hs.estimatedShares ? (

@@ -22,7 +22,7 @@ export default function PortfolioSelector({
   return (
     <div
       className={cn(
-        "inline-flex min-w-0 max-w-full items-center rounded-xl border border-[#DCE0E8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-[#BFC6D2]",
+        "inline-flex min-w-0 max-w-full items-center rounded-xl border border-[#DCE0E8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all hover:border-[#BFC6D2] focus-within:border-[#14161A] focus-within:ring-3 focus-within:ring-[#14161A]/8",
         className
       )}
     >
@@ -48,7 +48,7 @@ export default function PortfolioSelector({
       <button
         type="button"
         onClick={onManage}
-        className="shrink-0 whitespace-nowrap px-2.5 py-2 text-xs font-medium text-[#5A6272] transition-colors hover:text-[#14161A] sm:py-1.5"
+        className="shrink-0 whitespace-nowrap rounded-r-xl px-2.5 py-2 text-xs font-medium text-[#5A6272] transition-colors hover:bg-[#F8F9FB] hover:text-[#14161A] sm:py-1.5"
         title="管理投资组合"
       >
         管理

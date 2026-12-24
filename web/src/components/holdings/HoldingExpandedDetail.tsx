@@ -110,7 +110,7 @@ export function HoldingExpandedDetailContent({
                     </span>
                   </span>
                   <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right">
-                    <span className="font-medium text-amber-700 sm:w-24 sm:text-right">
+                    <span className="privacy-sensitive font-medium text-amber-700 sm:w-24 sm:text-right">
                       +{formatCurrencyByCode(div.netAmount, div.currency || "CNY")}
                     </span>
                     {div.type === "reinvest" && toDecimal(div.reinvestedShares).isPositive() && (

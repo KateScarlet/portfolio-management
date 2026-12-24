@@ -673,7 +673,7 @@ export default function HoldingsManager({
                             }
                             return (
                               <div>
-                                <p>
+                                <p className="privacy-sensitive">
                                   {hasCost
                                     ? formatCurrencyByCode(h.cost, h.currency || "CNY")
                                     : "-"}
@@ -681,10 +681,12 @@ export default function HoldingsManager({
                                 {hasDividends && (
                                   <p className="text-[11px] text-amber-700">
                                     累计分红{" "}
-                                    {formatCurrencyByCode(
-                                      h.totalDividends || "0",
-                                      h.currency || "CNY"
-                                    )}
+                                    <span className="privacy-sensitive">
+                                      {formatCurrencyByCode(
+                                        h.totalDividends || "0",
+                                        h.currency || "CNY"
+                                      )}
+                                    </span>
                                   </p>
                                 )}
                               </div>
@@ -713,7 +715,7 @@ export default function HoldingsManager({
                               toDecimal(h.totalDividends || "0").isPositive()
                             return (
                               <div>
-                                <p className={cn("font-medium", profitColor)}>
+                                <p className={cn("privacy-sensitive font-medium", profitColor)}>
                                   {isPositive ? "+" : ""}
                                   {formatCurrencyByCode(profit.toString(), h.currency || "CNY")}
                                 </p>
@@ -725,9 +727,17 @@ export default function HoldingsManager({
                                 ) : hasActivity ? (
                                   <p className="text-[11px] text-emerald-600">
                                     已回本
-                                    {cost.isNegative()
-                                      ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), h.currency || "CNY")}`
-                                      : ""}
+                                    {cost.isNegative() ? (
+                                      <span className="privacy-sensitive">
+                                        {" · 净回收 "}
+                                        {formatCurrencyByCode(
+                                          cost.abs().toString(),
+                                          h.currency || "CNY"
+                                        )}
+                                      </span>
+                                    ) : (
+                                      ""
+                                    )}
                                   </p>
                                 ) : (
                                   <p className="text-[11px] text-[#9AA2B1]">-</p>
@@ -744,7 +754,9 @@ export default function HoldingsManager({
                             renderValuationEditor(h)
                           ) : (
                             <div>
-                              <p>{formatCurrencyByCode(h.value, h.currency || "CNY")}</p>
+                              <p className="privacy-sensitive">
+                                {formatCurrencyByCode(h.value, h.currency || "CNY")}
+                              </p>
                               {weightPct !== null && (
                                 <p className="text-[11px] font-normal text-[#9AA2B1]">
                                   占比 {weightPct.toFixed(1)}%
@@ -918,7 +930,7 @@ export default function HoldingsManager({
                     </div>
 
                     <div className="shrink-0 text-right font-mono">
-                      <p className="text-sm font-semibold text-[#14161A]">
+                      <p className="privacy-sensitive text-sm font-semibold text-[#14161A]">
                         {formatCurrencyByCode(h.value, currency)}
                       </p>
                       {weightPct !== null && (
@@ -926,7 +938,7 @@ export default function HoldingsManager({
                       )}
                       {hasFiniteNumbers ? (
                         <>
-                          <p className={cn("mt-0.5 text-xs font-medium", profitColor)}>
+                          <p className={cn("privacy-sensitive mt-0.5 text-xs font-medium", profitColor)}>
                             {isPositive ? "+" : ""}
                             {formatCurrencyByCode(profit.toString(), currency)}
                           </p>
@@ -938,9 +950,14 @@ export default function HoldingsManager({
                           ) : hasActivity ? (
                             <p className="text-[11px] text-emerald-600">
                               已回本
-                              {cost.isNegative()
-                                ? ` · 净回收 ${formatCurrencyByCode(cost.abs().toString(), currency)}`
-                                : ""}
+                              {cost.isNegative() ? (
+                                <span className="privacy-sensitive">
+                                  {" · 净回收 "}
+                                  {formatCurrencyByCode(cost.abs().toString(), currency)}
+                                </span>
+                              ) : (
+                                ""
+                              )}
                             </p>
                           ) : (
                             <p className="text-[11px] text-[#9AA2B1]">-</p>
@@ -984,12 +1001,15 @@ export default function HoldingsManager({
                       <p className="text-[11px] text-[#767E8F]">净投入</p>
                       {hasCost || hasDividends ? (
                         <div className="mt-0.5 font-mono text-[#4B5262]">
-                          <p className="truncate">
+                          <p className="privacy-sensitive truncate">
                             {hasCost ? formatCurrencyByCode(h.cost, currency) : "-"}
                           </p>
                           {hasDividends && (
                             <p className="truncate text-[11px] text-amber-700">
-                              累计分红 {formatCurrencyByCode(h.totalDividends || "0", currency)}
+                              累计分红{" "}
+                              <span className="privacy-sensitive">
+                                {formatCurrencyByCode(h.totalDividends || "0", currency)}
+                              </span>
                             </p>
                           )}
                         </div>

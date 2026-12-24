@@ -92,13 +92,13 @@ function CustomTooltip({ active, payload, displayCurrency, colorScheme }: Custom
         </div>
         <div className="flex items-center justify-between gap-4">
           <span className="font-sans text-[#767E8F]">总资产</span>
-          <span className="font-medium text-[#14161A]">
+          <span className="privacy-sensitive font-medium text-[#14161A]">
             {formatCurrencyByCode(point.total, displayCurrency)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
           <span className="font-sans text-[#767E8F]">净投入</span>
-          <span className="text-[#4B5262]">
+          <span className="privacy-sensitive text-[#4B5262]">
             {formatCurrencyByCode(point.principal, displayCurrency)}
           </span>
         </div>
@@ -145,8 +145,47 @@ export default function PerformanceChart({
   const tickFontSize = isSmUp ? 11 : 10
 
   return (
-    <div className="h-60 w-full sm:h-80">
-      <ResponsiveContainer width="100%" height="100%">
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 px-1 text-[11px] text-[#767E8F]">
+        {mode === "nav" && (
+          <>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-3.5 rounded-full bg-[#14161A]" aria-hidden="true" />
+              单位净值
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-3.5 border-t border-dashed border-[#BFC6D2]"
+                aria-hidden="true"
+              />
+              基准 1.0000
+            </span>
+          </>
+        )}
+        {mode === "value" && (
+          <>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-3.5 rounded-full bg-[#14161A]" aria-hidden="true" />
+              总资产
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-3.5 border-t-2 border-dashed border-[#868E96]"
+                aria-hidden="true"
+              />
+              净投入
+            </span>
+          </>
+        )}
+        {mode === "drawdown" && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-3.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
+            相对峰值回撤
+          </span>
+        )}
+      </div>
+      <div className={cn("h-60 w-full sm:h-80", mode === "value" && "privacy-chart-yaxis")}>
+        <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={data} margin={chartMargin}>
           <defs>
             <linearGradient id={navGradId} x1="0" y1="0" x2="0" y2="1">
@@ -278,6 +317,7 @@ export default function PerformanceChart({
           )}
         </ComposedChart>
       </ResponsiveContainer>
+      </div>
     </div>
   )
 }
