@@ -6,6 +6,10 @@ import type {
 } from "@simplewebauthn/browser"
 import {
   Account,
+  AccountManagementType,
+  AccountProvider,
+  AccountSyncMode,
+  AccountSyncSummary,
   CSVImportResult,
   CsvExportType,
   Dividend,
@@ -489,6 +493,29 @@ export async function webAuthnDeleteCredential(id: string): Promise<void> {
 }
 
 // Account API
+export interface AccountSyncConfigPayload {
+  provider?: string
+  targetPortfolioId?: string
+  credentials?: Record<string, string>
+  syncMode?: AccountSyncMode
+  syncIntervalMinutes?: number
+  enabled?: boolean
+}
+
+export async function fetchAccountProviders(): Promise<AccountProvider[]> {
+  return request<AccountProvider[]>("/api/account-providers")
+}
+
+export async function testProviderCredentials(data: {
+  provider: string
+  credentials: Record<string, string>
+}): Promise<{ success: boolean; message: string; credentials?: Record<string, string> }> {
+  return request<{ success: boolean; message: string; credentials?: Record<string, string> }>("/api/account-providers/test", {
+    method: "POST",
+    body: JSON.stringify(data),
+  })
+}
+
 export async function fetchAccounts(): Promise<Account[]> {
   return request<Account[]>("/api/accounts")
 }
@@ -497,6 +524,8 @@ export async function createAccount(data: {
   name: string
   description?: string
   broker?: string
+  managementType?: AccountManagementType
+  syncConfig?: AccountSyncConfigPayload
 }): Promise<Account> {
   return request<Account>("/api/accounts", {
     method: "POST",
@@ -506,7 +535,12 @@ export async function createAccount(data: {
 
 export async function updateAccount(
   id: string,
-  updates: { name?: string; description?: string; broker?: string }
+  updates: {
+    name?: string
+    description?: string
+    broker?: string
+    syncConfig?: AccountSyncConfigPayload
+  }
 ): Promise<Account> {
   return request<Account>(`/api/accounts/${id}`, {
     method: "PATCH",
@@ -517,6 +551,66 @@ export async function updateAccount(
 export async function deleteAccount(id: string): Promise<void> {
   await request<{ success: boolean }>(`/api/accounts/${id}`, {
     method: "DELETE",
+  })
+}
+
+export async function testAccountSync(
+  id: string
+): Promise<{ success: boolean; message: string }> {
+  return request<{ success: boolean; message: string }>(`/api/accounts/${id}/sync/test`, {
+    method: "POST",
+  })
+}
+
+export async function buildProviderOAuthURL(data: {
+  provider: string
+  accountId?: string
+  credentials?: Record<string, string>
+}): Promise<{ authUrl: string }> {
+  return request<{ authUrl: string }>("/api/account-providers/oauth/url", {
+    method: "POST",
+    body: JSON.stringify(data),
+  })
+}
+
+export async function exchangeProviderOAuthCode(data: {
+  provider: string
+  accountId?: string
+  credentials?: Record<string, string>
+  callbackUrl: string
+}): Promise<{
+  success: boolean
+  message: string
+  credentials?: Record<string, string>
+  syncConfig?: AccountSyncSummary
+}> {
+  return request("/api/account-providers/oauth/exchange", {
+    method: "POST",
+    body: JSON.stringify(data),
+  })
+}
+
+export async function triggerAccountSync(id: string): Promise<{
+  success: boolean
+  result: {
+    created: number
+    updated: number
+    cleared: number
+    tradesAdded?: number
+    dividendsAdded?: number
+    partial?: boolean
+    warnings?: string[]
+  }
+  syncConfig?: AccountSyncSummary
+}> {
+  return request(`/api/accounts/${id}/sync`, {
+    method: "POST",
+  })
+}
+
+export async function convertAccountToManual(id: string): Promise<Account> {
+  return request<Account>(`/api/accounts/${id}/convert-to-manual`, {
+    method: "POST",
   })
 }
 

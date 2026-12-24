@@ -104,6 +104,9 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 				}
 				return err
 			}
+			if err := ensureManualAccount(tx, user.UserID, holding.AccountID); err != nil {
+				return err
+			}
 
 			var existingLot models.HoldingLot
 			if err := tx.Where("id = ? AND holding_id = ?", lotID, holding.ID).First(&existingLot).Error; err != nil {
@@ -262,6 +265,9 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return &httpError{status: consts.StatusNotFound, msg: "持仓不存在"}
 				}
+				return err
+			}
+			if err := ensureManualAccount(tx, user.UserID, holding.AccountID); err != nil {
 				return err
 			}
 

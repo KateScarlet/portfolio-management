@@ -95,7 +95,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				}
 				input.AccountID = defaultAccount.ID
 			}
-			if err := validateAccountOwnership(tx, user.UserID, input.AccountID); err != nil {
+			if err := ensureManualAccount(tx, user.UserID, input.AccountID); err != nil {
 				return err
 			}
 
@@ -275,7 +275,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 
 		allowedFields := map[string]bool{
 			"name": true, "symbol": true, "market": true, "price": true,
-			"date": true, "value": true, "accountId": true,
+			"costPrice": true, "date": true, "value": true, "accountId": true,
 		}
 		safeUpdates := make(map[string]any)
 		for k, v := range updates {
@@ -313,6 +313,18 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			safeUpdates["price"] = newPrice
 		}
 
+		var hasNewCostPrice bool
+		var newCostPrice decimal.Decimal
+		if costPriceRaw, ok := safeUpdates["costPrice"]; ok {
+			parsed, parseErr := parseDecimalAny(costPriceRaw)
+			if parseErr != nil || parsed.IsNegative() {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的成本价格式"})
+				return
+			}
+			hasNewCostPrice = true
+			newCostPrice = parsed
+		}
+
 		var hasNewValue bool
 		var newVal decimal.Decimal
 		if valueRaw, ok := safeUpdates["value"]; ok {
@@ -336,6 +348,15 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 					return &httpError{status: consts.StatusNotFound, msg: "持仓不存在"}
 				}
 				return err
+			}
+			account, err := loadOwnedAccount(tx, user.UserID, holding.AccountID)
+			if err != nil {
+				return err
+			}
+			isAPIManaged := account.IsAPIManaged()
+			if isAPIManaged && !(hasNewCostPrice && len(safeUpdates) == 1) {
+				// Allow manual cost-basis override on API-managed holdings when ONLY costPrice is updated.
+				return &httpError{status: consts.StatusForbidden, msg: apiAccountReadOnlyMsg}
 			}
 
 			effectiveSymbol := holding.Symbol
@@ -361,7 +382,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			}
 
 			if targetAccountID != uuid.Nil() {
-				if err := validateAccountOwnership(tx, user.UserID, targetAccountID); err != nil {
+				if err := ensureManualAccount(tx, user.UserID, targetAccountID); err != nil {
 					return err
 				}
 			}
@@ -402,6 +423,71 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 					}
 					delete(safeUpdates, "value")
 				}
+			}
+
+			if hasNewCostPrice {
+				loadedLots, err := models.LoadLots(tx, holding.ID)
+				if err != nil {
+					return err
+				}
+				updatedSnapshotBuy := false
+				for i := range loadedLots {
+					if loadedLots[i].ExternalID == "" && loadedLots[i].Type != "sell" {
+						loadedLots[i].CostPrice = newCostPrice
+						loadedLots[i].Cost = loadedLots[i].Shares.Mul(newCostPrice)
+						if isAPIManaged {
+							loadedLots[i].Source = "api_cost_override"
+						}
+						if err := tx.Save(&loadedLots[i]).Error; err != nil {
+							return err
+						}
+						updatedSnapshotBuy = true
+					}
+				}
+				if !updatedSnapshotBuy {
+					if len(loadedLots) == 0 && holding.Shares.IsPositive() {
+						source := ""
+						if isAPIManaged {
+							source = "api_cost_override"
+						}
+						newLot := models.HoldingLot{
+							ID:         uuid.New(),
+							HoldingID:  holding.ID,
+							Type:       "buy",
+							Date:       time.Now(),
+							Shares:     holding.Shares,
+							CostPrice:  newCostPrice,
+							Cost:       holding.Shares.Mul(newCostPrice),
+							ValueAdded: holding.Shares.Mul(holding.Price),
+							Fee:        decimal.Zero,
+							Source:     source,
+						}
+						if err := models.CreateLot(tx, &newLot); err != nil {
+							return err
+						}
+						loadedLots = []models.HoldingLot{newLot}
+					} else {
+						return &httpError{status: consts.StatusBadRequest, msg: "该持仓全部由成交流水构成，无期初快照批次可覆盖成本"}
+					}
+				}
+				changed := models.RecalcSellLotCosts(holding.Symbol, loadedLots, uuid.Nil())
+				for i := range changed {
+					if err := tx.Model(&models.HoldingLot{}).
+						Where("id = ?", changed[i].ID).
+						Update("cost", changed[i].Cost).Error; err != nil {
+						return err
+					}
+				}
+				models.RecalcFromLots(&holding, loadedLots)
+				if err := tx.Model(&holding).Updates(map[string]any{
+					"shares":     holding.Shares,
+					"value":      holding.Value,
+					"cost":       holding.Cost,
+					"cost_price": holding.CostPrice,
+				}).Error; err != nil {
+					return err
+				}
+				delete(safeUpdates, "costPrice")
 			}
 
 			if len(safeUpdates) > 0 {
@@ -456,6 +542,9 @@ func DeleteHolding(db *gorm.DB) app.HandlerFunc {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return &httpError{status: consts.StatusNotFound, msg: "Holding not found"}
 				}
+				return err
+			}
+			if err := ensureManualAccount(tx, user.UserID, holding.AccountID); err != nil {
 				return err
 			}
 

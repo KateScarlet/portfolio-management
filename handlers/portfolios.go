@@ -162,6 +162,32 @@ func DeletePortfolio(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.
 		}
 
 		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var boundConfigs []models.AccountSyncConfig
+			if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+				Where("user_id = ? AND target_portfolio_id = ?", user.UserID, portfolio.ID).
+				Find(&boundConfigs).Error; err != nil {
+				return err
+			}
+			if len(boundConfigs) > 0 {
+				accountIDs := make([]uuid.UUID, len(boundConfigs))
+				for i := range boundConfigs {
+					accountIDs[i] = boundConfigs[i].AccountID
+				}
+				var boundAccounts []models.Account
+				_ = tx.Select("name").Where("id IN ? AND user_id = ?", accountIDs, user.UserID).Find(&boundAccounts).Error
+				names := make([]string, 0, len(boundAccounts))
+				for _, acc := range boundAccounts {
+					if n := strings.TrimSpace(acc.Name); n != "" {
+						names = append(names, n)
+					}
+				}
+				msg := "该投资组合仍被 API 同步账户用作目标组合，请先在账户管理中修改其目标组合或转为手工账户后再删除"
+				if len(names) > 0 {
+					msg = "该投资组合仍被 API 同步账户（" + strings.Join(names, "、") + "）用作目标组合，请先在账户管理中修改其目标组合或转为手工账户后再删除"
+				}
+				return &httpError{status: consts.StatusConflict, msg: msg}
+			}
+
 			if _, delErr := gorm.G[models.HoldingLot](tx).Where("holding_id IN (SELECT id FROM holdings WHERE portfolio_id = ?)", id).Delete(ctx); delErr != nil {
 				return delErr
 			}
@@ -189,7 +215,7 @@ func DeletePortfolio(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.
 			return nil
 		})
 		if err != nil {
-			writeInternalError(c, err)
+			writeHTTPError(c, err)
 			return
 		}
 

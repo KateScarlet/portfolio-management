@@ -37,11 +37,12 @@ export default function BuyModal({
   const [costCurrency, setCostCurrency] = useState(holding.currency || "CNY")
   const [buyFee, setBuyFee] = useState("")
   const [buyDate, setBuyDate] = useState(() => toLocalDateInputValue())
+  const manualAccounts = accounts.filter((a) => a.managementType !== "api")
   const [accountId, setAccountId] = useState(
     selectedAccountId ||
-      validHoldingAccountId ||
-      accounts.find((a) => a.isDefault)?.id ||
-      accounts[0]?.id ||
+      (manualAccounts.some((a) => a.id === validHoldingAccountId) ? validHoldingAccountId : "") ||
+      manualAccounts.find((a) => a.isDefault)?.id ||
+      manualAccounts[0]?.id ||
       ""
   )
 
@@ -202,12 +203,14 @@ export default function BuyModal({
               onChange={(e) => setAccountId(e.target.value)}
               className={INPUT_CLASS}
             >
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                  {a.broker ? ` (${a.broker})` : ""}
-                </option>
-              ))}
+              {accounts
+                .filter((a) => a.managementType !== "api")
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                    {a.broker ? ` (${a.broker})` : ""}
+                  </option>
+                ))}
             </select>
           </div>
         )}

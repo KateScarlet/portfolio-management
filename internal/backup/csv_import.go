@@ -349,6 +349,10 @@ func ImportHoldingsCSV(
 
 		var accID uuid.UUID
 		if acc, exists := accByName[accountName]; exists {
+			if acc.IsAPIManaged() {
+				setErr(fmt.Sprintf("账户 %s 由 API 自动同步管理，不支持 CSV 手工导入", accountName))
+				continue
+			}
 			accID = acc.ID
 		} else if autoCreateAccounts {
 			if !newAccountSet[accountName] {

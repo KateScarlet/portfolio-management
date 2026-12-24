@@ -24,6 +24,8 @@ interface HoldingExpandedDetailProps {
   onEditDividend: (dividend: Dividend) => void
   onDeleteDividend: (dividend: Dividend) => void
   showToast: (message: string, type: "success" | "error") => void
+  readOnly?: boolean
+  apiAccountIds?: Set<string>
 }
 
 export function HoldingExpandedDetailContent({
@@ -40,12 +42,25 @@ export function HoldingExpandedDetailContent({
   onEditDividend,
   onDeleteDividend,
   showToast,
+  readOnly = false,
+  apiAccountIds,
 }: HoldingExpandedDetailProps) {
+  const isSubHoldingReadOnly = (targetHoldingId: string) => {
+    if (readOnly) return true
+    if (!apiAccountIds || apiAccountIds.size === 0) return false
+    if (holding.accounts && holding.accounts.length > 0) {
+      const matched = holding.accounts.find((a) => a.holdingId === targetHoldingId)
+      if (matched) return apiAccountIds.has(matched.accountId)
+    }
+    return apiAccountIds.has(holding.accountId)
+  }
+
   return (
     <div className="space-y-4 rounded-xl border border-[#E6E9EF] bg-white p-3 sm:p-4">
       {groups.map((group, gi) => {
         const groupKey = `${holding.id}-${group.holdingId}`
         const isCollapsed = collapsedAccounts.has(groupKey)
+        const groupReadOnly = isSubHoldingReadOnly(group.holdingId)
         return (
           <div key={gi} className={gi > 0 ? "border-t border-[#EEF0F4] pt-4" : ""}>
             {group.name && group.lots.length > 0 && (
@@ -61,6 +76,11 @@ export function HoldingExpandedDetailContent({
                     <ChevronDown className="h-3.5 w-3.5 text-[#9AA2B1]" />
                   )}
                   <span className="text-xs font-semibold text-[#14161A]">{group.name}</span>
+                  {groupReadOnly && (
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+                      API 只读
+                    </span>
+                  )}
                 </span>
                 <span className={BADGE_NEUTRAL}>{group.lots.length} 笔记录</span>
               </button>
@@ -79,6 +99,7 @@ export function HoldingExpandedDetailContent({
                     onSaveLot={onSaveLot}
                     onRequestDeleteLot={onRequestDeleteLot}
                     showToast={showToast}
+                    readOnly={groupReadOnly}
                   />
                 ))}
               </div>
@@ -95,6 +116,7 @@ export function HoldingExpandedDetailContent({
                 holding.accounts && holding.accounts.length > 1
                   ? holding.accounts.find((a) => a.holdingId === div.holdingId)?.accountName
                   : undefined
+              const divReadOnly = isSubHoldingReadOnly(div.holdingId)
               return (
                 <div
                   key={div.id}
@@ -119,20 +141,28 @@ export function HoldingExpandedDetailContent({
                       </span>
                     )}
                     <div className="flex items-center gap-1 font-sans">
-                      <button
-                        type="button"
-                        onClick={() => onEditDividend(div)}
-                        className={cn(ACTION_PILL, "text-[11px] sm:py-0.5")}
-                      >
-                        编辑
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteDividend(div)}
-                        className={cn(ACTION_PILL_DANGER, "text-[11px] sm:py-0.5")}
-                      >
-                        删除
-                      </button>
+                      {divReadOnly ? (
+                        <span className="whitespace-nowrap px-2 text-[11px] text-[#9AA2B1]">
+                          API 只读
+                        </span>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onEditDividend(div)}
+                            className={cn(ACTION_PILL, "text-[11px] sm:py-0.5")}
+                          >
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteDividend(div)}
+                            className={cn(ACTION_PILL_DANGER, "text-[11px] sm:py-0.5")}
+                          >
+                            删除
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

@@ -72,6 +72,9 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 				}
 				return err
 			}
+			if err := ensureManualAccount(tx, user.UserID, holding.AccountID); err != nil {
+				return err
+			}
 
 			lots, err := models.LoadLots(tx, holding.ID)
 			if err != nil {

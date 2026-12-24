@@ -41,6 +41,7 @@ export default function AccountSelector({
           <option value="">全部账户</option>
           {accounts.map((a) => (
             <option key={a.id} value={a.id}>
+              {a.managementType === "api" ? "[API] " : ""}
               {a.name}
               {a.broker ? ` (${a.broker})` : ""}
             </option>

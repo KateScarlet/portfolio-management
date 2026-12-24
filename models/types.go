@@ -22,7 +22,8 @@ type HoldingLot struct {
 	Cost       decimal.Decimal `gorm:"type:decimal;default:0;comment:交易成本(买入为成本增加,卖出为成本减少)" json:"cost"`
 	ValueAdded decimal.Decimal `gorm:"type:decimal;default:0;comment:市值变动(买入为购买时市值,卖出为卖出时市值)" json:"valueAdded"`
 	Fee        decimal.Decimal `gorm:"type:decimal;default:0;comment:交易手续费" json:"fee"`
-	Source     string          `gorm:"size:30;default:'trade';comment:批次来源(trade/dividend_reinvest)" json:"source,omitempty"`
+	Source     string          `gorm:"size:30;default:'trade';comment:批次来源(trade/dividend_reinvest/api_sync)" json:"source,omitempty"`
+	ExternalID string          `gorm:"size:128;not null;default:'';comment:外部同步唯一ID" json:"externalId,omitempty"`
 }
 
 type AssetMapColumn map[string]decimal.Decimal
@@ -65,14 +66,77 @@ type Portfolio struct {
 	CreatedAt   time.Time `gorm:"autoCreateTime;timestamptz;comment:创建时间" json:"createdAt"`
 }
 
+const (
+	AccountManagementManual = "manual"
+	AccountManagementAPI    = "api"
+
+	AccountSyncModeSnapshot     = "snapshot"
+	AccountSyncModeTransactions = "transactions"
+
+	AccountSyncStatusIdle    = "idle"
+	AccountSyncStatusSyncing = "syncing"
+	AccountSyncStatusSuccess = "success"
+	AccountSyncStatusPartial = "partial"
+	AccountSyncStatusError   = "error"
+)
+
 type Account struct {
-	ID          uuid.UUID `gorm:"type:uuid;primaryKey;comment:账户唯一ID" json:"id"`
-	UserID      uuid.UUID `gorm:"type:uuid;index;not null;comment:所属用户ID" json:"userId"`
-	Name        string    `gorm:"size:100;not null;comment:账户名称" json:"name"`
-	Description string    `gorm:"size:500;default:'';comment:账户描述" json:"description,omitempty"`
-	Broker      string    `gorm:"size:100;default:'';comment:券商名称" json:"broker,omitempty"`
-	IsDefault   bool      `gorm:"default:false;comment:是否为默认账户" json:"isDefault"`
-	CreatedAt   time.Time `gorm:"autoCreateTime;timestamptz;comment:创建时间" json:"createdAt"`
+	ID             uuid.UUID `gorm:"type:uuid;primaryKey;comment:账户唯一ID" json:"id"`
+	UserID         uuid.UUID `gorm:"type:uuid;index;not null;comment:所属用户ID" json:"userId"`
+	Name           string    `gorm:"size:100;not null;comment:账户名称" json:"name"`
+	Description    string    `gorm:"size:500;default:'';comment:账户描述" json:"description,omitempty"`
+	Broker         string    `gorm:"size:100;default:'';comment:券商名称" json:"broker,omitempty"`
+	ManagementType string    `gorm:"size:20;not null;default:'manual';comment:管理方式(manual/api)" json:"managementType"`
+	IsDefault      bool      `gorm:"default:false;comment:是否为默认账户" json:"isDefault"`
+	CreatedAt      time.Time `gorm:"autoCreateTime;timestamptz;comment:创建时间" json:"createdAt"`
+}
+
+func (a Account) IsAPIManaged() bool {
+	return a.ManagementType == AccountManagementAPI
+}
+
+type AccountSyncConfig struct {
+	AccountID            uuid.UUID  `gorm:"type:uuid;primaryKey;comment:关联账户ID" json:"accountId"`
+	UserID               uuid.UUID  `gorm:"type:uuid;index;not null;comment:所属用户ID" json:"userId"`
+	Provider             string     `gorm:"size:50;not null;comment:外部接入平台标识" json:"provider"`
+	TargetPortfolioID    uuid.UUID  `gorm:"type:uuid;index;not null;comment:同步持仓归属组合ID" json:"targetPortfolioId"`
+	EncryptedCredentials []byte     `gorm:"type:bytea;not null;comment:AES-256-GCM加密后的凭证JSON" json:"-"`
+	CredentialsHint      string     `gorm:"size:100;not null;default:'';comment:脱敏凭证提示" json:"credentialsHint,omitempty"`
+	SyncMode             string     `gorm:"size:20;not null;default:'snapshot';comment:同步模式(snapshot/transactions)" json:"syncMode"`
+	SyncIntervalMinutes  int        `gorm:"not null;default:60;comment:自动同步间隔(分钟,0为关闭)" json:"syncIntervalMinutes"`
+	Enabled              bool       `gorm:"not null;default:true;comment:是否启用自动同步" json:"enabled"`
+	Status               string     `gorm:"size:20;not null;default:'idle';comment:同步状态(idle/syncing/success/error)" json:"status"`
+	LastSyncedAt         *time.Time `gorm:"type:timestamptz;comment:最近成功同步时间" json:"lastSyncedAt,omitempty"`
+	LastError            string     `gorm:"type:text;not null;default:'';comment:最近同步错误信息" json:"lastError,omitempty"`
+	Cursor               string     `gorm:"type:text;not null;default:'';comment:增量同步游标" json:"-"`
+	CreatedAt            time.Time  `gorm:"autoCreateTime;timestamptz" json:"createdAt"`
+	UpdatedAt            time.Time  `gorm:"autoUpdateTime;timestamptz" json:"updatedAt"`
+}
+
+type AccountSyncSummary struct {
+	Provider            string     `json:"provider"`
+	TargetPortfolioID   uuid.UUID  `json:"targetPortfolioId"`
+	CredentialsHint     string     `json:"credentialsHint,omitempty"`
+	SyncMode            string     `json:"syncMode"`
+	SyncIntervalMinutes int        `json:"syncIntervalMinutes"`
+	Enabled             bool       `json:"enabled"`
+	Status              string     `json:"status"`
+	LastSyncedAt        *time.Time `json:"lastSyncedAt,omitempty"`
+	LastError           string     `json:"lastError,omitempty"`
+}
+
+func (c AccountSyncConfig) ToSummary() *AccountSyncSummary {
+	return &AccountSyncSummary{
+		Provider:            c.Provider,
+		TargetPortfolioID:   c.TargetPortfolioID,
+		CredentialsHint:     c.CredentialsHint,
+		SyncMode:            c.SyncMode,
+		SyncIntervalMinutes: c.SyncIntervalMinutes,
+		Enabled:             c.Enabled,
+		Status:              c.Status,
+		LastSyncedAt:        c.LastSyncedAt,
+		LastError:           c.LastError,
+	}
 }
 
 type Holding struct {
@@ -429,6 +493,7 @@ type Dividend struct {
 	HoldingLotID      *uuid.UUID      `gorm:"type:uuid" json:"holdingLotId,omitempty"`
 	FundTxID          uuid.UUID       `gorm:"type:uuid;not null" json:"fundTxId"`
 	Note              string          `gorm:"size:500;not null;default:''" json:"note,omitempty"`
+	ExternalID        string          `gorm:"size:128;not null;default:'';comment:外部同步唯一ID" json:"externalId,omitempty"`
 	CreatedAt         time.Time       `gorm:"autoCreateTime;timestamptz" json:"createdAt"`
 	UpdatedAt         time.Time       `gorm:"autoUpdateTime;timestamptz" json:"updatedAt"`
 }

@@ -1,4 +1,4 @@
-import type { PortfolioRecord } from "../types"
+import type { AccountSyncStatus, PortfolioRecord } from "../types"
 
 export interface SSEEvent {
   type: string
@@ -45,4 +45,14 @@ export interface SnapshotCreatedData {
 export interface SnapshotFailedData {
   error: string
   nextRunAt?: string
+}
+
+export interface AccountSyncUpdatedData {
+  accountId: string
+  status: AccountSyncStatus
+  lastSyncedAt?: string
+  lastError?: string
+  created?: number
+  updated?: number
+  cleared?: number
 }

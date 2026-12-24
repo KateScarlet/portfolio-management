@@ -168,6 +168,9 @@ func RecordDividend(db *gorm.DB) app.HandlerFunc {
 			if err != nil {
 				return err
 			}
+			if err := ensureManualAccount(tx, user.UserID, holding.AccountID); err != nil {
+				return err
+			}
 			currency := holding.Currency
 			if currency == "" {
 				currency = "CNY"
@@ -282,19 +285,25 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 			if err != nil {
 				return err
 			}
+			if err := ensureManualAccount(tx, user.UserID, holding.AccountID); err != nil {
+				return err
+			}
 			if err := ensureReinvestmentReversible(tx, dividend); err != nil {
 				return err
 			}
 
-			cashDelta := decimal.Zero
-			if dividend.Type == DividendTypeCash {
-				cashDelta = cashDelta.Sub(dividend.NetAmount)
-			}
-			if input.Type == DividendTypeCash {
-				cashDelta = cashDelta.Add(newNetAmount)
-			}
-			if err := changeAvailableFund(tx, user.UserID, portfolioID, dividend.Currency, cashDelta); err != nil {
-				return err
+			hasFundTx := dividend.FundTxID != uuid.Nil()
+			if hasFundTx {
+				cashDelta := decimal.Zero
+				if dividend.Type == DividendTypeCash {
+					cashDelta = cashDelta.Sub(dividend.NetAmount)
+				}
+				if input.Type == DividendTypeCash {
+					cashDelta = cashDelta.Add(newNetAmount)
+				}
+				if err := changeAvailableFund(tx, user.UserID, portfolioID, dividend.Currency, cashDelta); err != nil {
+					return err
+				}
 			}
 
 			if dividend.HoldingLotID != nil {
@@ -334,12 +343,15 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 
-			if err := tx.Where("id = ? AND user_id = ?", dividend.FundTxID, user.UserID).Delete(&models.FundTransaction{}).Error; err != nil {
-				return err
-			}
-			fundTxID := uuid.New()
-			if err := tx.Create(&models.FundTransaction{ID: fundTxID, UserID: user.UserID, PortfolioID: portfolioID, Type: "dividend_" + input.Type, Amount: newNetAmount, Currency: dividend.Currency, HoldingID: &holding.ID, Note: input.Note}).Error; err != nil {
-				return err
+			fundTxID := uuid.Nil()
+			if hasFundTx {
+				if err := tx.Where("id = ? AND user_id = ?", dividend.FundTxID, user.UserID).Delete(&models.FundTransaction{}).Error; err != nil {
+					return err
+				}
+				fundTxID = uuid.New()
+				if err := tx.Create(&models.FundTransaction{ID: fundTxID, UserID: user.UserID, PortfolioID: portfolioID, Type: "dividend_" + input.Type, Amount: newNetAmount, Currency: dividend.Currency, HoldingID: &holding.ID, Note: input.Note}).Error; err != nil {
+					return err
+				}
 			}
 
 			dividend.Type = input.Type
@@ -397,12 +409,18 @@ func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 			if err != nil {
 				return err
 			}
+			if err := ensureManualAccount(tx, user.UserID, holding.AccountID); err != nil {
+				return err
+			}
 			if err := ensureReinvestmentReversible(tx, dividend); err != nil {
 				return err
 			}
+			hasFundTx := dividend.FundTxID != uuid.Nil()
 			if dividend.Type == DividendTypeCash {
-				if err := changeAvailableFund(tx, user.UserID, portfolioID, dividend.Currency, dividend.NetAmount.Neg()); err != nil {
-					return err
+				if hasFundTx {
+					if err := changeAvailableFund(tx, user.UserID, portfolioID, dividend.Currency, dividend.NetAmount.Neg()); err != nil {
+						return err
+					}
 				}
 			} else if dividend.HoldingLotID != nil {
 				if err := models.DeleteLotByID(tx, *dividend.HoldingLotID); err != nil {
@@ -427,8 +445,10 @@ func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 			}).Error; err != nil {
 				return err
 			}
-			if err := tx.Where("id = ? AND user_id = ?", dividend.FundTxID, user.UserID).Delete(&models.FundTransaction{}).Error; err != nil {
-				return err
+			if hasFundTx {
+				if err := tx.Where("id = ? AND user_id = ?", dividend.FundTxID, user.UserID).Delete(&models.FundTransaction{}).Error; err != nil {
+					return err
+				}
 			}
 			return tx.Delete(&dividend).Error
 		})

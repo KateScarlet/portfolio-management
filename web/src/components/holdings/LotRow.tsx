@@ -37,6 +37,7 @@ interface LotRowProps {
   ) => Promise<boolean>
   onRequestDeleteLot: (holdingId: string, holding: Holding, lotId: string) => void
   showToast: (message: string, type: "success" | "error") => void
+  readOnly?: boolean
 }
 
 export default function LotRow({
@@ -49,6 +50,7 @@ export default function LotRow({
   onSaveLot,
   onRequestDeleteLot,
   showToast,
+  readOnly = false,
 }: LotRowProps) {
   const [editingLotCost, setEditingLotCost] = useState("")
   const [editingLotValue, setEditingLotValue] = useState("")
@@ -59,7 +61,7 @@ export default function LotRow({
 
   const isSell = lot.type === "sell"
 
-  if (isEditing) {
+  if (isEditing && !readOnly) {
     return (
       <div className="rounded-xl border border-[#DCE0E8] bg-[#FAFBFD] p-3.5">
         <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-end sm:gap-3">
@@ -285,7 +287,9 @@ export default function LotRow({
           </span>
         )}
         <div className="flex shrink-0 items-center gap-1 font-sans">
-          {isDividendReinvest ? (
+          {readOnly ? (
+            <span className="whitespace-nowrap px-2 text-[11px] text-[#9AA2B1]">API 只读</span>
+          ) : isDividendReinvest ? (
             <span className="whitespace-nowrap px-2 text-[11px] text-[#9AA2B1]">分红记录管理</span>
           ) : (
             <>

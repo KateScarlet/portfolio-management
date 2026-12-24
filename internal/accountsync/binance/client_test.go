@@ -1,0 +1,393 @@
+package binance
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"portfolio-management/internal/accountsync"
+	"portfolio-management/models"
+
+	"github.com/shopspring/decimal"
+)
+
+func TestClient_ValidateAndSync_SpotAndUSStocksAndTokenized(t *testing.T) {
+	const testKey = "binance-test-key"
+	const testSecret = "binance-test-secret"
+
+	quoteCalls := map[string]int{}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/account":
+			if r.Header.Get("X-MBX-APIKEY") != testKey {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"code":-2015,"msg":"Invalid API-key"}`))
+				return
+			}
+			q := r.URL.Query()
+			sig := q.Get("signature")
+			q.Del("signature")
+			if sig != signQuery(q.Encode(), testSecret) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":-1022,"msg":"Signature not valid"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{
+				"balances": [
+					{"asset": "BTC", "free": "0.5", "locked": "0.25"},
+					{"asset": "USDT", "free": "1200.50", "locked": "0"},
+					{"asset": "ETH", "free": "0", "locked": "0"},
+					{"asset": "DUST", "free": "0.000001", "locked": "0"},
+					{"asset": "EQ_AAPL", "free": "2.5", "locked": "0.5"},
+					{"asset": "TSLAB", "free": "1.2", "locked": "0"},
+					{"asset": "EQ_HK_00700", "free": "100", "locked": "0"}
+				]
+			}`))
+		case "/sapi/v1/asset/get-funding-asset":
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if r.Header.Get("X-MBX-APIKEY") != testKey {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			q := r.URL.Query()
+			sig := q.Get("signature")
+			q.Del("signature")
+			if sig != signQuery(q.Encode(), testSecret) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`[
+				{"asset": "AAPLB", "free": "1.5", "locked": "0", "freeze": "0.5"},
+				{"asset": "USDT", "free": "99.50", "locked": "0", "freeze": "0"}
+			]`))
+		case "/sapi/v1/equity/market/tokenized-assets":
+			if r.Header.Get("X-MBX-APIKEY") != testKey {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`[
+				{"assetCode": "AAPLB", "assetName": "Apple Inc. Tokenized Stock", "underlyingEquitySymbol": "AAPL", "multiplier": "1", "multiplierValid": true},
+				{"assetCode": "TSLAB", "assetName": "Tesla Inc. Tokenized Stock", "underlyingEquitySymbol": "TSLA", "multiplier": "1", "multiplierValid": true}
+			]`))
+		case "/sapi/v1/equity/market/quote":
+			sym := r.URL.Query().Get("symbol")
+			quoteCalls[sym]++
+			switch sym {
+			case "AAPL":
+				_, _ = w.Write([]byte(`{"symbol": "AAPL", "bidPrice": "180.40", "askPrice": "180.60", "bidSize": 100, "askSize": 200}`))
+			case "TSLA":
+				// Empty body simulates halted/unavailable quote; should fall back to Spot ticker TSLABUSDT.
+				w.WriteHeader(http.StatusOK)
+			default:
+				w.WriteHeader(http.StatusOK)
+			}
+		case "/api/v3/ticker/price":
+			_, _ = w.Write([]byte(`[
+				{"symbol": "BTCUSDT", "price": "90000.00"},
+				{"symbol": "DUSTUSDT", "price": "1.00"},
+				{"symbol": "TSLABUSDT", "price": "250.25"}
+			]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{HTTPClient: srv.Client(), baseURL: srv.URL}
+	creds := accountsync.Credentials{
+		"apiKey":    testKey,
+		"apiSecret": testSecret,
+	}
+
+	if _, err := client.Validate(context.Background(), creds); err != nil {
+		t.Fatalf("Validate failed: %v", err)
+	}
+
+	payload, err := client.Sync(context.Background(), models.AccountSyncModeSnapshot, creds, "")
+	if err != nil {
+		t.Fatalf("Sync failed: %v", err)
+	}
+	if len(payload.Positions) != 5 {
+		t.Fatalf("expected 5 positions, got %d: %+v", len(payload.Positions), payload.Positions)
+	}
+
+	bySym := map[string]accountsync.SyncedPosition{}
+	for _, p := range payload.Positions {
+		bySym[p.Symbol] = p
+	}
+
+	btc := bySym["BTC.CC"]
+	if !btc.Shares.Equal(decimal.RequireFromString("0.75")) || !btc.Price.Equal(decimal.RequireFromString("90000")) || btc.Market != "CRYPTO" {
+		t.Fatalf("unexpected BTC position: %+v", btc)
+	}
+
+	usdt := bySym["USDT.CC"]
+	if usdt.AssetId != "cash" || !usdt.Shares.Equal(decimal.RequireFromString("1300")) {
+		t.Fatalf("unexpected USDT position: %+v", usdt)
+	}
+
+	aapl, ok := bySym["AAPL.US"]
+	if !ok {
+		t.Fatalf("expected AAPL.US position, got %+v", payload.Positions)
+	}
+	if aapl.Market != "US" || aapl.Currency != "USD" || aapl.AssetId != "stocks" {
+		t.Fatalf("unexpected AAPL metadata: %+v", aapl)
+	}
+	if !aapl.Shares.Equal(decimal.RequireFromString("5")) {
+		t.Fatalf("expected AAPL shares 5, got %s", aapl.Shares)
+	}
+	if !aapl.Price.Equal(decimal.RequireFromString("180.5")) {
+		t.Fatalf("expected AAPL mid price 180.5, got %s", aapl.Price)
+	}
+	if quoteCalls["AAPL"] != 1 {
+		t.Fatalf("expected AAPL quote to be cached (1 call), got %d", quoteCalls["AAPL"])
+	}
+
+	tsla, ok := bySym["TSLA.US"]
+	if !ok {
+		t.Fatalf("expected TSLA.US position, got %+v", payload.Positions)
+	}
+	if tsla.Market != "US" || tsla.Currency != "USD" || !tsla.Shares.Equal(decimal.RequireFromString("1.2")) {
+		t.Fatalf("unexpected TSLA position: %+v", tsla)
+	}
+	if !tsla.Price.Equal(decimal.RequireFromString("250.25")) {
+		t.Fatalf("expected TSLA fallback price 250.25, got %s", tsla.Price)
+	}
+
+	hk, ok := bySym["0700.HK"]
+	if !ok || hk.Market != "HK" || hk.Currency != "HKD" || !hk.Shares.Equal(decimal.RequireFromString("100")) {
+		t.Fatalf("unexpected HK position: %+v", hk)
+	}
+}
+
+func TestClient_Sync_TransactionsMode_TradesAndCorpActionDividends(t *testing.T) {
+	const testKey = "binance-test-key"
+	const testSecret = "binance-test-secret"
+	fixedNow := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{
+				"balances": [
+					{"asset": "EQ_AAPL", "free": "2", "locked": "0"}
+				]
+			}`))
+		case "/sapi/v1/asset/get-funding-asset":
+			_, _ = w.Write([]byte(`[
+				{"asset": "AAPLB", "free": "1", "locked": "0", "freeze": "0"}
+			]`))
+		case "/sapi/v1/equity/market/tokenized-assets":
+			_, _ = w.Write([]byte(`[
+				{"assetCode": "AAPLB", "assetName": "Apple Inc. Tokenized Stock", "underlyingEquitySymbol": "AAPL", "multiplier": "1", "multiplierValid": true}
+			]`))
+		case "/sapi/v1/equity/market/quote":
+			_, _ = w.Write([]byte(`{"symbol": "AAPL", "bidPrice": "210.00", "askPrice": "210.00"}`))
+		case "/api/v3/ticker/price":
+			_, _ = w.Write([]byte(`[]`))
+		case "/sapi/v1/equity/trade/history":
+			// Return fills only in the latest chunk to simulate real windowing.
+			_, _ = w.Write([]byte(`{
+				"total": 2,
+				"page": 1,
+				"size": 100,
+				"rows": [
+					{
+						"executionId": "exec-101",
+						"orderId": "ord-1",
+						"symbol": "AAPL",
+						"quote": "USDC",
+						"side": "BUY",
+						"orderType": "LIMIT",
+						"price": "190.00",
+						"qty": "2",
+						"total": "380.00",
+						"executionAt": 1797000000000,
+						"updatedAt": 1797000000100
+					},
+					{
+						"executionId": "exec-102",
+						"orderId": "ord-1",
+						"symbol": "AAPL",
+						"quote": "USDC",
+						"side": "BUY",
+						"orderType": "LIMIT",
+						"price": "192.00",
+						"qty": "1",
+						"total": "192.00",
+						"executionAt": 1797000005000,
+						"updatedAt": 1797000005100
+					}
+				]
+			}`))
+		case "/sapi/v1/equity/order/history":
+			_, _ = w.Write([]byte(`{
+				"total": 1,
+				"page": 1,
+				"size": 100,
+				"rows": [
+					{"orderId": "ord-1", "filledQty": "3", "fee": "0.30"}
+				]
+			}`))
+		case "/sapi/v1/equity/corp-action/history":
+			_, _ = w.Write([]byte(`{
+				"items": [
+					{"id": 5001, "userId": 1, "assetCode": "EQ_AAPL", "eventType": "CASH_DIVIDEND", "amount": "1.25", "paymentDate": "2026-12-10", "dbModifyTime": 1797100000000},
+					{"id": 5002, "userId": 1, "assetCode": "EQ_AAPL", "eventType": "FORWARD_SPLIT", "amount": "10.00", "dbModifyTime": 1797100005000}
+				]
+			}`))
+		case "/sapi/v1/bstocks/corp-action/history":
+			// Same numeric ID 5001 on bStocks must NOT collide with equity ID 5001.
+			_, _ = w.Write([]byte(`{
+				"items": [
+					{"id": 5001, "userId": 1, "assetCode": "AAPLB", "eventType": "CASH_DIVIDEND", "amount": "0.50", "dbModifyTime": 1797150000000},
+					{"id": 5003, "userId": 1, "assetCode": "AAPLB", "eventType": "CASH_DIVIDEND", "amount": "0.75", "dbModifyTime": 1797200000000}
+				]
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{
+		HTTPClient: srv.Client(),
+		NowFunc:    func() time.Time { return fixedNow },
+		baseURL:    srv.URL,
+	}
+	creds := accountsync.Credentials{
+		"apiKey":    testKey,
+		"apiSecret": testSecret,
+		"scopes":    "us_stocks",
+	}
+
+	payload, err := client.Sync(context.Background(), models.AccountSyncModeTransactions, creds, "")
+	if err != nil {
+		t.Fatalf("Sync transactions mode failed: %v", err)
+	}
+
+	if len(payload.Positions) != 1 || payload.Positions[0].Symbol != "AAPL.US" {
+		t.Fatalf("expected 1 AAPL.US position, got %+v", payload.Positions)
+	}
+	if len(payload.Trades) != 2 {
+		t.Fatalf("expected 2 equity trades, got %d: %+v", len(payload.Trades), payload.Trades)
+	}
+	// Order fee 0.30 across filledQty 3 -> qty 2 gets 0.20, qty 1 gets 0.10.
+	if payload.Trades[0].ExternalID != "binance:eq_trade:exec-101" || !payload.Trades[0].Fee.Equal(decimal.RequireFromString("0.2")) {
+		t.Fatalf("unexpected first trade: %+v", payload.Trades[0])
+	}
+	if payload.Trades[1].ExternalID != "binance:eq_trade:exec-102" || !payload.Trades[1].Fee.Equal(decimal.RequireFromString("0.1")) {
+		t.Fatalf("unexpected second trade: %+v", payload.Trades[1])
+	}
+
+	// Expect 3 cash dividends: equity:5001 (paymentDate=2026-12-10), bstocks:5001, bstocks:5003 (5002 split skipped).
+	if len(payload.Dividends) != 3 {
+		t.Fatalf("expected 3 cash dividends, got %d: %+v", len(payload.Dividends), payload.Dividends)
+	}
+	if payload.Dividends[0].ExternalID != "binance:corp_action:equity:5001" ||
+		payload.Dividends[0].PaymentDate.Format("2006-01-02") != "2026-12-10" ||
+		!payload.Dividends[0].GrossAmount.Equal(decimal.RequireFromString("1.25")) {
+		t.Fatalf("unexpected first dividend: %+v", payload.Dividends[0])
+	}
+	if payload.Dividends[1].ExternalID != "binance:corp_action:bstocks:5001" ||
+		!payload.Dividends[1].GrossAmount.Equal(decimal.RequireFromString("0.50")) {
+		t.Fatalf("unexpected second dividend: %+v", payload.Dividends[1])
+	}
+	if payload.Dividends[2].ExternalID != "binance:corp_action:bstocks:5003" ||
+		!payload.Dividends[2].GrossAmount.Equal(decimal.RequireFromString("0.75")) {
+		t.Fatalf("unexpected third dividend: %+v", payload.Dividends[2])
+	}
+
+	if payload.NextCursor == "" {
+		t.Fatalf("expected NextCursor to be populated")
+	}
+	cur := parseSyncCursor(payload.NextCursor)
+	expectedNowMs := fixedNow.UnixMilli()
+	if cur.EquityTradeLastMs != expectedNowMs ||
+		cur.EquityCorpActionLastMs != expectedNowMs ||
+		cur.BStocksCorpActionLastMs != expectedNowMs {
+		t.Fatalf("expected all cursors to advance to scanned window end (%d), got: %+v", expectedNowMs, cur)
+	}
+}
+
+func TestClient_Sync_PartialFailureMarksPartialSnapshotAndPreservesCursor(t *testing.T) {
+	const testKey = "binance-test-key"
+	const testSecret = "binance-test-secret"
+	fixedNow := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{
+				"balances": [
+					{"asset": "EQ_AAPL", "free": "2", "locked": "0"}
+				]
+			}`))
+		case "/sapi/v1/asset/get-funding-asset":
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"code":-1001,"msg":"funding unavailable"}`))
+		case "/sapi/v1/equity/market/tokenized-assets":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/sapi/v1/equity/market/quote":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "/api/v3/ticker/price":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/sapi/v1/equity/trade/history":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "/sapi/v1/equity/corp-action/history":
+			_, _ = w.Write([]byte(`{
+				"items": [
+					{"id": 6001, "assetCode": "EQ_AAPL", "eventType": "CASH_DIVIDEND", "amount": "1.00", "dbModifyTime": 1797300000000}
+				]
+			}`))
+		case "/sapi/v1/bstocks/corp-action/history":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{
+		HTTPClient: srv.Client(),
+		NowFunc:    func() time.Time { return fixedNow },
+		baseURL:    srv.URL,
+	}
+	creds := accountsync.Credentials{
+		"apiKey":    testKey,
+		"apiSecret": testSecret,
+	}
+	initialCursor := encodeSyncCursor(syncCursor{
+		EquityTradeLastMs:       1797000000000,
+		EquityCorpActionLastMs:  1797100000000,
+		BStocksCorpActionLastMs: 1797100000000,
+	})
+
+	payload, err := client.Sync(context.Background(), models.AccountSyncModeTransactions, creds, initialCursor)
+	if err != nil {
+		t.Fatalf("Sync should degrade gracefully on sub-endpoint failures, got error: %v", err)
+	}
+	if !payload.PartialSnapshot {
+		t.Fatalf("expected PartialSnapshot=true when funding/tokenized/ticker endpoints fail")
+	}
+	if len(payload.Warnings) < 5 {
+		t.Fatalf("expected warnings for failed sub-endpoints, got %d: %v", len(payload.Warnings), payload.Warnings)
+	}
+	cur := parseSyncCursor(payload.NextCursor)
+	if cur.EquityTradeLastMs != 1797000000000 {
+		t.Fatalf("expected EquityTradeLastMs to stay unchanged on failure, got %d", cur.EquityTradeLastMs)
+	}
+	// Equity corp-action succeeded -> advances to fixedNow; bStocks corp-action failed -> stays at 1797100000000.
+	if cur.EquityCorpActionLastMs != fixedNow.UnixMilli() {
+		t.Fatalf("expected EquityCorpActionLastMs to advance to %d, got %d", fixedNow.UnixMilli(), cur.EquityCorpActionLastMs)
+	}
+	if cur.BStocksCorpActionLastMs != 1797100000000 {
+		t.Fatalf("expected BStocksCorpActionLastMs to stay unchanged on failure, got %d", cur.BStocksCorpActionLastMs)
+	}
+}

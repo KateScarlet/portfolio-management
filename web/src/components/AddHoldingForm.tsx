@@ -25,8 +25,9 @@ export default function AddHoldingForm({
   accounts,
   accountId,
 }: AddHoldingFormProps) {
+  const manualAccounts = accounts.filter((a) => a.managementType !== "api")
   const [selectedAccountId, setSelectedAccountId] = useState(
-    accountId || accounts.find((a) => a.isDefault)?.id || accounts[0]?.id || ""
+    accountId || manualAccounts.find((a) => a.isDefault)?.id || manualAccounts[0]?.id || ""
   )
   const [assetId, setAssetId] = useState<AssetId>("stocks")
   const [market, setMarket] = useState<
@@ -158,12 +159,14 @@ export default function AddHoldingForm({
               onChange={(e) => setSelectedAccountId(e.target.value)}
               className={INPUT_CLASS}
             >
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                  {a.broker ? ` (${a.broker})` : ""}
-                </option>
-              ))}
+              {accounts
+                .filter((a) => a.managementType !== "api")
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                    {a.broker ? ` (${a.broker})` : ""}
+                  </option>
+                ))}
             </select>
           </div>
         )}

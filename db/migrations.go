@@ -115,6 +115,82 @@ var schemaMigrations = []migration{
 			return nil
 		},
 	},
+	{
+		version: 5,
+		name:    "005_account_management_mode",
+		up: func(tx *gorm.DB) error {
+			stmts := []string{
+				`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS management_type VARCHAR(20) NOT NULL DEFAULT 'manual'`,
+				`ALTER TABLE holding_lots ADD COLUMN IF NOT EXISTS external_id VARCHAR(128) NOT NULL DEFAULT ''`,
+				`ALTER TABLE dividend_events ADD COLUMN IF NOT EXISTS external_id VARCHAR(128) NOT NULL DEFAULT ''`,
+			}
+			for _, stmt := range stmts {
+				if err := tx.Exec(stmt).Error; err != nil {
+					return fmt.Errorf("exec (%s): %w", stmt, err)
+				}
+			}
+			if err := tx.AutoMigrate(&models.AccountSyncConfig{}); err != nil {
+				return fmt.Errorf("automigrate account_sync_configs: %w", err)
+			}
+			indexStmts := []string{
+				`CREATE UNIQUE INDEX IF NOT EXISTS idx_holding_lots_holding_external_id ON holding_lots(holding_id, external_id) WHERE external_id != ''`,
+				`CREATE UNIQUE INDEX IF NOT EXISTS idx_dividend_events_holding_external_id ON dividend_events(holding_id, external_id) WHERE external_id != ''`,
+			}
+			for _, stmt := range indexStmts {
+				if err := tx.Exec(stmt).Error; err != nil {
+					return fmt.Errorf("create index (%s): %w", stmt, err)
+				}
+			}
+			type fkSpec struct {
+				name     string
+				table    string
+				column   string
+				refTable string
+				refCol   string
+				onDelete string
+			}
+			fks := []fkSpec{
+				{"fk_account_sync_configs_account", "account_sync_configs", "account_id", "accounts", "id", "CASCADE"},
+				{"fk_account_sync_configs_user", "account_sync_configs", "user_id", "users", "id", "CASCADE"},
+				{"fk_account_sync_configs_portfolio", "account_sync_configs", "target_portfolio_id", "portfolios", "id", "RESTRICT"},
+			}
+			for _, fk := range fks {
+				stmt := fmt.Sprintf(`DO $$ BEGIN
+					IF NOT EXISTS (
+						SELECT 1 FROM pg_constraint
+						WHERE conname = '%s' AND conrelid = '%s'::regclass
+					) THEN
+						ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s(%s) ON DELETE %s NOT VALID;
+					END IF;
+				END $$;`, fk.name, fk.table, fk.table, fk.name, fk.column, fk.refTable, fk.refCol, fk.onDelete)
+				if err := tx.Exec(stmt).Error; err != nil {
+					return fmt.Errorf("add foreign key %s: %w", fk.name, err)
+				}
+			}
+			return nil
+		},
+	},
+	{
+		Version: 6,
+		Name:    "restrict_account_sync_config_portfolio_delete",
+		Up: func(tx *gorm.DB) error {
+			stmt := `DO $$ BEGIN
+				IF EXISTS (
+					SELECT 1 FROM pg_constraint
+					WHERE conname = 'fk_account_sync_configs_portfolio' AND conrelid = 'account_sync_configs'::regclass
+				) THEN
+					ALTER TABLE account_sync_configs DROP CONSTRAINT fk_account_sync_configs_portfolio;
+				END IF;
+				ALTER TABLE account_sync_configs
+					ADD CONSTRAINT fk_account_sync_configs_portfolio
+					FOREIGN KEY (target_portfolio_id) REFERENCES portfolios(id) ON DELETE RESTRICT NOT VALID;
+			END $$;`
+			if err := tx.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("update fk_account_sync_configs_portfolio: %w", err)
+			}
+			return nil
+		},
+	},
 }
 
 // Migrate applies all pending versioned schema migrations transactionally.

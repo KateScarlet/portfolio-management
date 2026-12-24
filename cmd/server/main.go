@@ -12,6 +12,9 @@ import (
 	frontend "portfolio-management"
 	"portfolio-management/db"
 	"portfolio-management/handlers"
+	"portfolio-management/internal/accountsync"
+	"portfolio-management/internal/accountsync/binance"
+	"portfolio-management/internal/accountsync/schwab"
 	"portfolio-management/internal/marketsource"
 	"portfolio-management/internal/marketsource/coingecko"
 	"portfolio-management/internal/marketsource/eastmoney"
@@ -99,6 +102,24 @@ func main() {
 		scheduler.WithEventBus(eventBus),
 	)
 	defer priceScheduler.Stop()
+
+	syncCipher, err := accountsync.NewCipher(cfg.EncryptionKey)
+	if err != nil {
+		slog.Error("failed to initialize account sync cipher", "error", err)
+		panic("Failed to initialize account sync cipher: " + err.Error())
+	}
+	accountSyncRegistry := accountsync.NewRegistry(
+		binance.New(),
+		schwab.New(),
+	)
+	accountSyncScheduler := scheduler.NewAccountSyncScheduler(
+		database,
+		accountSyncRegistry,
+		syncCipher,
+		eventBus,
+	)
+	defer accountSyncScheduler.Stop()
+
 	sseHandler := handlers.NewSSEHandler(eventBus)
 
 	h.POST("/api/auth/login", handlers.Login(database, cfg))
@@ -138,10 +159,17 @@ func main() {
 	api.PATCH("/portfolios/:id", handlers.UpdatePortfolio(database))
 	api.DELETE("/portfolios/:id", handlers.DeletePortfolio(database, priceScheduler))
 
+	api.GET("/account-providers", handlers.ListAccountProviders(accountSyncRegistry))
+	api.POST("/account-providers/test", handlers.TestProviderCredentials(accountSyncRegistry))
+	api.POST("/account-providers/oauth/url", handlers.BuildProviderOAuthURL(database, accountSyncScheduler))
+	api.POST("/account-providers/oauth/exchange", handlers.ExchangeProviderOAuthCode(database, accountSyncScheduler))
 	api.GET("/accounts", handlers.ListAccounts(database))
-	api.POST("/accounts", handlers.CreateAccount(database))
-	api.PATCH("/accounts/:id", handlers.UpdateAccount(database))
-	api.DELETE("/accounts/:id", handlers.DeleteAccount(database))
+	api.POST("/accounts", handlers.CreateAccount(database, accountSyncScheduler))
+	api.PATCH("/accounts/:id", handlers.UpdateAccount(database, accountSyncScheduler))
+	api.DELETE("/accounts/:id", handlers.DeleteAccount(database, accountSyncScheduler))
+	api.POST("/accounts/:id/sync/test", handlers.TestAccountSync(database, accountSyncScheduler))
+	api.POST("/accounts/:id/sync", handlers.TriggerAccountSync(database, accountSyncScheduler))
+	api.POST("/accounts/:id/convert-to-manual", handlers.ConvertAccountToManual(database, accountSyncScheduler))
 	api.GET("/accounts/all-holdings", handlers.ListAllAccountHoldings(database, router))
 	api.GET("/accounts/:id/holdings", handlers.ListAccountHoldings(database, router))
 

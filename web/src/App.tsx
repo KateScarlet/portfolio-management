@@ -376,9 +376,20 @@ export default function App() {
           }
           break
         }
+
+        case "account.sync.updated": {
+          api
+            .fetchAccounts()
+            .then((accs) => setAccounts(accs))
+            .catch(() => {})
+          if (event.portfolioId === currentPortfolio?.id) {
+            void refetchAll()
+          }
+          break
+        }
       }
     },
-    [currentPortfolio?.id, setHoldings, prependRecord]
+    [currentPortfolio?.id, setHoldings, prependRecord, refetchAll]
   )
 
   useSSE({
@@ -1070,8 +1081,12 @@ export default function App() {
       {showAccountManager && (
         <AccountManager
           accounts={accounts}
+          portfolios={portfolios}
           onClose={() => setShowAccountManager(false)}
-          onRefresh={loadAccounts}
+          onRefresh={async () => {
+            await loadAccounts()
+            await refetchAll()
+          }}
         />
       )}
       {showSummary && (

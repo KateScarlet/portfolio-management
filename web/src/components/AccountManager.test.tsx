@@ -5,6 +5,7 @@ import { Account } from "../types"
 import AccountManager from "./AccountManager"
 
 vi.mock("../api", () => ({
+  fetchAccountProviders: vi.fn(),
   createAccount: vi.fn(),
   updateAccount: vi.fn(),
   deleteAccount: vi.fn(),
@@ -32,6 +33,7 @@ const accounts: Account[] = [
 describe("AccountManager", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(api.fetchAccountProviders).mockResolvedValue([])
   })
 
   it("explains and protects the default account", () => {

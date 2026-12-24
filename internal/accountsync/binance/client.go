@@ -1,0 +1,1204 @@
+package binance
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"portfolio-management/internal/accountsync"
+	"portfolio-management/internal/marketsource"
+	"portfolio-management/models"
+
+	"github.com/shopspring/decimal"
+)
+
+const (
+	ProviderID     = "binance"
+	defaultBaseURL = "https://api.binance.com"
+
+	defaultEquityTradeLookback = 90 * 24 * time.Hour
+	equityHistoryChunkWindow   = 30 * 24 * time.Hour
+	equityTradeOverlapWindow   = 5 * time.Minute
+	corpActionOverlapWindow    = 24 * time.Hour
+	maxHistoryPagesPerChunk    = 20
+	maxCorpActionPages         = 10
+)
+
+var stablecoins = map[string]bool{
+	"USDT":  true,
+	"USDC":  true,
+	"FDUSD": true,
+	"BUSD":  true,
+	"TUSD":  true,
+	"DAI":   true,
+	"USDP":  true,
+	"USD":   true,
+}
+
+// Client implements accountsync.Provider for Binance read-only APIs
+// (Spot, Funding wallet, US Stocks /sapi/v1/equity/*, Tokenized Stocks,
+// US Equity trade history, and Corporate Action dividend records).
+type Client struct {
+	HTTPClient *http.Client
+	NowFunc    func() time.Time
+	// baseURL is a test-only override; user-supplied credentials cannot override the API host.
+	baseURL string
+}
+
+func newDefaultHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func New() *Client {
+	return &Client{
+		HTTPClient: newDefaultHTTPClient(),
+		NowFunc:    time.Now,
+	}
+}
+
+func (c *Client) ID() string {
+	return ProviderID
+}
+
+func (c *Client) Meta() accountsync.ProviderMeta {
+	return accountsync.ProviderMeta{
+		ID:          ProviderID,
+		DisplayName: "Binance（币安）",
+		Description: "通过只读 API 同步币安现货、资金账户、美股（EQ_*）、代币化美股（如 AAPLB）持仓估值，以及美股成交历史与公司行动分红流水（请仅勾选读取权限，勿开启交易或提现权限）",
+		CredentialFields: []accountsync.CredentialFieldSpec{
+			{
+				Key:         "apiKey",
+				Label:       "API Key",
+				Required:    true,
+				Secret:      false,
+				Placeholder: "输入 Binance 只读 API Key",
+			},
+			{
+				Key:         "apiSecret",
+				Label:       "API Secret",
+				Required:    true,
+				Secret:      true,
+				Placeholder: "输入 Binance API Secret",
+			},
+			{
+				Key:          "scopes",
+				Label:        "同步范围（可选）",
+				Required:     false,
+				Secret:       false,
+				Placeholder:  "all（默认全部），或 spot,funding,us_stocks",
+				DefaultValue: "all",
+			},
+		},
+		SupportedSyncModes: []string{models.AccountSyncModeTransactions, models.AccountSyncModeSnapshot},
+		DefaultSyncMode:    models.AccountSyncModeTransactions,
+	}
+}
+
+type syncScopes struct {
+	crypto   bool
+	funding  bool
+	usStocks bool
+}
+
+func parseSyncScopes(raw string) syncScopes {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || s == "all" {
+		return syncScopes{crypto: true, funding: true, usStocks: true}
+	}
+	var out syncScopes
+	for _, part := range strings.Split(s, ",") {
+		switch strings.TrimSpace(part) {
+		case "all":
+			return syncScopes{crypto: true, funding: true, usStocks: true}
+		case "spot", "crypto":
+			out.crypto = true
+		case "funding", "card":
+			out.funding = true
+		case "us_stocks", "stocks", "equity", "tokenized", "bstocks":
+			out.usStocks = true
+			// Minted tokenized stocks settle into Funding (CARD) wallet by default.
+			out.funding = true
+		}
+	}
+	if !out.crypto && !out.funding && !out.usStocks {
+		return syncScopes{crypto: true, funding: true, usStocks: true}
+	}
+	return out
+}
+
+type syncCursor struct {
+	EquityTradeLastMs       int64 `json:"equityTradeLastMs,omitempty"`
+	EquityCorpActionLastMs  int64 `json:"equityCorpActionLastMs,omitempty"`
+	BStocksCorpActionLastMs int64 `json:"bstocksCorpActionLastMs,omitempty"`
+	// Legacy shared cursor kept only for backward-compatible reads.
+	CorpActionLastMs int64 `json:"corpActionLastMs,omitempty"`
+}
+
+func parseSyncCursor(raw string) syncCursor {
+	var cur syncCursor
+	if strings.TrimSpace(raw) == "" {
+		return cur
+	}
+	_ = json.Unmarshal([]byte(raw), &cur)
+	if cur.EquityCorpActionLastMs == 0 && cur.CorpActionLastMs > 0 {
+		cur.EquityCorpActionLastMs = cur.CorpActionLastMs
+	}
+	if cur.BStocksCorpActionLastMs == 0 && cur.CorpActionLastMs > 0 {
+		cur.BStocksCorpActionLastMs = cur.CorpActionLastMs
+	}
+	cur.CorpActionLastMs = 0
+	return cur
+}
+
+func encodeSyncCursor(cur syncCursor) string {
+	cur.CorpActionLastMs = 0
+	if cur.EquityTradeLastMs == 0 && cur.EquityCorpActionLastMs == 0 && cur.BStocksCorpActionLastMs == 0 {
+		return ""
+	}
+	b, err := json.Marshal(cur)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c != nil && c.HTTPClient != nil {
+		return c.HTTPClient
+	}
+	return newDefaultHTTPClient()
+}
+
+func (c *Client) now() time.Time {
+	if c != nil && c.NowFunc != nil {
+		return c.NowFunc()
+	}
+	return time.Now()
+}
+
+func (c *Client) apiBaseURL() string {
+	if c != nil {
+		if base := strings.TrimRight(strings.TrimSpace(c.baseURL), "/"); base != "" {
+			return base
+		}
+	}
+	return defaultBaseURL
+}
+
+type accountResponse struct {
+	Balances []struct {
+		Asset  string `json:"asset"`
+		Free   string `json:"free"`
+		Locked string `json:"locked"`
+	} `json:"balances"`
+}
+
+type fundingAsset struct {
+	Asset  string `json:"asset"`
+	Free   string `json:"free"`
+	Locked string `json:"locked"`
+	Freeze string `json:"freeze"`
+}
+
+type tickerPrice struct {
+	Symbol string `json:"symbol"`
+	Price  string `json:"price"`
+}
+
+type tokenizedAsset struct {
+	AssetCode              string `json:"assetCode"`
+	AssetName              string `json:"assetName"`
+	UnderlyingEquitySymbol string `json:"underlyingEquitySymbol"`
+	Multiplier             string `json:"multiplier"`
+	MultiplierValid        *bool  `json:"multiplierValid"`
+}
+
+type equityQuote struct {
+	Symbol   string `json:"symbol"`
+	BidPrice string `json:"bidPrice"`
+	AskPrice string `json:"askPrice"`
+}
+
+type equityTradeRow struct {
+	ExecutionID string `json:"executionId"`
+	OrderID     string `json:"orderId"`
+	Symbol      string `json:"symbol"`
+	Quote       string `json:"quote"`
+	Side        string `json:"side"`
+	OrderType   string `json:"orderType"`
+	Price       string `json:"price"`
+	Qty         string `json:"qty"`
+	Total       string `json:"total"`
+	ExecutionAt int64  `json:"executionAt"`
+	UpdatedAt   int64  `json:"updatedAt"`
+}
+
+type equityTradeHistoryResponse struct {
+	Total int64            `json:"total"`
+	Page  int              `json:"page"`
+	Size  int              `json:"size"`
+	Rows  []equityTradeRow `json:"rows"`
+}
+
+type equityOrderRow struct {
+	OrderID   string `json:"orderId"`
+	FilledQty string `json:"filledQty"`
+	Fee       string `json:"fee"`
+}
+
+type equityOrderHistoryResponse struct {
+	Total int64            `json:"total"`
+	Page  int              `json:"page"`
+	Size  int              `json:"size"`
+	Rows  []equityOrderRow `json:"rows"`
+}
+
+type corpActionItem struct {
+	ID           int64  `json:"id"`
+	UserID       int64  `json:"userId"`
+	AssetCode    string `json:"assetCode"`
+	EventType    string `json:"eventType"`
+	Amount       string `json:"amount"`
+	PayDate      string `json:"payDate,omitempty"`
+	PaymentDate  string `json:"paymentDate,omitempty"`
+	PayTime      int64  `json:"payTime,omitempty"`
+	ExecuteTime  int64  `json:"executeTime,omitempty"`
+	CreateTime   int64  `json:"createTime,omitempty"`
+	DBModifyTime int64  `json:"dbModifyTime"`
+}
+
+func parseFlexibleDate(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > 0 {
+		if ms < 1e11 {
+			return time.Unix(ms, 0).UTC(), true
+		}
+		return time.UnixMilli(ms).UTC(), true
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02", "2006-01-02 15:04:05"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// resolveCorpActionPaymentDate prefers explicit dividend payment date fields when
+// provided by Binance, falling back to executeTime/createTime and finally dbModifyTime
+// (currently the only documented timestamp on /sapi/v1/{equity,bstocks}/corp-action/history).
+func resolveCorpActionPaymentDate(item corpActionItem, fallback time.Time) time.Time {
+	if t, ok := parseFlexibleDate(item.PaymentDate); ok {
+		return t
+	}
+	if t, ok := parseFlexibleDate(item.PayDate); ok {
+		return t
+	}
+	if item.PayTime > 0 {
+		return time.UnixMilli(item.PayTime).UTC()
+	}
+	if item.ExecuteTime > 0 {
+		return time.UnixMilli(item.ExecuteTime).UTC()
+	}
+	if item.CreateTime > 0 {
+		return time.UnixMilli(item.CreateTime).UTC()
+	}
+	if item.DBModifyTime > 0 {
+		return time.UnixMilli(item.DBModifyTime).UTC()
+	}
+	return fallback
+}
+
+type corpActionResponse struct {
+	Items    []corpActionItem `json:"items"`
+	NextTime int64            `json:"nextTime"`
+	NextID   int64            `json:"nextId"`
+}
+
+type apiError struct {
+	Code int    `json:"code"`
+	Msg  string `json:"msg"`
+}
+
+func signQuery(query, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(query))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (c *Client) doSignedRequest(ctx context.Context, method, path string, extra url.Values, creds accountsync.Credentials) ([]byte, int, error) {
+	apiKey := strings.TrimSpace(creds["apiKey"])
+	apiSecret := strings.TrimSpace(creds["apiSecret"])
+	if apiKey == "" || apiSecret == "" {
+		return nil, 0, fmt.Errorf("Binance API Key 和 API Secret 不能为空")
+	}
+
+	params := url.Values{}
+	for k, vals := range extra {
+		for _, v := range vals {
+			params.Add(k, v)
+		}
+	}
+	params.Set("timestamp", strconv.FormatInt(c.now().UnixMilli(), 10))
+	params.Set("recvWindow", "10000")
+	query := params.Encode()
+	sig := signQuery(query, apiSecret)
+
+	endpoint := fmt.Sprintf("%s%s?%s&signature=%s", c.apiBaseURL(), path, query, sig)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
+	if err != nil {
+		return nil, 0, fmt.Errorf("build binance request %s: %w", path, err)
+	}
+	req.Header.Set("X-MBX-APIKEY", apiKey)
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("request binance %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("read binance %s response: %w", path, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		var binErr apiError
+		if json.Unmarshal(body, &binErr) == nil && binErr.Msg != "" {
+			return body, resp.StatusCode, fmt.Errorf("Binance API 错误 (%d): %s", binErr.Code, binErr.Msg)
+		}
+		return body, resp.StatusCode, fmt.Errorf("Binance API 返回状态码 %d", resp.StatusCode)
+	}
+	return body, resp.StatusCode, nil
+}
+
+func (c *Client) fetchAccount(ctx context.Context, creds accountsync.Credentials) (*accountResponse, error) {
+	body, _, err := c.doSignedRequest(ctx, http.MethodGet, "/api/v3/account", nil, creds)
+	if err != nil {
+		return nil, err
+	}
+	var out accountResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("decode binance account: %w", err)
+	}
+	return &out, nil
+}
+
+// fetchFundingAssets queries Binance Funding Wallet (CARD), which is the default
+// settlement wallet for minted tokenized stocks (e.g. AAPLB).
+func (c *Client) fetchFundingAssets(ctx context.Context, creds accountsync.Credentials) ([]fundingAsset, error) {
+	body, _, err := c.doSignedRequest(ctx, http.MethodPost, "/sapi/v1/asset/get-funding-asset", nil, creds)
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, nil
+	}
+	var out []fundingAsset
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("decode binance funding assets: %w", err)
+	}
+	return out, nil
+}
+
+// fetchTokenizedAssets queries /sapi/v1/equity/market/tokenized-assets (MARKET_DATA, X-MBX-APIKEY only).
+func (c *Client) fetchTokenizedAssets(ctx context.Context, creds accountsync.Credentials) (map[string]tokenizedAsset, error) {
+	endpoint := fmt.Sprintf("%s/sapi/v1/equity/market/tokenized-assets", c.apiBaseURL())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build tokenized assets request: %w", err)
+	}
+	if apiKey := strings.TrimSpace(creds["apiKey"]); apiKey != "" {
+		req.Header.Set("X-MBX-APIKEY", apiKey)
+	}
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request binance tokenized assets: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read binance tokenized assets: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("Binance 代币化股票列表返回状态码 %d", resp.StatusCode)
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return map[string]tokenizedAsset{}, nil
+	}
+
+	var list []tokenizedAsset
+	if err := json.Unmarshal(body, &list); err != nil {
+		return nil, fmt.Errorf("decode binance tokenized assets: %w", err)
+	}
+
+	byCode := make(map[string]tokenizedAsset, len(list))
+	for _, item := range list {
+		code := strings.ToUpper(strings.TrimSpace(item.AssetCode))
+		if code != "" && strings.TrimSpace(item.UnderlyingEquitySymbol) != "" {
+			byCode[code] = item
+		}
+	}
+	return byCode, nil
+}
+
+// fetchUSEquityQuote queries /sapi/v1/equity/market/quote?symbol=<TICKER> (MARKET_DATA, X-MBX-APIKEY only).
+// Binance returns an empty response body when no quote is available.
+func (c *Client) fetchUSEquityQuote(ctx context.Context, ticker string, creds accountsync.Credentials) (decimal.Decimal, error) {
+	params := url.Values{}
+	params.Set("symbol", strings.ToUpper(strings.TrimSpace(ticker)))
+	endpoint := fmt.Sprintf("%s/sapi/v1/equity/market/quote?%s", c.apiBaseURL(), params.Encode())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("build equity quote request: %w", err)
+	}
+	if apiKey := strings.TrimSpace(creds["apiKey"]); apiKey != "" {
+		req.Header.Set("X-MBX-APIKEY", apiKey)
+	}
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("request equity quote %s: %w", ticker, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("read equity quote %s: %w", ticker, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return decimal.Zero, fmt.Errorf("Binance 美股行情接口返回状态码 %d", resp.StatusCode)
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return decimal.Zero, nil
+	}
+
+	var q equityQuote
+	if err := json.Unmarshal(body, &q); err != nil {
+		return decimal.Zero, fmt.Errorf("decode equity quote %s: %w", ticker, err)
+	}
+	return midPriceFromBidAsk(q.BidPrice, q.AskPrice), nil
+}
+
+type orderFeeInfo struct {
+	fee       decimal.Decimal
+	filledQty decimal.Decimal
+}
+
+func (c *Client) fetchEquityOrderFees(ctx context.Context, startMs, endMs int64, creds accountsync.Credentials) map[string]orderFeeInfo {
+	out := make(map[string]orderFeeInfo)
+	const pageSize = 100
+	for page := 1; page <= maxHistoryPagesPerChunk; page++ {
+		params := url.Values{}
+		params.Set("startTime", strconv.FormatInt(startMs, 10))
+		params.Set("endTime", strconv.FormatInt(endMs, 10))
+		params.Set("orderStatus", "FILLED,PARTIALLY_FILLED")
+		params.Set("current", strconv.Itoa(page))
+		params.Set("size", strconv.Itoa(pageSize))
+
+		body, _, err := c.doSignedRequest(ctx, http.MethodGet, "/sapi/v1/equity/order/history", params, creds)
+		if err != nil || len(bytes.TrimSpace(body)) == 0 {
+			break
+		}
+		var resp equityOrderHistoryResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			break
+		}
+		for _, row := range resp.Rows {
+			fee := parsePositiveDecimal(row.Fee)
+			filledQty := parsePositiveDecimal(row.FilledQty)
+			if row.OrderID != "" && fee.IsPositive() && filledQty.IsPositive() {
+				out[row.OrderID] = orderFeeInfo{fee: fee, filledQty: filledQty}
+			}
+		}
+		if len(resp.Rows) < pageSize || int64(page*pageSize) >= resp.Total {
+			break
+		}
+	}
+	return out
+}
+
+// fetchEquityTrades queries GET /sapi/v1/equity/trade/history in 30-day windows
+// and allocates order-level commission fees proportionally across fills.
+func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs int64, creds accountsync.Credentials) ([]accountsync.SyncedTrade, int64, error) {
+	nowMs := c.now().UnixMilli()
+	var startMs int64
+	if sinceMs > 0 {
+		startMs = sinceMs - equityTradeOverlapWindow.Milliseconds()
+		if startMs < 0 {
+			startMs = 0
+		}
+	} else {
+		startMs = nowMs - defaultEquityTradeLookback.Milliseconds()
+	}
+	if startMs >= nowMs {
+		return nil, sinceMs, nil
+	}
+
+	const pageSize = 100
+	chunkMs := equityHistoryChunkWindow.Milliseconds()
+	seenExec := make(map[string]bool)
+	var trades []accountsync.SyncedTrade
+	maxExecMs := sinceMs
+
+	for winStart := startMs; winStart < nowMs; winStart += chunkMs {
+		winEnd := winStart + chunkMs
+		if winEnd > nowMs {
+			winEnd = nowMs
+		}
+
+		var windowRows []equityTradeRow
+		for page := 1; page <= maxHistoryPagesPerChunk; page++ {
+			params := url.Values{}
+			params.Set("startTime", strconv.FormatInt(winStart, 10))
+			params.Set("endTime", strconv.FormatInt(winEnd, 10))
+			params.Set("current", strconv.Itoa(page))
+			params.Set("size", strconv.Itoa(pageSize))
+
+			body, _, err := c.doSignedRequest(ctx, http.MethodGet, "/sapi/v1/equity/trade/history", params, creds)
+			if err != nil {
+				return trades, maxExecMs, err
+			}
+			if len(bytes.TrimSpace(body)) == 0 {
+				break
+			}
+			var resp equityTradeHistoryResponse
+			if err := json.Unmarshal(body, &resp); err != nil {
+				return trades, maxExecMs, fmt.Errorf("decode equity trade history: %w", err)
+			}
+			windowRows = append(windowRows, resp.Rows...)
+			if len(resp.Rows) < pageSize || int64(page*pageSize) >= resp.Total {
+				break
+			}
+		}
+
+		if len(windowRows) == 0 {
+			continue
+		}
+
+		// Best-effort fetch of order-level fees for this window (removed from trade rows by Binance).
+		orderFees := c.fetchEquityOrderFees(ctx, winStart, winEnd, creds)
+
+		for _, row := range windowRows {
+			execID := strings.TrimSpace(row.ExecutionID)
+			if execID == "" || seenExec[execID] {
+				continue
+			}
+			seenExec[execID] = true
+
+			ticker := strings.ToUpper(strings.TrimSpace(row.Symbol))
+			qty := parsePositiveDecimal(row.Qty)
+			price := parsePositiveDecimal(row.Price)
+			if ticker == "" || !qty.IsPositive() || !price.IsPositive() {
+				continue
+			}
+
+			var side string
+			switch strings.ToUpper(strings.TrimSpace(row.Side)) {
+			case "BUY":
+				side = "buy"
+			case "SELL":
+				side = "sell"
+			default:
+				continue
+			}
+
+			fee := decimal.Zero
+			if info, ok := orderFees[row.OrderID]; ok && info.filledQty.IsPositive() {
+				fee = info.fee.Mul(qty).Div(info.filledQty)
+			}
+
+			execTime := c.now()
+			if row.ExecutionAt > 0 {
+				execTime = time.UnixMilli(row.ExecutionAt)
+				if row.ExecutionAt > maxExecMs {
+					maxExecMs = row.ExecutionAt
+				}
+			}
+
+			trades = append(trades, accountsync.SyncedTrade{
+				ExternalID: "binance:eq_trade:" + execID,
+				AssetId:    "stocks",
+				Symbol:     marketsource.NormalizeSymbol(ticker, "US"),
+				Name:       ticker,
+				Market:     "US",
+				Currency:   "USD",
+				Type:       side,
+				Date:       execTime,
+				Shares:     qty,
+				Price:      price,
+				Fee:        fee,
+			})
+		}
+	}
+
+	sort.Slice(trades, func(i, j int) bool {
+		if !trades[i].Date.Equal(trades[j].Date) {
+			return trades[i].Date.Before(trades[j].Date)
+		}
+		return trades[i].ExternalID < trades[j].ExternalID
+	})
+
+	// Advance cursor to at least the end of the scanned window (nowMs) so subsequent
+	// syncs without new fills do not re-scan months of empty 30-day windows.
+	nextCursorMs := nowMs
+	if maxExecMs > nextCursorMs {
+		nextCursorMs = maxExecMs
+	}
+	return trades, nextCursorMs, nil
+}
+
+func (c *Client) fetchCorpActionPages(ctx context.Context, path string, cutoffMs int64, creds accountsync.Credentials) ([]corpActionItem, error) {
+	var all []corpActionItem
+	var lastTime int64
+	var lastID int64
+
+	for page := 0; page < maxCorpActionPages; page++ {
+		params := url.Values{}
+		params.Set("limit", "100")
+		if lastTime > 0 && lastID > 0 {
+			params.Set("lastTime", strconv.FormatInt(lastTime, 10))
+			params.Set("lastId", strconv.FormatInt(lastID, 10))
+		}
+
+		body, _, err := c.doSignedRequest(ctx, http.MethodGet, path, params, creds)
+		if err != nil {
+			return all, err
+		}
+		if len(bytes.TrimSpace(body)) == 0 {
+			break
+		}
+		var resp corpActionResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			return all, fmt.Errorf("decode corp action history %s: %w", path, err)
+		}
+
+		reachedCutoff := false
+		for _, item := range resp.Items {
+			if cutoffMs > 0 && item.DBModifyTime > 0 && item.DBModifyTime < cutoffMs {
+				reachedCutoff = true
+				continue
+			}
+			all = append(all, item)
+		}
+
+		if reachedCutoff || resp.NextTime <= 0 || resp.NextID <= 0 || len(resp.Items) == 0 {
+			break
+		}
+		lastTime = resp.NextTime
+		lastID = resp.NextID
+	}
+	return all, nil
+}
+
+func resolveEquityAssetCode(assetCode string, tokenizedMap map[string]tokenizedAsset) (symbol, market, currency string, ok bool) {
+	code := strings.ToUpper(strings.TrimSpace(assetCode))
+	if code == "" {
+		return "", "", "", false
+	}
+	if strings.HasPrefix(code, "EQ_HK_") {
+		hkCode := strings.TrimPrefix(code, "EQ_HK_")
+		if hkCode == "" {
+			return "", "", "", false
+		}
+		return marketsource.NormalizeSymbol(hkCode, "HK"), "HK", "HKD", true
+	}
+	if strings.HasPrefix(code, "EQ_") {
+		ticker := strings.TrimPrefix(code, "EQ_")
+		if ticker == "" {
+			return "", "", "", false
+		}
+		return marketsource.NormalizeSymbol(ticker, "US"), "US", "USD", true
+	}
+	if tok, found := tokenizedMap[code]; found {
+		underlying := strings.ToUpper(strings.TrimSpace(tok.UnderlyingEquitySymbol))
+		if underlying != "" {
+			return marketsource.NormalizeSymbol(underlying, "US"), "US", "USD", true
+		}
+	}
+	return "", "", "", false
+}
+
+// fetchCorpActionEndpointDividends queries one corporate-action endpoint with its
+// own cursor and namespaces ExternalID by endpoint key so equity and bstocks ID
+// spaces never collide.
+func (c *Client) fetchCorpActionEndpointDividends(
+	ctx context.Context,
+	epKey string,
+	epPath string,
+	sinceMs int64,
+	tokenizedMap map[string]tokenizedAsset,
+	creds accountsync.Credentials,
+) ([]accountsync.SyncedDividend, int64, error) {
+	now := c.now()
+	nowMs := now.UnixMilli()
+	var cutoffMs int64
+	if sinceMs > 0 {
+		cutoffMs = sinceMs - corpActionOverlapWindow.Milliseconds()
+		if cutoffMs < 0 {
+			cutoffMs = 0
+		}
+	}
+
+	items, err := c.fetchCorpActionPages(ctx, epPath, cutoffMs, creds)
+	if err != nil {
+		return nil, sinceMs, err
+	}
+
+	seenID := make(map[int64]bool, len(items))
+	var dividends []accountsync.SyncedDividend
+	maxModifyMs := sinceMs
+
+	for _, item := range items {
+		if item.ID <= 0 || seenID[item.ID] {
+			continue
+		}
+		seenID[item.ID] = true
+
+		if item.DBModifyTime > maxModifyMs {
+			maxModifyMs = item.DBModifyTime
+		}
+
+		if !strings.EqualFold(strings.TrimSpace(item.EventType), "CASH_DIVIDEND") {
+			continue
+		}
+		amount := parsePositiveDecimal(item.Amount)
+		if !amount.IsPositive() {
+			continue
+		}
+		symbol, market, currency, ok := resolveEquityAssetCode(item.AssetCode, tokenizedMap)
+		if !ok {
+			continue
+		}
+
+		payDate := resolveCorpActionPaymentDate(item, now)
+		dividends = append(dividends, accountsync.SyncedDividend{
+			ExternalID:  fmt.Sprintf("binance:corp_action:%s:%d", epKey, item.ID),
+			Symbol:      symbol,
+			Market:      market,
+			PaymentDate: payDate,
+			GrossAmount: amount,
+			TaxAmount:   decimal.Zero,
+			Currency:    currency,
+			Type:        "cash",
+			Note:        fmt.Sprintf("Binance 公司行动现金分红 (%s)", strings.TrimSpace(item.AssetCode)),
+		})
+	}
+
+	nextCursorMs := nowMs
+	if maxModifyMs > nextCursorMs {
+		nextCursorMs = maxModifyMs
+	}
+	return dividends, nextCursorMs, nil
+}
+
+func midPriceFromBidAsk(bidStr, askStr string) decimal.Decimal {
+	bid, _ := decimal.NewFromString(strings.TrimSpace(bidStr))
+	ask, _ := decimal.NewFromString(strings.TrimSpace(askStr))
+	switch {
+	case bid.IsPositive() && ask.IsPositive():
+		return bid.Add(ask).Div(decimal.NewFromInt(2))
+	case bid.IsPositive():
+		return bid
+	case ask.IsPositive():
+		return ask
+	default:
+		return decimal.Zero
+	}
+}
+
+func (c *Client) fetchTickerPrices(ctx context.Context, creds accountsync.Credentials) (map[string]decimal.Decimal, error) {
+	endpoint := fmt.Sprintf("%s/api/v3/ticker/price", c.apiBaseURL())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build ticker request: %w", err)
+	}
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request binance tickers: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read binance tickers: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("Binance 行情接口返回状态码 %d", resp.StatusCode)
+	}
+
+	var tickers []tickerPrice
+	if err := json.Unmarshal(body, &tickers); err != nil {
+		return nil, fmt.Errorf("decode binance tickers: %w", err)
+	}
+
+	prices := make(map[string]decimal.Decimal, len(tickers))
+	for _, t := range tickers {
+		if d, err := decimal.NewFromString(t.Price); err == nil && d.IsPositive() {
+			prices[t.Symbol] = d
+		}
+	}
+	return prices, nil
+}
+
+func resolveUSDPrice(asset string, tickers map[string]decimal.Decimal) decimal.Decimal {
+	upper := strings.ToUpper(asset)
+	if stablecoins[upper] {
+		return decimal.NewFromInt(1)
+	}
+	for _, quote := range []string{"USDT", "USDC", "FDUSD"} {
+		if p, ok := tickers[upper+quote]; ok && p.IsPositive() {
+			return p
+		}
+	}
+	if btcPrice, ok := tickers[upper+"BTC"]; ok && btcPrice.IsPositive() {
+		if btcUSDT, ok := tickers["BTCUSDT"]; ok && btcUSDT.IsPositive() {
+			return btcPrice.Mul(btcUSDT)
+		}
+	}
+	return decimal.Zero
+}
+
+func parsePositiveDecimal(raw string) decimal.Decimal {
+	d, err := decimal.NewFromString(strings.TrimSpace(raw))
+	if err != nil || !d.IsPositive() {
+		return decimal.Zero
+	}
+	return d
+}
+
+func (c *Client) Validate(ctx context.Context, creds accountsync.Credentials) (accountsync.Credentials, error) {
+	_, err := c.fetchAccount(ctx, creds)
+	return nil, err
+}
+
+type aggregatedPosition struct {
+	pos            accountsync.SyncedPosition
+	hasUnderlying  bool
+	hasTokenized   bool
+	underlyingName string
+	tokenizedName  string
+}
+
+func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Credentials, cursor string) (*accountsync.SyncPayload, error) {
+	scopes := parseSyncScopes(creds["scopes"])
+
+	acc, err := c.fetchAccount(ctx, creds)
+	if err != nil {
+		return nil, err
+	}
+
+	// Merge balances across Spot wallet and Funding wallet (CARD) by raw Binance asset code.
+	rawBalances := make(map[string]decimal.Decimal, len(acc.Balances))
+	for _, b := range acc.Balances {
+		asset := strings.ToUpper(strings.TrimSpace(b.Asset))
+		if asset == "" {
+			continue
+		}
+		total := parsePositiveDecimal(b.Free).Add(parsePositiveDecimal(b.Locked))
+		if total.IsPositive() {
+			rawBalances[asset] = rawBalances[asset].Add(total)
+		}
+	}
+
+	partialSnapshot := false
+	var warnings []string
+
+	if scopes.funding {
+		if fundingList, err := c.fetchFundingAssets(ctx, creds); err == nil {
+			for _, f := range fundingList {
+				asset := strings.ToUpper(strings.TrimSpace(f.Asset))
+				if asset == "" {
+					continue
+				}
+				total := parsePositiveDecimal(f.Free).
+					Add(parsePositiveDecimal(f.Locked)).
+					Add(parsePositiveDecimal(f.Freeze))
+				if total.IsPositive() {
+					rawBalances[asset] = rawBalances[asset].Add(total)
+				}
+			}
+		} else {
+			partialSnapshot = true
+			slog.Warn("binance funding wallet sync failed; skipping vanished-holding cleanup", "error", err)
+			warnings = append(warnings, fmt.Sprintf("资金账户(Funding)拉取失败，已跳过缺失持仓清零: %v", err))
+		}
+	}
+
+	var tokenizedMap map[string]tokenizedAsset
+	if scopes.usStocks {
+		if m, err := c.fetchTokenizedAssets(ctx, creds); err == nil {
+			tokenizedMap = m
+		} else {
+			partialSnapshot = true
+			slog.Warn("binance tokenized assets catalog failed; skipping vanished-holding cleanup", "error", err)
+			warnings = append(warnings, fmt.Sprintf("代币化股票映射拉取失败，已跳过缺失持仓清零: %v", err))
+		}
+	}
+
+	var tickers map[string]decimal.Decimal
+	if scopes.crypto || len(tokenizedMap) > 0 {
+		if t, err := c.fetchTickerPrices(ctx, creds); err == nil {
+			tickers = t
+		} else {
+			tickers = map[string]decimal.Decimal{}
+			partialSnapshot = true
+			slog.Warn("binance spot ticker prices failed; skipping vanished-holding cleanup", "error", err)
+			warnings = append(warnings, fmt.Sprintf("现货行情拉取失败，已跳过缺失持仓清零: %v", err))
+		}
+	}
+
+	usQuoteCache := make(map[string]decimal.Decimal)
+	getUSEquityPrice := func(ticker string) decimal.Decimal {
+		key := strings.ToUpper(strings.TrimSpace(ticker))
+		if p, ok := usQuoteCache[key]; ok {
+			return p
+		}
+		p, err := c.fetchUSEquityQuote(ctx, key, creds)
+		if err != nil {
+			p = decimal.Zero
+			slog.Warn("binance us equity quote failed", "symbol", key, "error", err)
+			warnings = append(warnings, fmt.Sprintf("美股行情(%s)拉取失败: %v", key, err))
+		}
+		usQuoteCache[key] = p
+		return p
+	}
+
+	merged := make(map[string]*aggregatedPosition, len(rawBalances))
+	dustThreshold := decimal.NewFromFloat(0.01)
+
+	addMerged := func(key string, pos accountsync.SyncedPosition, isUnderlying, isTokenized bool, underlyingName, tokenizedName string) {
+		if existing, ok := merged[key]; ok {
+			existing.pos.Shares = existing.pos.Shares.Add(pos.Shares)
+			if !existing.pos.Price.IsPositive() && pos.Price.IsPositive() {
+				existing.pos.Price = pos.Price
+				existing.pos.CostPrice = pos.CostPrice
+			}
+			existing.hasUnderlying = existing.hasUnderlying || isUnderlying
+			existing.hasTokenized = existing.hasTokenized || isTokenized
+			if underlyingName != "" {
+				existing.underlyingName = underlyingName
+			}
+			if tokenizedName != "" {
+				existing.tokenizedName = tokenizedName
+			}
+			return
+		}
+		merged[key] = &aggregatedPosition{
+			pos:            pos,
+			hasUnderlying:  isUnderlying,
+			hasTokenized:   isTokenized,
+			underlyingName: underlyingName,
+			tokenizedName:  tokenizedName,
+		}
+	}
+
+	for asset, total := range rawBalances {
+		if !total.IsPositive() {
+			continue
+		}
+
+		// 1. Defensive handling for HK equities (EQ_HK_<CODE>) so they are never misclassified as US stocks.
+		if strings.HasPrefix(asset, "EQ_HK_") {
+			if !scopes.usStocks {
+				continue
+			}
+			hkCode := strings.TrimPrefix(asset, "EQ_HK_")
+			if hkCode == "" {
+				continue
+			}
+			normSym := marketsource.NormalizeSymbol(hkCode, "HK")
+			addMerged("HK|"+normSym, accountsync.SyncedPosition{
+				AssetId:   "stocks",
+				Symbol:    normSym,
+				Name:      hkCode,
+				Market:    "HK",
+				Currency:  "HKD",
+				Shares:    total,
+				Price:     decimal.Zero,
+				CostPrice: decimal.Zero,
+			}, true, false, hkCode, "")
+			continue
+		}
+
+		// 2. Underlying US stocks & ETFs in Binance wallet (EQ_<TICKER>, e.g. EQ_AAPL).
+		if strings.HasPrefix(asset, "EQ_") {
+			if !scopes.usStocks {
+				continue
+			}
+			ticker := strings.TrimPrefix(asset, "EQ_")
+			if ticker == "" {
+				continue
+			}
+			price := getUSEquityPrice(ticker)
+			if price.IsPositive() && total.Mul(price).LessThan(dustThreshold) {
+				continue
+			}
+			normSym := marketsource.NormalizeSymbol(ticker, "US")
+			addMerged("US|"+normSym, accountsync.SyncedPosition{
+				AssetId:   "stocks",
+				Symbol:    normSym,
+				Name:      ticker,
+				Market:    "US",
+				Currency:  "USD",
+				Shares:    total,
+				Price:     price,
+				CostPrice: decimal.Zero,
+			}, true, false, ticker, "")
+			continue
+		}
+
+		// 3. Tokenized US stocks / bStocks (e.g. AAPLB -> AAPL.US).
+		if tok, ok := tokenizedMap[asset]; ok {
+			if !scopes.usStocks {
+				continue
+			}
+			underlying := strings.ToUpper(strings.TrimSpace(tok.UnderlyingEquitySymbol))
+			shares := total
+			if tok.MultiplierValid == nil || *tok.MultiplierValid {
+				if mult := parsePositiveDecimal(tok.Multiplier); mult.IsPositive() {
+					shares = total.Mul(mult)
+				}
+			}
+			price := getUSEquityPrice(underlying)
+			if !price.IsPositive() {
+				price = resolveUSDPrice(asset, tickers)
+			}
+			if price.IsPositive() && shares.Mul(price).LessThan(dustThreshold) {
+				continue
+			}
+			normSym := marketsource.NormalizeSymbol(underlying, "US")
+			displayName := strings.TrimSpace(tok.AssetName)
+			if displayName == "" {
+				displayName = asset
+			}
+			addMerged("US|"+normSym, accountsync.SyncedPosition{
+				AssetId:   "stocks",
+				Symbol:    normSym,
+				Name:      displayName,
+				Market:    "US",
+				Currency:  "USD",
+				Shares:    shares,
+				Price:     price,
+				CostPrice: decimal.Zero,
+			}, false, true, underlying, displayName)
+			continue
+		}
+
+		// 4. Spot crypto & stablecoins.
+		if !scopes.crypto {
+			continue
+		}
+		price := resolveUSDPrice(asset, tickers)
+		if price.IsPositive() && total.Mul(price).LessThan(dustThreshold) {
+			continue
+		}
+		assetID := "stocks"
+		if stablecoins[asset] {
+			assetID = "cash"
+		}
+		normSym := marketsource.NormalizeSymbol(asset, "CRYPTO")
+		addMerged("CRYPTO|"+normSym, accountsync.SyncedPosition{
+			AssetId:   assetID,
+			Symbol:    normSym,
+			Name:      asset,
+			Market:    "CRYPTO",
+			Currency:  "USD",
+			Shares:    total,
+			Price:     price,
+			CostPrice: decimal.Zero,
+		}, false, false, asset, "")
+	}
+
+	positions := make([]accountsync.SyncedPosition, 0, len(merged))
+	for _, entry := range merged {
+		if entry.hasUnderlying && entry.hasTokenized {
+			base := entry.underlyingName
+			if base == "" {
+				base = entry.pos.Name
+			}
+			entry.pos.Name = base + "（含代币化）"
+		} else if entry.hasTokenized && entry.tokenizedName != "" {
+			entry.pos.Name = entry.tokenizedName
+		}
+		positions = append(positions, entry.pos)
+	}
+
+	sort.Slice(positions, func(i, j int) bool {
+		if positions[i].Market != positions[j].Market {
+			return positions[i].Market < positions[j].Market
+		}
+		return positions[i].Symbol < positions[j].Symbol
+	})
+
+	payload := &accountsync.SyncPayload{
+		Positions:       positions,
+		PartialSnapshot: partialSnapshot,
+	}
+
+	// 5. In transactions mode, also sync US Equity trade fills & corporate action dividends.
+	if mode == models.AccountSyncModeTransactions && scopes.usStocks {
+		cur := parseSyncCursor(cursor)
+		if trades, nextTradeMs, err := c.fetchEquityTrades(ctx, cur.EquityTradeLastMs, creds); err == nil {
+			payload.Trades = trades
+			if nextTradeMs > cur.EquityTradeLastMs {
+				cur.EquityTradeLastMs = nextTradeMs
+			}
+		} else {
+			slog.Warn("binance us equity trade history sync failed", "error", err)
+			warnings = append(warnings, fmt.Sprintf("美股成交历史拉取失败: %v", err))
+		}
+
+		var allDivs []accountsync.SyncedDividend
+		if divs, nextMs, err := c.fetchCorpActionEndpointDividends(ctx, "equity", "/sapi/v1/equity/corp-action/history", cur.EquityCorpActionLastMs, tokenizedMap, creds); err == nil {
+			allDivs = append(allDivs, divs...)
+			if nextMs > cur.EquityCorpActionLastMs {
+				cur.EquityCorpActionLastMs = nextMs
+			}
+		} else {
+			slog.Warn("binance equity corp-action dividend sync failed", "error", err)
+			warnings = append(warnings, fmt.Sprintf("美股公司行动分红拉取失败: %v", err))
+		}
+		if divs, nextMs, err := c.fetchCorpActionEndpointDividends(ctx, "bstocks", "/sapi/v1/bstocks/corp-action/history", cur.BStocksCorpActionLastMs, tokenizedMap, creds); err == nil {
+			allDivs = append(allDivs, divs...)
+			if nextMs > cur.BStocksCorpActionLastMs {
+				cur.BStocksCorpActionLastMs = nextMs
+			}
+		} else {
+			slog.Warn("binance bstocks corp-action dividend sync failed", "error", err)
+			warnings = append(warnings, fmt.Sprintf("代币化美股公司行动分红拉取失败: %v", err))
+		}
+		sort.Slice(allDivs, func(i, j int) bool {
+			if !allDivs[i].PaymentDate.Equal(allDivs[j].PaymentDate) {
+				return allDivs[i].PaymentDate.Before(allDivs[j].PaymentDate)
+			}
+			return allDivs[i].ExternalID < allDivs[j].ExternalID
+		})
+		payload.Dividends = allDivs
+		payload.NextCursor = encodeSyncCursor(cur)
+	}
+
+	payload.Warnings = warnings
+	return payload, nil
+}

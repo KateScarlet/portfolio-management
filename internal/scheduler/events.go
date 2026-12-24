@@ -7,12 +7,13 @@ import (
 )
 
 const (
-	EventSyncStarted     = "sync.started"
-	EventSyncCompleted   = "sync.completed"
-	EventSyncFailed      = "sync.failed"
-	EventPriceUpdated    = "price.updated"
-	EventSnapshotCreated = "snapshot.created"
-	EventSnapshotFailed  = "snapshot.failed"
+	EventSyncStarted        = "sync.started"
+	EventSyncCompleted      = "sync.completed"
+	EventSyncFailed         = "sync.failed"
+	EventPriceUpdated       = "price.updated"
+	EventSnapshotCreated    = "snapshot.created"
+	EventSnapshotFailed     = "snapshot.failed"
+	EventAccountSyncUpdated = "account.sync.updated"
 )
 
 type Event struct {
@@ -55,4 +56,14 @@ type SnapshotCreatedData struct {
 type SnapshotFailedData struct {
 	Error     string     `json:"error"`
 	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
+}
+
+type AccountSyncUpdatedData struct {
+	AccountID    string     `json:"accountId"`
+	Status       string     `json:"status"`
+	LastSyncedAt *time.Time `json:"lastSyncedAt,omitempty"`
+	LastError    string     `json:"lastError,omitempty"`
+	Created      int        `json:"created,omitempty"`
+	Updated      int        `json:"updated,omitempty"`
+	Cleared      int        `json:"cleared,omitempty"`
 }

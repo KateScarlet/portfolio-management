@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"uuid"
 
+	"portfolio-management/internal/accountsync"
 	"portfolio-management/internal/marketsource"
+	"portfolio-management/internal/scheduler"
 	"portfolio-management/middleware"
 	"portfolio-management/models"
 
@@ -16,6 +19,28 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// AccountResponse enriches models.Account with non-sensitive API sync summary when applicable.
+type AccountResponse struct {
+	models.Account
+	SyncConfig *models.AccountSyncSummary `json:"syncConfig,omitempty"`
+}
+
+type accountSyncInput struct {
+	Provider            string                  `json:"provider"`
+	TargetPortfolioID   *uuid.UUID              `json:"targetPortfolioId"`
+	Credentials         accountsync.Credentials `json:"credentials"`
+	SyncMode            string                  `json:"syncMode"`
+	SyncIntervalMinutes *int                    `json:"syncIntervalMinutes"`
+	Enabled             *bool                   `json:"enabled"`
+}
+
+func firstSyncScheduler(schedulers []*scheduler.AccountSyncScheduler) *scheduler.AccountSyncScheduler {
+	if len(schedulers) > 0 {
+		return schedulers[0]
+	}
+	return nil
+}
 
 func ListAccounts(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
@@ -30,11 +55,33 @@ func ListAccounts(db *gorm.DB) app.HandlerFunc {
 			writeInternalError(c, err)
 			return
 		}
-		c.JSON(consts.StatusOK, accounts)
+
+		configs, err := gorm.G[models.AccountSyncConfig](db).Where("user_id = ?", user.UserID).Find(ctx)
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
+		configMap := make(map[uuid.UUID]*models.AccountSyncSummary, len(configs))
+		for i := range configs {
+			configMap[configs[i].AccountID] = configs[i].ToSummary()
+		}
+
+		resp := make([]AccountResponse, len(accounts))
+		for i := range accounts {
+			if accounts[i].ManagementType == "" {
+				accounts[i].ManagementType = models.AccountManagementManual
+			}
+			resp[i] = AccountResponse{
+				Account:    accounts[i],
+				SyncConfig: configMap[accounts[i].ID],
+			}
+		}
+		c.JSON(consts.StatusOK, resp)
 	}
 }
 
-func CreateAccount(db *gorm.DB) app.HandlerFunc {
+func CreateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncScheduler) app.HandlerFunc {
+	syncSched := firstSyncScheduler(syncSchedulers)
 	return func(ctx context.Context, c *app.RequestContext) {
 		user := middleware.GetUser(c)
 		if user == nil {
@@ -43,9 +90,11 @@ func CreateAccount(db *gorm.DB) app.HandlerFunc {
 		}
 
 		var body struct {
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			Broker      string `json:"broker"`
+			Name           string            `json:"name"`
+			Description    string            `json:"description"`
+			Broker         string            `json:"broker"`
+			ManagementType string            `json:"managementType"`
+			SyncConfig     *accountSyncInput `json:"syncConfig"`
 		}
 		if err := c.BindAndValidate(&body); err != nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -58,24 +107,140 @@ func CreateAccount(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		account := models.Account{
-			ID:          uuid.New(),
-			UserID:      user.UserID,
-			Name:        body.Name,
-			Description: body.Description,
-			Broker:      body.Broker,
+		mgmtType := strings.ToLower(strings.TrimSpace(body.ManagementType))
+		if mgmtType == "" {
+			mgmtType = models.AccountManagementManual
 		}
-
-		if err := gorm.G[models.Account](db).Create(ctx, &account); err != nil {
-			writeInternalError(c, err)
+		if mgmtType != models.AccountManagementManual && mgmtType != models.AccountManagementAPI {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的账户管理方式，仅支持 manual 或 api"})
 			return
 		}
 
-		c.JSON(consts.StatusCreated, account)
+		account := models.Account{
+			ID:             uuid.New(),
+			UserID:         user.UserID,
+			Name:           body.Name,
+			Description:    body.Description,
+			Broker:         body.Broker,
+			ManagementType: mgmtType,
+		}
+
+		if mgmtType == models.AccountManagementManual {
+			if err := gorm.G[models.Account](db).Create(ctx, &account); err != nil {
+				writeInternalError(c, err)
+				return
+			}
+			c.JSON(consts.StatusCreated, AccountResponse{Account: account})
+			return
+		}
+
+		// API-managed account creation
+		if syncSched == nil || syncSched.Registry() == nil || syncSched.Cipher() == nil {
+			c.JSON(consts.StatusServiceUnavailable, map[string]string{"error": "API 同步服务未启用"})
+			return
+		}
+		if body.SyncConfig == nil {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "API 托管账户必须提供同步配置"})
+			return
+		}
+
+		providerID := strings.ToLower(strings.TrimSpace(body.SyncConfig.Provider))
+		provider, ok := syncSched.Registry().Get(providerID)
+		if !ok {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不支持的同步平台: " + providerID})
+			return
+		}
+		meta := provider.Meta()
+		if err := accountsync.ValidateRequiredCredentials(meta, body.SyncConfig.Credentials); err != nil {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		syncMode := strings.ToLower(strings.TrimSpace(body.SyncConfig.SyncMode))
+		if syncMode == "" {
+			syncMode = meta.DefaultSyncMode
+		}
+		if !slices.Contains(meta.SupportedSyncModes, syncMode) {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "该平台不支持同步模式: " + syncMode})
+			return
+		}
+
+		interval := 60
+		if body.SyncConfig.SyncIntervalMinutes != nil {
+			if *body.SyncConfig.SyncIntervalMinutes < 0 {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "同步间隔不能为负数"})
+				return
+			}
+			interval = *body.SyncConfig.SyncIntervalMinutes
+		}
+		enabled := true
+		if body.SyncConfig.Enabled != nil {
+			enabled = *body.SyncConfig.Enabled
+		}
+
+		encrypted, err := syncSched.Cipher().EncryptCredentials(body.SyncConfig.Credentials)
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
+		hint := accountsync.MaskCredentialHint(body.SyncConfig.Credentials, meta.CredentialFields)
+
+		var syncCfg models.AccountSyncConfig
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var targetPortfolioID uuid.UUID
+			if body.SyncConfig.TargetPortfolioID != nil && *body.SyncConfig.TargetPortfolioID != uuid.Nil() {
+				owns, err := userOwnsPortfolio(tx, user.UserID, *body.SyncConfig.TargetPortfolioID)
+				if err != nil {
+					return err
+				}
+				if !owns {
+					return &httpError{status: consts.StatusForbidden, msg: "无权使用指定的目标组合"}
+				}
+				targetPortfolioID = *body.SyncConfig.TargetPortfolioID
+			} else {
+				var defaultPortfolio models.Portfolio
+				if err := tx.Where("user_id = ? AND is_default = ?", user.UserID, true).First(&defaultPortfolio).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return &httpError{status: consts.StatusBadRequest, msg: "未找到默认投资组合，请指定目标组合"}
+					}
+					return err
+				}
+				targetPortfolioID = defaultPortfolio.ID
+			}
+
+			if err := tx.Create(&account).Error; err != nil {
+				return err
+			}
+
+			syncCfg = models.AccountSyncConfig{
+				AccountID:            account.ID,
+				UserID:               user.UserID,
+				Provider:             providerID,
+				TargetPortfolioID:    targetPortfolioID,
+				EncryptedCredentials: encrypted,
+				CredentialsHint:      hint,
+				SyncMode:             syncMode,
+				SyncIntervalMinutes:  interval,
+				Enabled:              enabled,
+				Status:               models.AccountSyncStatusIdle,
+			}
+			return tx.Create(&syncCfg).Error
+		})
+		if err != nil {
+			writeHTTPError(c, err)
+			return
+		}
+
+		syncSched.ScheduleAccount(account.ID)
+		c.JSON(consts.StatusCreated, AccountResponse{
+			Account:    account,
+			SyncConfig: syncCfg.ToSummary(),
+		})
 	}
 }
 
-func UpdateAccount(db *gorm.DB) app.HandlerFunc {
+func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncScheduler) app.HandlerFunc {
+	syncSched := firstSyncScheduler(syncSchedulers)
 	return func(ctx context.Context, c *app.RequestContext) {
 		user := middleware.GetUser(c)
 		if user == nil {
@@ -90,9 +255,11 @@ func UpdateAccount(db *gorm.DB) app.HandlerFunc {
 		}
 
 		var body struct {
-			Name        *string `json:"name"`
-			Description *string `json:"description"`
-			Broker      *string `json:"broker"`
+			Name           *string           `json:"name"`
+			Description    *string           `json:"description"`
+			Broker         *string           `json:"broker"`
+			ManagementType *string           `json:"managementType"`
+			SyncConfig     *accountSyncInput `json:"syncConfig"`
 		}
 		if err := c.BindAndValidate(&body); err != nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -115,29 +282,169 @@ func UpdateAccount(db *gorm.DB) app.HandlerFunc {
 			updates["broker"] = *body.Broker
 		}
 
-		if len(updates) == 0 {
+		if len(updates) == 0 && body.SyncConfig == nil && body.ManagementType == nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "没有可更新的字段"})
 			return
 		}
 
 		var account models.Account
-		res := db.WithContext(ctx).Model(&account).
-			Clauses(clause.Returning{}).
-			Where("user_id = ? AND id = ?", user.UserID, id).
-			Updates(updates)
-		if res.Error != nil {
-			writeInternalError(c, res.Error)
+		var syncSummary *models.AccountSyncSummary
+		var reschedule bool
+
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND id = ?", user.UserID, id).
+				First(&account).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return &httpError{status: consts.StatusNotFound, msg: "账户不存在"}
+				}
+				return err
+			}
+
+			if body.ManagementType != nil && strings.ToLower(strings.TrimSpace(*body.ManagementType)) != account.ManagementType {
+				return &httpError{status: consts.StatusBadRequest, msg: "不能直接修改账户管理方式，如需解除 API 托管请使用转为手工账户功能"}
+			}
+
+			if len(updates) > 0 {
+				if err := tx.Model(&account).Clauses(clause.Returning{}).Updates(updates).Error; err != nil {
+					return err
+				}
+			}
+
+			if body.SyncConfig != nil {
+				if !account.IsAPIManaged() {
+					return &httpError{status: consts.StatusBadRequest, msg: "手工账户不支持配置 API 同步参数"}
+				}
+				if syncSched == nil || syncSched.Registry() == nil || syncSched.Cipher() == nil {
+					return &httpError{status: consts.StatusServiceUnavailable, msg: "API 同步服务未启用"}
+				}
+				var cfg models.AccountSyncConfig
+				if err := tx.Where("account_id = ? AND user_id = ?", account.ID, user.UserID).First(&cfg).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return &httpError{status: consts.StatusNotFound, msg: "同步配置不存在"}
+					}
+					return err
+				}
+
+				provider, ok := syncSched.Registry().Get(cfg.Provider)
+				if !ok {
+					return &httpError{status: consts.StatusBadRequest, msg: "不支持的同步平台: " + cfg.Provider}
+				}
+				meta := provider.Meta()
+
+				cfgUpdates := map[string]any{}
+				prevTargetPortfolioID := cfg.TargetPortfolioID
+				if body.SyncConfig.TargetPortfolioID != nil && *body.SyncConfig.TargetPortfolioID != uuid.Nil() {
+					owns, err := userOwnsPortfolio(tx, user.UserID, *body.SyncConfig.TargetPortfolioID)
+					if err != nil {
+						return err
+					}
+					if !owns {
+						return &httpError{status: consts.StatusForbidden, msg: "无权使用指定的目标组合"}
+					}
+					cfgUpdates["target_portfolio_id"] = *body.SyncConfig.TargetPortfolioID
+					cfg.TargetPortfolioID = *body.SyncConfig.TargetPortfolioID
+				}
+				if cfg.TargetPortfolioID != prevTargetPortfolioID {
+					var apiHoldings []models.Holding
+					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+						Where("user_id = ? AND account_id = ?", user.UserID, account.ID).
+						Find(&apiHoldings).Error; err != nil {
+						return err
+					}
+					if len(apiHoldings) > 0 {
+						ids := make([]uuid.UUID, len(apiHoldings))
+						for i := range apiHoldings {
+							ids[i] = apiHoldings[i].ID
+						}
+						if err := tx.Model(&models.Holding{}).
+							Where("id IN ?", ids).
+							Update("portfolio_id", cfg.TargetPortfolioID).Error; err != nil {
+							return err
+						}
+						if err := tx.Model(&models.Dividend{}).
+							Where("holding_id IN ?", ids).
+							Update("portfolio_id", cfg.TargetPortfolioID).Error; err != nil {
+							return err
+						}
+					}
+				}
+				if body.SyncConfig.SyncMode != "" {
+					mode := strings.ToLower(strings.TrimSpace(body.SyncConfig.SyncMode))
+					if !slices.Contains(meta.SupportedSyncModes, mode) {
+						return &httpError{status: consts.StatusBadRequest, msg: "该平台不支持同步模式: " + mode}
+					}
+					cfgUpdates["sync_mode"] = mode
+					cfg.SyncMode = mode
+				}
+				if body.SyncConfig.SyncIntervalMinutes != nil {
+					if *body.SyncConfig.SyncIntervalMinutes < 0 {
+						return &httpError{status: consts.StatusBadRequest, msg: "同步间隔不能为负数"}
+					}
+					cfgUpdates["sync_interval_minutes"] = *body.SyncConfig.SyncIntervalMinutes
+					cfg.SyncIntervalMinutes = *body.SyncConfig.SyncIntervalMinutes
+				}
+				if body.SyncConfig.Enabled != nil {
+					cfgUpdates["enabled"] = *body.SyncConfig.Enabled
+					cfg.Enabled = *body.SyncConfig.Enabled
+				}
+
+				if len(body.SyncConfig.Credentials) > 0 {
+					merged, err := syncSched.Cipher().DecryptCredentials(cfg.EncryptedCredentials)
+					if err != nil {
+						merged = accountsync.Credentials{}
+					}
+					for k, v := range body.SyncConfig.Credentials {
+						if trimmed := strings.TrimSpace(v); trimmed != "" {
+							merged[k] = trimmed
+						}
+					}
+					if err := accountsync.ValidateRequiredCredentials(meta, merged); err != nil {
+						return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
+					}
+					enc, err := syncSched.Cipher().EncryptCredentials(merged)
+					if err != nil {
+						return err
+					}
+					hint := accountsync.MaskCredentialHint(merged, meta.CredentialFields)
+					cfgUpdates["encrypted_credentials"] = enc
+					cfgUpdates["credentials_hint"] = hint
+					cfg.CredentialsHint = hint
+				}
+
+				if len(cfgUpdates) > 0 {
+					if err := tx.Model(&models.AccountSyncConfig{}).Where("account_id = ?", account.ID).Updates(cfgUpdates).Error; err != nil {
+						return err
+					}
+					reschedule = true
+				}
+				syncSummary = cfg.ToSummary()
+			} else if account.IsAPIManaged() {
+				var cfg models.AccountSyncConfig
+				if err := tx.Where("account_id = ? AND user_id = ?", account.ID, user.UserID).First(&cfg).Error; err == nil {
+					syncSummary = cfg.ToSummary()
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			writeHTTPError(c, err)
 			return
 		}
-		if res.RowsAffected == 0 {
-			c.JSON(consts.StatusNotFound, map[string]string{"error": "账户不存在"})
-			return
+
+		if reschedule && syncSched != nil {
+			syncSched.ScheduleAccount(account.ID)
 		}
-		c.JSON(consts.StatusOK, account)
+
+		c.JSON(consts.StatusOK, AccountResponse{
+			Account:    account,
+			SyncConfig: syncSummary,
+		})
 	}
 }
 
-func DeleteAccount(db *gorm.DB) app.HandlerFunc {
+func DeleteAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncScheduler) app.HandlerFunc {
+	syncSched := firstSyncScheduler(syncSchedulers)
 	return func(ctx context.Context, c *app.RequestContext) {
 		user := middleware.GetUser(c)
 		if user == nil {
@@ -145,20 +452,63 @@ func DeleteAccount(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		id := c.Param("id")
-
-		account, err := gorm.G[models.Account](db).Where("user_id = ? AND id = ?", user.UserID, id).First(ctx)
+		accountID, err := uuid.Parse(c.Param("id"))
 		if err != nil {
 			c.JSON(consts.StatusNotFound, map[string]string{"error": "账户不存在"})
 			return
 		}
 
-		if account.IsDefault {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "不能删除默认账户"})
-			return
-		}
-
+		var deletedAccount models.Account
 		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var account models.Account
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND id = ?", user.UserID, accountID).
+				First(&account).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return &httpError{status: consts.StatusNotFound, msg: "账户不存在"}
+				}
+				return err
+			}
+			if account.IsDefault {
+				return &httpError{status: consts.StatusBadRequest, msg: "不能删除默认账户"}
+			}
+			deletedAccount = account
+
+			// API-managed accounts clean up their synced holdings instead of merging them into the default manual account.
+			if account.IsAPIManaged() {
+				var apiHoldings []models.Holding
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("user_id = ? AND account_id = ?", user.UserID, account.ID).
+					Find(&apiHoldings).Error; err != nil {
+					return err
+				}
+				if len(apiHoldings) > 0 {
+					ids := make([]uuid.UUID, len(apiHoldings))
+					for i := range apiHoldings {
+						ids[i] = apiHoldings[i].ID
+					}
+					if err := tx.Where("holding_id IN ?", ids).Delete(&models.HoldingLot{}).Error; err != nil {
+						return err
+					}
+					if err := tx.Where("holding_id IN ?", ids).Delete(&models.Dividend{}).Error; err != nil {
+						return err
+					}
+					if err := tx.Model(&models.FundTransaction{}).Where("holding_id IN ?", ids).Update("holding_id", nil).Error; err != nil {
+						return err
+					}
+					if err := tx.Where("id IN ?", ids).Delete(&models.Holding{}).Error; err != nil {
+						return err
+					}
+				}
+				if err := tx.Where("account_id = ?", account.ID).Delete(&models.AccountSyncConfig{}).Error; err != nil {
+					return err
+				}
+				if _, err := gorm.G[models.Account](tx).Where("id = ?", account.ID).Delete(ctx); err != nil {
+					return err
+				}
+				return nil
+			}
+
 			defaultAccount, err := gorm.G[models.Account](tx).Where("user_id = ? AND is_default = ?", user.UserID, true).First(ctx)
 			if err != nil {
 				return fmt.Errorf("未找到默认账户")
@@ -242,15 +592,20 @@ func DeleteAccount(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
+		if deletedAccount.IsAPIManaged() && syncSched != nil {
+			syncSched.UnscheduleAccount(deletedAccount.ID)
+		}
+
 		c.JSON(consts.StatusOK, map[string]bool{"success": true})
 	}
 }
 
-// HoldingWithAccount is a Holding enriched with account name for the account view.
+// HoldingWithAccount is a Holding enriched with account metadata for the account view.
 type HoldingWithAccount struct {
 	models.Holding
-	AccountName string              `json:"accountName"`
-	Lots        []models.HoldingLot `json:"lots"`
+	AccountName           string              `json:"accountName"`
+	AccountManagementType string              `json:"accountManagementType"`
+	Lots                  []models.HoldingLot `json:"lots"`
 }
 
 // ListAllAccountHoldings returns all holdings across all portfolios with account names.
@@ -262,25 +617,22 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 			return
 		}
 
-		// Load all accounts for name lookup
 		accounts, err := gorm.G[models.Account](db).Where("user_id = ?", user.UserID).Find(ctx)
 		if err != nil {
 			writeInternalError(c, err)
 			return
 		}
-		accountNameMap := make(map[uuid.UUID]string, len(accounts))
+		accountMap := make(map[uuid.UUID]models.Account, len(accounts))
 		for _, a := range accounts {
-			accountNameMap[a.ID] = a.Name
+			accountMap[a.ID] = a
 		}
 
-		// Load all holdings across all portfolios
 		holdings, err := gorm.G[models.Holding](db).Where("user_id = ?", user.UserID).Order("asset_id").Find(ctx)
 		if err != nil {
 			writeInternalError(c, err)
 			return
 		}
 
-		// Load lots for all holdings
 		holdingIDs := make([]uuid.UUID, len(holdings))
 		for i := range holdings {
 			holdingIDs[i] = holdings[i].ID
@@ -291,7 +643,6 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 			return
 		}
 
-		// Filter by account_id if specified
 		filterAccountID := c.Query("account_id")
 		if filterAccountID != "" {
 			filtered := make([]models.Holding, 0)
@@ -303,7 +654,6 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 			holdings = filtered
 		}
 
-		// Currency conversion
 		if displayCurrency := c.Query("currency"); displayCurrency != "" {
 			if err := convertHoldingsCurrency(holdings, lotsMap, displayCurrency, router, user.UserID); err != nil {
 				writeInternalError(c, err)
@@ -311,14 +661,18 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 			}
 		}
 
-		// Enrich with account names
 		result := make([]HoldingWithAccount, len(holdings))
 		for i := range holdings {
-			accountName := accountNameMap[holdings[i].AccountID]
+			acc := accountMap[holdings[i].AccountID]
+			mgmtType := acc.ManagementType
+			if mgmtType == "" {
+				mgmtType = models.AccountManagementManual
+			}
 			result[i] = HoldingWithAccount{
-				Holding:     holdings[i],
-				AccountName: accountName,
-				Lots:        lotsMap[holdings[i].ID],
+				Holding:               holdings[i],
+				AccountName:           acc.Name,
+				AccountManagementType: mgmtType,
+				Lots:                  lotsMap[holdings[i].ID],
 			}
 		}
 
@@ -337,7 +691,6 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 
 		accountID := c.Param("id")
 
-		// Verify account ownership
 		_, err := gorm.G[models.Account](db).Where("user_id = ? AND id = ?", user.UserID, accountID).First(ctx)
 		if err != nil {
 			c.JSON(consts.StatusNotFound, map[string]string{"error": "账户不存在"})
@@ -350,7 +703,6 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			return
 		}
 
-		// Load lots for all holdings
 		holdingIDs := make([]uuid.UUID, len(holdings))
 		for i := range holdings {
 			holdingIDs[i] = holdings[i].ID
@@ -368,7 +720,6 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			}
 		}
 
-		// Attach lots to response
 		type HoldingWithLots struct {
 			models.Holding
 			Lots []models.HoldingLot `json:"lots"`

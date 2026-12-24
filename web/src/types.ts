@@ -52,18 +52,56 @@ export interface Portfolio {
   createdAt: string
 }
 
+export type AccountManagementType = "manual" | "api"
+export type AccountSyncMode = "snapshot" | "transactions"
+export type AccountSyncStatus = "idle" | "syncing" | "success" | "partial" | "error"
+
+export interface CredentialFieldSpec {
+  key: string
+  label: string
+  required: boolean
+  secret: boolean
+  placeholder?: string
+  defaultValue?: string
+}
+
+export interface AccountProvider {
+  id: string
+  displayName: string
+  description?: string
+  credentialFields: CredentialFieldSpec[]
+  supportedSyncModes: AccountSyncMode[]
+  defaultSyncMode: AccountSyncMode
+  supportsOAuth?: boolean
+}
+
+export interface AccountSyncSummary {
+  provider: string
+  targetPortfolioId: string
+  credentialsHint?: string
+  syncMode: AccountSyncMode
+  syncIntervalMinutes: number
+  enabled: boolean
+  status: AccountSyncStatus
+  lastSyncedAt?: string
+  lastError?: string
+}
+
 export interface Account {
   id: string
   userId: string
   name: string
   description?: string
   broker?: string
+  managementType?: AccountManagementType
+  syncConfig?: AccountSyncSummary
   isDefault: boolean
   createdAt: string
 }
 
 export interface HoldingWithAccount extends Holding {
   accountName: string
+  accountManagementType?: AccountManagementType
 }
 
 export interface MergedHoldingAccount {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react"
 import React from "react"
 import Decimal from "decimal.js"
-import { ChevronDown, ChevronRight, LoaderCircle, Plus, X } from "lucide-react"
+import { ChevronDown, ChevronRight, Cloud, LoaderCircle, Lock, Plus, X } from "lucide-react"
 import {
   Account,
   ASSET_DEFINITIONS,
@@ -81,8 +81,28 @@ export default function AccountView({
   const isDesktop = useMediaQuery("(min-width: 768px)")
   const [holdings, setHoldings] = useState<HoldingWithAccount[] | null>(null)
   const [filter, setFilter] = useState<HoldingsFilterState>(DEFAULT_HOLDINGS_FILTER)
+  const [managementFilter, setManagementFilter] = useState<"all" | "manual" | "api">("all")
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [isAdding, setIsAdding] = useState(false)
+
+  const accountTypeMap = useMemo(() => {
+    const map = new Map<string, "manual" | "api">()
+    for (const a of accounts) {
+      map.set(a.id, a.managementType === "api" ? "api" : "manual")
+    }
+    return map
+  }, [accounts])
+
+  const isHoldingAPIManaged = useCallback(
+    (h: HoldingWithAccount) =>
+      h.accountManagementType === "api" || accountTypeMap.get(h.accountId) === "api",
+    [accountTypeMap]
+  )
+  const isSelectedAccountAPI = selectedAccount?.managementType === "api"
+  const hasAnyAPIAccount = useMemo(
+    () => accounts.some((a) => a.managementType === "api"),
+    [accounts]
+  )
   const [buyingHolding, setBuyingHolding] = useState<HoldingWithAccount | null>(null)
   const [sellingHolding, setSellingHolding] = useState<HoldingWithAccount | null>(null)
   const [deletingHolding, setDeletingHolding] = useState<HoldingWithAccount | null>(null)
@@ -158,10 +178,14 @@ export default function AccountView({
     }),
     [filter, filterOptions.currencies]
   )
-  const filteredHoldings = useMemo(
-    () => filterAndSortHoldings(holdings || [], effectiveFilter, displayCurrency, exchangeRates),
-    [holdings, effectiveFilter, displayCurrency, exchangeRates]
-  )
+  const filteredHoldings = useMemo(() => {
+    const base = filterAndSortHoldings(holdings || [], effectiveFilter, displayCurrency, exchangeRates)
+    if (selectedAccount || managementFilter === "all") return base
+    return base.filter((h) => {
+      const isAPI = isHoldingAPIManaged(h)
+      return managementFilter === "api" ? isAPI : !isAPI
+    })
+  }, [holdings, effectiveFilter, displayCurrency, exchangeRates, selectedAccount, managementFilter, isHoldingAPIManaged])
   const filteredSummary = useMemo(
     () => summarizeHoldings(filteredHoldings, displayCurrency, exchangeRates),
     [filteredHoldings, displayCurrency, exchangeRates]
@@ -249,7 +273,14 @@ export default function AccountView({
           </td>
           {!selectedAccount && (
             <td className="px-6 py-4">
-              <span className={BADGE_NEUTRAL}>{h.accountName || "未分配"}</span>
+              <div className="inline-flex items-center gap-1.5">
+                <span className={BADGE_NEUTRAL}>{h.accountName || "未分配"}</span>
+                {isHoldingAPIManaged(h) && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                    <Cloud className="h-2.5 w-2.5" /> API
+                  </span>
+                )}
+              </div>
             </td>
           )}
           <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
@@ -318,29 +349,38 @@ export default function AccountView({
             className="whitespace-nowrap px-6 py-4 text-right"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="inline-flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => setBuyingHolding(h)}
-                className={cn(ACTION_PILL, "hover:bg-emerald-50 hover:text-emerald-700")}
+            {isHoldingAPIManaged(h) ? (
+              <span
+                className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
+                title="该账户由 API 自动同步管理，不支持手工修改"
               >
-                买入
-              </button>
-              <button
-                type="button"
-                onClick={() => setSellingHolding(h)}
-                className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
-              >
-                卖出
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeletingHolding(h)}
-                className={ACTION_PILL_DANGER}
-              >
-                删除
-              </button>
-            </div>
+                <Lock className="h-3 w-3" /> API 只读
+              </span>
+            ) : (
+              <div className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setBuyingHolding(h)}
+                  className={cn(ACTION_PILL, "hover:bg-emerald-50 hover:text-emerald-700")}
+                >
+                  买入
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSellingHolding(h)}
+                  className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
+                >
+                  卖出
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeletingHolding(h)}
+                  className={ACTION_PILL_DANGER}
+                >
+                  删除
+                </button>
+              </div>
+            )}
           </td>
         </tr>
         {isExpanded && h.lots && h.lots.length > 0 && (
@@ -513,27 +553,38 @@ export default function AccountView({
           className="mt-2.5 flex flex-wrap items-center gap-1 border-t border-[#F1F3F6] pt-2.5"
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            onClick={() => setBuyingHolding(h)}
-            className={cn(ACTION_PILL, "hover:bg-emerald-50 hover:text-emerald-700")}
-          >
-            买入
-          </button>
-          <button
-            type="button"
-            onClick={() => setSellingHolding(h)}
-            className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
-          >
-            卖出
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeletingHolding(h)}
-            className={cn(ACTION_PILL_DANGER, "ml-auto")}
-          >
-            删除
-          </button>
+          {isHoldingAPIManaged(h) ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
+              title="该账户由 API 自动同步管理，不支持手工修改"
+            >
+              <Lock className="h-3 w-3" /> API 托管只读
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setBuyingHolding(h)}
+                className={cn(ACTION_PILL, "hover:bg-emerald-50 hover:text-emerald-700")}
+              >
+                买入
+              </button>
+              <button
+                type="button"
+                onClick={() => setSellingHolding(h)}
+                className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
+              >
+                卖出
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeletingHolding(h)}
+                className={cn(ACTION_PILL_DANGER, "ml-auto")}
+              >
+                删除
+              </button>
+            </>
+          )}
         </div>
 
         {isExpanded && h.lots && h.lots.length > 0 && (
@@ -582,11 +633,39 @@ export default function AccountView({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <h2 className="text-lg font-semibold tracking-tight text-[#14161A]">账户视图</h2>
           {selectedAccount && <span className={BADGE_NEUTRAL}>{selectedAccount.name}</span>}
+          {isSelectedAccountAPI && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+              <Cloud className="h-3 w-3" /> API 托管
+            </span>
+          )}
         </div>
+        {!selectedAccount && hasAnyAPIAccount && (
+          <div className="inline-flex rounded-lg border border-[#DCE0E8] bg-white p-0.5 text-xs">
+            {([
+              ["all", "全部账户"],
+              ["manual", "手工账户"],
+              ["api", "API 账户"],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setManagementFilter(value)}
+                className={cn(
+                  "rounded-md px-2.5 py-1 font-medium transition-colors",
+                  managementFilter === value
+                    ? "bg-[#14161A] text-white"
+                    : "text-[#5A6272] hover:text-[#14161A]"
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className={cn(CARD_CLASS, "flex flex-col overflow-hidden")}>
@@ -595,20 +674,30 @@ export default function AccountView({
             <h3 className={SECTION_TITLE_CLASS}>持仓明细</h3>
             {holdings && holdings.length > 0 && (
               <span className={BADGE_NEUTRAL}>
-                {isFiltered
+                {isFiltered || managementFilter !== "all"
                   ? `${filteredHoldings.length}/${holdings.length} 项`
                   : `${holdings.length} 项`}
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setIsAdding(!isAdding)}
-            className={cn(isAdding ? BTN_SECONDARY : BTN_PRIMARY, "h-9 px-3.5 text-xs sm:h-8")}
-          >
-            {isAdding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {isAdding ? "取消" : "录入资产"}
-          </button>
+          {isSelectedAccountAPI ? (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700"
+              title="API 托管账户的持仓由平台自动同步，不支持手工录入"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              API 自动同步（只读）
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsAdding(!isAdding)}
+              className={cn(isAdding ? BTN_SECONDARY : BTN_PRIMARY, "h-9 px-3.5 text-xs sm:h-8")}
+            >
+              {isAdding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              {isAdding ? "取消" : "录入资产"}
+            </button>
+          )}
         </div>
 
         {isAdding && currentPortfolio && (

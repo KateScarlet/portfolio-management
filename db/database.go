@@ -57,9 +57,10 @@ type WebAuthnConfig struct {
 }
 
 type Config struct {
-	mu           sync.RWMutex
-	JWTSecret    string `mapstructure:"jwtSecret"` //nolint:gosec // Config field, not exposed
-	CookieSecure bool   `mapstructure:"cookieSecure"`
+	mu            sync.RWMutex
+	JWTSecret     string `mapstructure:"jwtSecret"`     //nolint:gosec // Config field, not exposed
+	EncryptionKey string `mapstructure:"encryptionKey"` //nolint:gosec // Config field, not exposed
+	CookieSecure  bool   `mapstructure:"cookieSecure"`
 	Database     struct {
 		Type string `mapstructure:"type"`
 		DSN  string `mapstructure:"dsn"`
@@ -95,8 +96,9 @@ func (c *Config) GetWebAuthn() WebAuthnConfig {
 
 func (c *Config) snapshotLocked() configSnapshot {
 	snap := configSnapshot{
-		JWTSecret:    c.JWTSecret,
-		CookieSecure: c.CookieSecure,
+		JWTSecret:     c.JWTSecret,
+		EncryptionKey: c.EncryptionKey,
+		CookieSecure:  c.CookieSecure,
 		DatabaseType: c.Database.Type,
 		DatabaseDSN:  c.Database.DSN,
 		OIDC:         c.OIDC,
@@ -140,12 +142,13 @@ func (c *Config) UpdateWebAuthn(fn func(*WebAuthnConfig)) (WebAuthnConfig, error
 }
 
 type configSnapshot struct {
-	JWTSecret    string
-	CookieSecure bool
-	DatabaseType string
-	DatabaseDSN  string
-	OIDC         OIDCConfig
-	WebAuthn     WebAuthnConfig
+	JWTSecret     string
+	EncryptionKey string
+	CookieSecure  bool
+	DatabaseType  string
+	DatabaseDSN   string
+	OIDC          OIDCConfig
+	WebAuthn      WebAuthnConfig
 }
 
 func LoadConfig() *Config {
@@ -171,8 +174,16 @@ func LoadConfig() *Config {
 		panic("failed to unmarshal config: " + err.Error())
 	}
 
+	needsSave := false
 	if cfg.JWTSecret == "" {
 		cfg.JWTSecret = GenerateJWTSecret()
+		needsSave = true
+	}
+	if cfg.EncryptionKey == "" {
+		cfg.EncryptionKey = GenerateJWTSecret()
+		needsSave = true
+	}
+	if needsSave {
 		if err := SaveConfig(&cfg); err != nil {
 			panic("failed to save config: " + err.Error())
 		}
@@ -252,6 +263,7 @@ func writeConfigSnapshot(snap configSnapshot) error {
 
 	v := viper.New()
 	v.Set("jwtSecret", snap.JWTSecret)
+	v.Set("encryptionKey", snap.EncryptionKey)
 	v.Set("cookieSecure", snap.CookieSecure)
 	v.Set("database.type", snap.DatabaseType)
 	v.Set("database.dsn", snap.DatabaseDSN)

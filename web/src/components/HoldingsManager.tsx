@@ -6,6 +6,7 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronRight,
+  Lock,
   Plus,
   RefreshCw,
   X,
@@ -124,6 +125,10 @@ export default function HoldingsManager({
   const [expandedDividends, setExpandedDividends] = useState<Dividend[]>([])
   const [editingDividend, setEditingDividend] = useState<Dividend | null>(null)
   const [deletingDividend, setDeletingDividend] = useState<Dividend | null>(null)
+  const [editingCostHolding, setEditingCostHolding] = useState<MergedHolding | null>(null)
+  const [editingCostTargetId, setEditingCostTargetId] = useState<string>("")
+  const [tempCostPrice, setTempCostPrice] = useState<string>("")
+  const [savingCost, setSavingCost] = useState(false)
   const [deletingLot, setDeletingLot] = useState<{
     holdingId: string
     holding: Holding
@@ -132,6 +137,52 @@ export default function HoldingsManager({
 
   const expandedHolding = holdings.find((item) => item.id === expandedId)
   const expandedHoldingIdsKey = expandedHolding ? getHoldingIds(expandedHolding).join(",") : ""
+  const apiAccountIds = useMemo(
+    () => new Set(accounts.filter((a) => a.managementType === "api").map((a) => a.id)),
+    [accounts]
+  )
+  const isHoldingAllAPIManaged = useCallback(
+    (h: MergedHolding) => {
+      if (h.accounts && h.accounts.length > 0) {
+        return h.accounts.every((a) => apiAccountIds.has(a.accountId))
+      }
+      return apiAccountIds.has(h.accountId)
+    },
+    [apiAccountIds]
+  )
+
+  const openEditCostModal = useCallback(
+    (h: MergedHolding) => {
+      const apiSubs = (h.accounts || []).filter((a) => apiAccountIds.has(a.accountId))
+      const targetId = apiSubs[0]?.holdingId || h.accounts?.[0]?.holdingId || h.id
+      setEditingCostHolding(h)
+      setEditingCostTargetId(targetId)
+      setTempCostPrice(String(h.costPrice || ""))
+    },
+    [apiAccountIds]
+  )
+
+  const handleSaveCostOverride = useCallback(async () => {
+    if (!editingCostHolding || !editingCostTargetId) return
+    const trimmed = tempCostPrice.trim()
+    const parsed = Number(trimmed)
+    if (trimmed === "" || Number.isNaN(parsed) || parsed < 0) {
+      showToast("请输入有效的非负成本价", "error")
+      return
+    }
+    setSavingCost(true)
+    try {
+      await api.updateHolding(portfolioId, editingCostTargetId, { costPrice: trimmed })
+      const freshHoldings = await api.fetchHoldings(portfolioId)
+      setHoldings(freshHoldings)
+      showToast("已更新 API 持仓成本价（后续同步将保留该成本）", "success")
+      setEditingCostHolding(null)
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "更新成本价失败", "error")
+    } finally {
+      setSavingCost(false)
+    }
+  }, [editingCostHolding, editingCostTargetId, portfolioId, setHoldings, showToast, tempCostPrice])
 
   const fetchMergedDividends = useCallback(async (pid: string, ids: string[]) => {
     const lists = await Promise.all(ids.map((hid) => api.fetchDividends(pid, hid)))
@@ -769,65 +820,84 @@ export default function HoldingsManager({
                           className="whitespace-nowrap px-6 py-4 text-right"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="inline-flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => setBuyingHolding(h)}
-                              className={cn(
-                                ACTION_PILL,
-                                "hover:bg-emerald-50 hover:text-emerald-700"
-                              )}
-                              title="买入"
-                            >
-                              买入
-                            </button>
-                            {!h.symbol && (
+                          {isHoldingAllAPIManaged(h) ? (
+                            <div className="inline-flex items-center gap-1">
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
+                                title="该持仓归属 API 自动同步账户，持仓数量由同步维护"
+                              >
+                                <Lock className="h-3 w-3" /> API 只读
+                              </span>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingValueId(h.id)
-                                  if (h.accounts && h.accounts.length > 1) {
-                                    setEditingValueHoldingId(h.accounts[0].holdingId)
-                                    setTempEditValue(h.accounts[0].value.toString())
-                                  } else {
-                                    setEditingValueHoldingId(h.accounts?.[0]?.holdingId || h.id)
-                                    setTempEditValue(h.value.toString())
-                                  }
-                                }}
-                                className={cn(ACTION_PILL, "hover:bg-sky-50 hover:text-sky-700")}
-                                title="更新估值"
+                                onClick={() => openEditCostModal(h)}
+                                className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+                                title="手工覆盖期初/持仓成本价（后续同步将保留）"
                               >
-                                估值
+                                改成本
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setSellingHolding(h)}
-                              className={cn(
-                                ACTION_PILL,
-                                "hover:bg-orange-50 hover:text-orange-700"
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setBuyingHolding(h)}
+                                className={cn(
+                                  ACTION_PILL,
+                                  "hover:bg-emerald-50 hover:text-emerald-700"
+                                )}
+                                title="买入"
+                              >
+                                买入
+                              </button>
+                              {!h.symbol && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingValueId(h.id)
+                                    if (h.accounts && h.accounts.length > 1) {
+                                      setEditingValueHoldingId(h.accounts[0].holdingId)
+                                      setTempEditValue(h.accounts[0].value.toString())
+                                    } else {
+                                      setEditingValueHoldingId(h.accounts?.[0]?.holdingId || h.id)
+                                      setTempEditValue(h.value.toString())
+                                    }
+                                  }}
+                                  className={cn(ACTION_PILL, "hover:bg-sky-50 hover:text-sky-700")}
+                                  title="更新估值"
+                                >
+                                  估值
+                                </button>
                               )}
-                              title="卖出"
-                            >
-                              卖出
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDividendHolding(h)}
-                              className={cn(ACTION_PILL, "hover:bg-amber-50 hover:text-amber-700")}
-                              title="分红"
-                            >
-                              分红
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeletingHolding(h)}
-                              className={ACTION_PILL_DANGER}
-                              title="删除"
-                            >
-                              删除
-                            </button>
-                          </div>
+                              <button
+                                type="button"
+                                onClick={() => setSellingHolding(h)}
+                                className={cn(
+                                  ACTION_PILL,
+                                  "hover:bg-orange-50 hover:text-orange-700"
+                                )}
+                                title="卖出"
+                              >
+                                卖出
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDividendHolding(h)}
+                                className={cn(ACTION_PILL, "hover:bg-amber-50 hover:text-amber-700")}
+                                title="分红"
+                              >
+                                分红
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingHolding(h)}
+                                className={ACTION_PILL_DANGER}
+                                title="删除"
+                              >
+                                删除
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </tr>
 
@@ -846,6 +916,8 @@ export default function HoldingsManager({
                           onEditDividend={setEditingDividend}
                           onDeleteDividend={setDeletingDividend}
                           showToast={showToast}
+                          readOnly={isHoldingAllAPIManaged(h)}
+                          apiAccountIds={apiAccountIds}
                         />
                       )}
                     </React.Fragment>
@@ -1023,57 +1095,78 @@ export default function HoldingsManager({
                     className="mt-2.5 flex flex-wrap items-center gap-1 border-t border-[#F1F3F6] pt-2.5"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setBuyingHolding(h)}
-                      className={cn(ACTION_PILL, "hover:bg-emerald-50 hover:text-emerald-700")}
-                      title="买入"
-                    >
-                      买入
-                    </button>
-                    {!h.symbol && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingValueId(h.id)
-                          if (h.accounts && h.accounts.length > 1) {
-                            setEditingValueHoldingId(h.accounts[0].holdingId)
-                            setTempEditValue(h.accounts[0].value.toString())
-                          } else {
-                            setEditingValueHoldingId(h.accounts?.[0]?.holdingId || h.id)
-                            setTempEditValue(h.value.toString())
-                          }
-                        }}
-                        className={cn(ACTION_PILL, "hover:bg-sky-50 hover:text-sky-700")}
-                        title="更新估值"
-                      >
-                        估值
-                      </button>
+                    {isHoldingAllAPIManaged(h) ? (
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
+                          title="该持仓归属 API 自动同步账户，持仓数量由同步维护"
+                        >
+                          <Lock className="h-3 w-3" /> API 托管只读
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openEditCostModal(h)}
+                          className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+                          title="手工覆盖期初/持仓成本价（后续同步将保留）"
+                        >
+                          改成本
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setBuyingHolding(h)}
+                          className={cn(ACTION_PILL, "hover:bg-emerald-50 hover:text-emerald-700")}
+                          title="买入"
+                        >
+                          买入
+                        </button>
+                        {!h.symbol && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingValueId(h.id)
+                              if (h.accounts && h.accounts.length > 1) {
+                                setEditingValueHoldingId(h.accounts[0].holdingId)
+                                setTempEditValue(h.accounts[0].value.toString())
+                              } else {
+                                setEditingValueHoldingId(h.accounts?.[0]?.holdingId || h.id)
+                                setTempEditValue(h.value.toString())
+                              }
+                            }}
+                            className={cn(ACTION_PILL, "hover:bg-sky-50 hover:text-sky-700")}
+                            title="更新估值"
+                          >
+                            估值
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSellingHolding(h)}
+                          className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
+                          title="卖出"
+                        >
+                          卖出
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDividendHolding(h)}
+                          className={cn(ACTION_PILL, "hover:bg-amber-50 hover:text-amber-700")}
+                          title="分红"
+                        >
+                          分红
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingHolding(h)}
+                          className={cn(ACTION_PILL_DANGER, "ml-auto")}
+                          title="删除"
+                        >
+                          删除
+                        </button>
+                      </>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setSellingHolding(h)}
-                      className={cn(ACTION_PILL, "hover:bg-orange-50 hover:text-orange-700")}
-                      title="卖出"
-                    >
-                      卖出
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDividendHolding(h)}
-                      className={cn(ACTION_PILL, "hover:bg-amber-50 hover:text-amber-700")}
-                      title="分红"
-                    >
-                      分红
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeletingHolding(h)}
-                      className={cn(ACTION_PILL_DANGER, "ml-auto")}
-                      title="删除"
-                    >
-                      删除
-                    </button>
                   </div>
 
                   {isExpanded && (
@@ -1092,6 +1185,8 @@ export default function HoldingsManager({
                         onEditDividend={setEditingDividend}
                         onDeleteDividend={setDeletingDividend}
                         showToast={showToast}
+                        readOnly={isHoldingAllAPIManaged(h)}
+                        apiAccountIds={apiAccountIds}
                       />
                     </div>
                   )}
@@ -1173,6 +1268,83 @@ export default function HoldingsManager({
           }}
           onCancel={() => setDeletingDividend(null)}
         />
+      )}
+
+      {editingCostHolding && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-[#E6E9EF] bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#14161A]">覆盖 API 持仓成本价</h3>
+              <button
+                type="button"
+                onClick={() => setEditingCostHolding(null)}
+                className="rounded-lg p-1 text-[#9AA2B1] hover:bg-[#F4F5F7] hover:text-[#14161A]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-[#5A6272]">
+              {editingCostHolding.name || editingCostHolding.symbol}（
+              {editingCostHolding.currency || "USD"}）。修改后将标记为手工成本覆盖，后续 API
+              同步仅更新数量与行情，不再覆盖此成本价。
+            </p>
+            {editingCostHolding.accounts &&
+              editingCostHolding.accounts.filter((a) => apiAccountIds.has(a.accountId)).length >
+                1 && (
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-medium text-[#5A6272]">目标账户</label>
+                  <select
+                    value={editingCostTargetId}
+                    onChange={(e) => setEditingCostTargetId(e.target.value)}
+                    className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
+                  >
+                    {editingCostHolding.accounts
+                      .filter((a) => apiAccountIds.has(a.accountId))
+                      .map((a) => (
+                        <option key={a.holdingId} value={a.holdingId}>
+                          {a.accountName}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+            <div className="mt-3">
+              <label className="mb-1 block text-xs font-medium text-[#5A6272]">期初/持仓成本单价</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                value={tempCostPrice}
+                onChange={(e) => setTempCostPrice(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleSaveCostOverride()
+                }}
+                placeholder="请输入真实买入均价"
+                className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 font-mono text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
+                autoFocus
+              />
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingCostHolding(null)}
+                disabled={savingCost}
+                className="rounded-xl border border-[#DCE0E8] bg-white px-4 py-2 text-xs font-medium text-[#4B5262] hover:bg-[#F4F5F7] disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveCostOverride()}
+                disabled={savingCost}
+                className="rounded-xl bg-[#14161A] px-4 py-2 text-xs font-medium text-white hover:bg-[#2B303B] disabled:opacity-50"
+              >
+                {savingCost ? "保存中..." : "保存成本价"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {deletingLot && (
