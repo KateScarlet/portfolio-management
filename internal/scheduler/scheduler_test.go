@@ -20,7 +20,11 @@ import (
 var schedulerTestSuite = testdb.NewSuite("sched", func(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&models.Portfolio{},
+		&models.Account{},
+		&models.AccountSyncConfig{},
 		&models.Holding{},
+		&models.HoldingLot{},
+		&models.Dividend{},
 		&models.Setting{},
 		&models.User{},
 		&models.PortfolioRecord{},

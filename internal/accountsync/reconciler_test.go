@@ -1,13 +1,61 @@
 package accountsync
 
 import (
+	"context"
+	"os"
+	"strings"
 	"testing"
 	"time"
+	"uuid"
 
+	"portfolio-management/internal/testdb"
 	"portfolio-management/models"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
+
+var accountsyncTestSuite = testdb.NewSuite("accountsync", func(db *gorm.DB) error {
+	return db.AutoMigrate(
+		&models.Portfolio{},
+		&models.Account{},
+		&models.Holding{},
+		&models.HoldingLot{},
+		&models.Dividend{},
+	)
+})
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	accountsyncTestSuite.Close()
+	os.Exit(code)
+}
+
+func setupReconcilerDB(t *testing.T) (*gorm.DB, models.AccountSyncConfig) {
+	t.Helper()
+	db := accountsyncTestSuite.DB(t)
+	userID := uuid.New()
+	pid := uuid.New()
+	accID := uuid.New()
+
+	if err := db.Create(&models.Portfolio{ID: pid, UserID: userID, Name: "SyncPortfolio"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Account{
+		ID: accID, UserID: userID, Name: "API Account", ManagementType: models.AccountManagementAPI,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	cfg := models.AccountSyncConfig{
+		AccountID:         accID,
+		UserID:            userID,
+		Provider:          "mock",
+		TargetPortfolioID: pid,
+		SyncMode:          models.AccountSyncModeTransactions,
+		Enabled:           true,
+	}
+	return db, cfg
+}
 
 func TestNormalizePositionIdentity(t *testing.T) {
 	sym, name, market, assetID, currency := normalizePositionIdentity("aapl", "", "us", "", "")
@@ -44,5 +92,353 @@ func TestComputeSharesAtDate(t *testing.T) {
 	}
 	if got := computeSharesAtDate(snapLots, pay, decimal.NewFromInt(50)); !got.Equal(decimal.NewFromInt(50)) {
 		t.Fatalf("expected fallback 50 shares for snapshot lot, got %s", got)
+	}
+}
+
+func TestReconcile_NilPayload(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	res, err := Reconcile(context.Background(), db, cfg, nil)
+	if err != nil {
+		t.Fatalf("unexpected error on nil payload: %v", err)
+	}
+	if res.Created != 0 || res.Updated != 0 || res.Cleared != 0 {
+		t.Fatalf("expected empty result for nil payload, got %+v", res)
+	}
+}
+
+func TestReconcile_SnapshotCreateUpdateAndPreserveCostOverride(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+
+	// First sync: creates holding with broker-supplied cost price (90) and market price (100).
+	res1, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				Symbol:    "aapl",
+				Name:      "Apple Inc.",
+				Market:    "US",
+				AssetId:   "stocks",
+				Currency:  "USD",
+				Shares:    decimal.NewFromInt(10),
+				Price:     decimal.NewFromInt(100),
+				CostPrice: decimal.NewFromInt(90),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("first reconcile failed: %v", err)
+	}
+	if res1.Created != 1 || res1.Updated != 0 || res1.Cleared != 0 {
+		t.Fatalf("unexpected first result: %+v", res1)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "AAPL.US").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Shares.Equal(decimal.NewFromInt(10)) || !h.CostPrice.Equal(decimal.NewFromInt(90)) || !h.Value.Equal(decimal.NewFromInt(1000)) {
+		t.Fatalf("unexpected holding after first sync: shares=%s costPrice=%s value=%s", h.Shares, h.CostPrice, h.Value)
+	}
+
+	// Simulate manual cost override on the snapshot lot.
+	if err := db.Model(&models.HoldingLot{}).
+		Where("holding_id = ?", h.ID).
+		Updates(map[string]any{
+			"source":     apiCostOverrideLotSource,
+			"cost_price": decimal.NewFromInt(80),
+			"cost":       decimal.NewFromInt(800),
+		}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Second sync with updated shares (15), new market price (120), and broker cost (95).
+	// Manual override cost (80) must be preserved.
+	res2, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				Symbol:    "AAPL.US",
+				Name:      "Apple Inc.",
+				Market:    "US",
+				AssetId:   "stocks",
+				Currency:  "USD",
+				Shares:    decimal.NewFromInt(15),
+				Price:     decimal.NewFromInt(120),
+				CostPrice: decimal.NewFromInt(95),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("second reconcile failed: %v", err)
+	}
+	if res2.Created != 0 || res2.Updated != 1 {
+		t.Fatalf("unexpected second result: %+v", res2)
+	}
+
+	if err := db.First(&h, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Shares.Equal(decimal.NewFromInt(15)) || !h.CostPrice.Equal(decimal.NewFromInt(80)) || !h.Cost.Equal(decimal.NewFromInt(1200)) {
+		t.Fatalf("expected override cost 80 preserved (cost=1200), got shares=%s costPrice=%s cost=%s", h.Shares, h.CostPrice, h.Cost)
+	}
+}
+
+func TestReconcile_HybridTradesIdempotencyAndBalancingLots(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	t1 := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 2, 10, 10, 0, 0, 0, time.UTC)
+
+	// Live position is 15 shares, while tracked trades sum to 10 (buy 12, sell 2).
+	// Reconciler should insert 2 tracked lots + 1 opening balancing buy lot of 5 shares before t1.
+	payload := &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				Symbol:    "MSFT",
+				Name:      "Microsoft",
+				Market:    "US",
+				Currency:  "USD",
+				Shares:    decimal.NewFromInt(15),
+				Price:     decimal.NewFromInt(400),
+				CostPrice: decimal.NewFromInt(350),
+			},
+		},
+		Trades: []SyncedTrade{
+			{ExternalID: "tr-1", Symbol: "MSFT", Market: "US", Currency: "USD", Type: "buy", Date: t1, Shares: decimal.NewFromInt(12), Price: decimal.NewFromInt(360), Fee: decimal.NewFromInt(1)},
+			{ExternalID: "tr-2", Symbol: "MSFT", Market: "US", Currency: "USD", Type: "sell", Date: t2, Shares: decimal.NewFromInt(2), Price: decimal.NewFromInt(390), Fee: decimal.Zero},
+			{ExternalID: "", Symbol: "MSFT", Market: "US", Type: "buy", Date: t2, Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(390)},      // ignored: empty external ID
+			{ExternalID: "tr-bad", Symbol: "MSFT", Market: "US", Type: "split", Date: t2, Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(1)}, // ignored: unsupported type
+		},
+	}
+
+	res1, err := Reconcile(context.Background(), db, cfg, payload)
+	if err != nil {
+		t.Fatalf("hybrid reconcile failed: %v", err)
+	}
+	if res1.Created != 1 || res1.TradesAdded != 2 {
+		t.Fatalf("expected created=1 tradesAdded=2, got %+v", res1)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "MSFT.US").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Shares.Equal(decimal.NewFromInt(15)) {
+		t.Fatalf("expected 15 reconciled shares, got %s", h.Shares)
+	}
+
+	lots, err := models.LoadLots(db, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lots) != 3 {
+		t.Fatalf("expected 3 lots (2 tracked + 1 balancing), got %d", len(lots))
+	}
+
+	// Re-running with the same trades must be idempotent (0 new trades added).
+	res2, err := Reconcile(context.Background(), db, cfg, payload)
+	if err != nil {
+		t.Fatalf("second hybrid reconcile failed: %v", err)
+	}
+	if res2.TradesAdded != 0 {
+		t.Fatalf("expected 0 duplicate trades added, got %d", res2.TradesAdded)
+	}
+
+	// Now live position matches tracked net (10 shares): balancing lot should be removed.
+	payload.Positions[0].Shares = decimal.NewFromInt(10)
+	if _, err := Reconcile(context.Background(), db, cfg, payload); err != nil {
+		t.Fatalf("third hybrid reconcile failed: %v", err)
+	}
+	lotsAfter, err := models.LoadLots(db, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lotsAfter) != 2 {
+		t.Fatalf("expected balancing lot removed leaving 2 tracked lots, got %d", len(lotsAfter))
+	}
+}
+
+func TestReconcile_ClearVanishedAndPartialSnapshotProtection(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+
+	// Seed two holdings: one pure snapshot (NVDA), one with tracked trade (TSLA).
+	_, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{Symbol: "NVDA", Name: "NVIDIA", Market: "US", Currency: "USD", Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), CostPrice: decimal.NewFromInt(90)},
+			{Symbol: "TSLA", Name: "Tesla", Market: "US", Currency: "USD", Shares: decimal.NewFromInt(4), Price: decimal.NewFromInt(200), CostPrice: decimal.NewFromInt(180)},
+		},
+		Trades: []SyncedTrade{
+			{ExternalID: "tsla-buy-1", Symbol: "TSLA", Market: "US", Currency: "USD", Type: "buy", Date: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), Shares: decimal.NewFromInt(4), Price: decimal.NewFromInt(180)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Partial snapshot with empty positions must NOT clear existing holdings and must surface warnings.
+	partialRes, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		PartialSnapshot: true,
+		Warnings:        []string{"upstream timeout"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !partialRes.Partial || partialRes.Cleared != 0 || len(partialRes.Warnings) != 1 {
+		t.Fatalf("unexpected partial reconcile result: %+v", partialRes)
+	}
+
+	// Full snapshot with empty positions clears both holdings:
+	// - pure snapshot holding loses its lots
+	// - tracked holding preserves its tracked trade lot and adds a balancing sell lot to reach 0 shares.
+	clearRes, err := Reconcile(context.Background(), db, cfg, &SyncPayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clearRes.Cleared != 2 {
+		t.Fatalf("expected cleared=2, got %+v", clearRes)
+	}
+
+	var nvda, tsla models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "NVDA.US").First(&nvda).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "TSLA.US").First(&tsla).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !nvda.Shares.IsZero() || !tsla.Shares.IsZero() {
+		t.Fatalf("expected both holdings cleared to 0, got nvda=%s tsla=%s", nvda.Shares, tsla.Shares)
+	}
+
+	nvdaLots, err := models.LoadLots(db, nvda.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nvdaLots) != 0 {
+		t.Fatalf("expected pure snapshot lots deleted, got %d", len(nvdaLots))
+	}
+
+	tslaLots, err := models.LoadLots(db, tsla.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tslaLots) != 2 {
+		t.Fatalf("expected tracked buy lot + balancing sell lot preserved (2 lots), got %d", len(tslaLots))
+	}
+}
+
+func TestReconcile_DividendsIdempotencyAndSharesAtPayment(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	buyDate := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	payDate := time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC)
+	longNote := strings.Repeat("a", 550)
+
+	payload := &SyncPayload{
+		Positions: []SyncedPosition{
+			{Symbol: "VOO", Name: "Vanguard S&P 500", Market: "US", Currency: "USD", Shares: decimal.NewFromInt(20), Price: decimal.NewFromInt(500), CostPrice: decimal.NewFromInt(450)},
+		},
+		Trades: []SyncedTrade{
+			{ExternalID: "voo-buy-1", Symbol: "VOO", Market: "US", Currency: "USD", Type: "buy", Date: buyDate, Shares: decimal.NewFromInt(20), Price: decimal.NewFromInt(450)},
+		},
+		Dividends: []SyncedDividend{
+			{
+				ExternalID:  "div-1",
+				Symbol:      "VOO",
+				Market:      "US",
+				PaymentDate: payDate,
+				GrossAmount: decimal.NewFromInt(50),
+				TaxAmount:   decimal.NewFromInt(5),
+				Currency:    "USD",
+				Type:        "unknown-defaults-to-cash",
+				Note:        longNote,
+			},
+			{
+				ExternalID:  "div-zero-net",
+				Symbol:      "VOO",
+				Market:      "US",
+				PaymentDate: payDate,
+				GrossAmount: decimal.NewFromInt(10),
+				TaxAmount:   decimal.NewFromInt(10), // net == 0 -> skipped
+				Currency:    "USD",
+			},
+		},
+	}
+
+	res1, err := Reconcile(context.Background(), db, cfg, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res1.DividendsAdded != 1 {
+		t.Fatalf("expected 1 dividend added, got %d", res1.DividendsAdded)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "VOO.US").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.TotalDividends.Equal(decimal.NewFromInt(45)) {
+		t.Fatalf("expected TotalDividends=45, got %s", h.TotalDividends)
+	}
+
+	var div models.Dividend
+	if err := db.Where("holding_id = ? AND external_id = ?", h.ID, "div-1").First(&div).Error; err != nil {
+		t.Fatal(err)
+	}
+	if div.Type != "cash" || !div.NetAmount.Equal(decimal.NewFromInt(45)) || !div.SharesAtPayment.Equal(decimal.NewFromInt(20)) {
+		t.Fatalf("unexpected dividend row: %+v", div)
+	}
+	if len([]rune(div.Note)) != 500 {
+		t.Fatalf("expected dividend note truncated to 500 runes, got %d", len([]rune(div.Note)))
+	}
+
+	// Re-running with same ExternalID must not duplicate the dividend.
+	res2, err := Reconcile(context.Background(), db, cfg, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.DividendsAdded != 0 {
+		t.Fatalf("expected 0 duplicate dividends on second run, got %d", res2.DividendsAdded)
+	}
+}
+
+type stubProvider struct {
+	id   string
+	meta ProviderMeta
+}
+
+func (s stubProvider) ID() string         { return s.id }
+func (s stubProvider) Meta() ProviderMeta { return s.meta }
+func (s stubProvider) Validate(_ context.Context, creds Credentials) (Credentials, error) {
+	return creds, nil
+}
+func (s stubProvider) Sync(_ context.Context, _ string, _ Credentials, _ string) (*SyncPayload, error) {
+	return &SyncPayload{}, nil
+}
+
+func TestRegistryAndValidateRequiredCredentials(t *testing.T) {
+	pB := stubProvider{id: "schwab", meta: ProviderMeta{ID: "schwab", DisplayName: "Schwab"}}
+	pA := stubProvider{id: "binance", meta: ProviderMeta{
+		ID:          "binance",
+		DisplayName: "Binance",
+		CredentialFields: []CredentialFieldSpec{
+			{Key: "apiKey", Label: "API Key", Required: true},
+			{Key: "note", Label: "Note", Required: false},
+		},
+	}}
+
+	reg := NewRegistry(nil, pB, pA)
+	if got, ok := reg.Get("binance"); !ok || got.ID() != "binance" {
+		t.Fatalf("expected binance provider from registry")
+	}
+	if _, ok := reg.Get("unknown"); ok {
+		t.Fatalf("expected unknown provider to be absent")
+	}
+
+	list := reg.ListMeta()
+	if len(list) != 2 || list[0].ID != "binance" || list[1].ID != "schwab" {
+		t.Fatalf("expected sorted provider metas [binance, schwab], got %+v", list)
+	}
+
+	if err := ValidateRequiredCredentials(pA.Meta(), Credentials{}); err == nil {
+		t.Fatal("expected error when required credential field is missing")
+	}
+	if err := ValidateRequiredCredentials(pA.Meta(), Credentials{"apiKey": "k1"}); err != nil {
+		t.Fatalf("expected valid credentials to pass, got %v", err)
 	}
 }
