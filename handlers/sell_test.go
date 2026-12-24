@@ -22,6 +22,28 @@ var (
 	testPortfolioID = uuid.MustParse("00000000-0000-0000-0000-000000000002")
 )
 
+func ensureTestDefaultAccount(t *testing.T, db *gorm.DB) uuid.UUID {
+	t.Helper()
+	var acc models.Account
+	if err := db.Where("user_id = ? AND is_default = ?", testUserID, true).Find(&acc).Error; err != nil {
+		t.Fatal(err)
+	}
+	if acc.ID != uuid.Nil() {
+		return acc.ID
+	}
+	acc = models.Account{
+		ID:             uuid.New(),
+		UserID:         testUserID,
+		Name:           "默认账户",
+		ManagementType: models.AccountManagementManual,
+		IsDefault:      true,
+	}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatal(err)
+	}
+	return acc.ID
+}
+
 func createTestHolding(t *testing.T, db *gorm.DB, shares, price, cost float64) string {
 	t.Helper()
 	dShares := decimal.NewFromFloat(shares)
@@ -40,10 +62,7 @@ func createTestHolding(t *testing.T, db *gorm.DB, shares, price, cost float64) s
 		Value:       dShares.Mul(dPrice),
 		Cost:        dCost,
 	}
-	var defaultAccount models.Account
-	if err := db.Where("user_id = ? AND is_default = ?", testUserID, true).Find(&defaultAccount).Error; err == nil && defaultAccount.ID != uuid.Nil() {
-		h.AccountID = defaultAccount.ID
-	}
+	h.AccountID = ensureTestDefaultAccount(t, db)
 	if shares > 0 {
 		h.CostPrice = dCost.Div(dShares)
 	}
@@ -297,6 +316,7 @@ func createTestHoldingWithCurrency(t *testing.T, db *gorm.DB, currency string, s
 		ID:          id,
 		UserID:      testUserID,
 		PortfolioID: testPortfolioID,
+		AccountID:   ensureTestDefaultAccount(t, db),
 		AssetId:     "stocks",
 		Symbol:      "TEST",
 		Name:        "Test Stock",
@@ -330,7 +350,7 @@ func createTestHoldingWithCurrency(t *testing.T, db *gorm.DB, currency string, s
 func TestSellHolding_RejectsShareBasedSellForManualHolding(t *testing.T) {
 	db := setupTestDB(t)
 	h := models.Holding{
-		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: ensureTestDefaultAccount(t, db),
 		AssetId: "cash", Symbol: "", Name: "Manual", Currency: "CNY",
 		Shares: decimal.NewFromInt(10), Value: decimal.NewFromInt(1000), Cost: decimal.NewFromInt(1000),
 	}

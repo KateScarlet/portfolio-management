@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"uuid"
 
+	"github.com/spf13/viper"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -38,11 +40,57 @@ func NewSuite(prefix string, initSchema func(*gorm.DB) error) *Suite {
 	}
 }
 
-func (s *Suite) init() {
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
+func resolveDSN() string {
+	if dsn := strings.TrimSpace(os.Getenv("TEST_DB_DSN")); dsn != "" {
+		return dsn
 	}
+	if dsn := dsnFromConfig(); dsn != "" {
+		return dsn
+	}
+	return "postgres://localhost:5432/portfolio_test?sslmode=disable"
+}
+
+func dsnFromConfig() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	for {
+		for _, rel := range []string{
+			filepath.Join("config", "config.yaml"),
+			filepath.Join("tmp", "config", "config.yaml"),
+		} {
+			cfgPath := filepath.Join(dir, rel)
+			if info, err := os.Stat(cfgPath); err == nil && !info.IsDir() {
+				v := viper.New()
+				v.SetConfigFile(cfgPath)
+				v.SetConfigType("yaml")
+				if err := v.ReadInConfig(); err != nil {
+					continue
+				}
+				rawDSN := strings.TrimSpace(v.GetString("database.dsn"))
+				if rawDSN == "" {
+					continue
+				}
+				u, err := url.Parse(rawDSN)
+				if err != nil || u.Scheme == "" || u.Host == "" {
+					continue
+				}
+				u.Path = "/portfolio_test"
+				u.RawPath = ""
+				return u.String()
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+func (s *Suite) init() {
+	dsn := resolveDSN()
 
 	logLevel := logger.Silent
 	if os.Getenv("TEST_DB_LOG") == "1" {
