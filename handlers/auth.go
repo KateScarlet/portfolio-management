@@ -210,7 +210,8 @@ func ListUsers(db *gorm.DB) app.HandlerFunc {
 	}
 }
 
-func DeleteUser(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.HandlerFunc {
+func DeleteUser(db *gorm.DB, priceScheduler *scheduler.PriceScheduler, syncSchedulers ...*scheduler.AccountSyncScheduler) app.HandlerFunc {
+	syncSched := firstSyncScheduler(syncSchedulers)
 	return func(ctx context.Context, c *app.RequestContext) {
 		idStr := c.Param("id")
 		id, err := uuid.Parse(idStr)
@@ -225,6 +226,7 @@ func DeleteUser(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.Handl
 			return
 		}
 
+		var removedSyncAccountIDs []uuid.UUID
 		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if _, err := gorm.G[models.HoldingLot](tx).Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?)", id).Delete(ctx); err != nil {
 				return err
@@ -245,6 +247,16 @@ func DeleteUser(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.Handl
 				return err
 			}
 			if _, err := gorm.G[models.FundTransaction](tx).Where("user_id = ?", id).Delete(ctx); err != nil {
+				return err
+			}
+			var syncCfgs []models.AccountSyncConfig
+			if err := tx.Select("account_id").Where("user_id = ?", id).Find(&syncCfgs).Error; err != nil {
+				return err
+			}
+			for _, cfg := range syncCfgs {
+				removedSyncAccountIDs = append(removedSyncAccountIDs, cfg.AccountID)
+			}
+			if _, err := gorm.G[models.AccountSyncConfig](tx).Where("user_id = ?", id).Delete(ctx); err != nil {
 				return err
 			}
 			if _, err := gorm.G[models.Portfolio](tx).Where("user_id = ?", id).Delete(ctx); err != nil {
@@ -276,6 +288,11 @@ func DeleteUser(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.Handl
 
 		if priceScheduler != nil {
 			priceScheduler.StopUser(id)
+		}
+		if syncSched != nil {
+			for _, aid := range removedSyncAccountIDs {
+				syncSched.UnscheduleAccount(aid)
+			}
 		}
 
 		c.JSON(consts.StatusOK, map[string]bool{"success": true})

@@ -57,17 +57,38 @@ func TestPriceScheduler_StopIdempotent(t *testing.T) {
 func TestPriceScheduler_TriggerSyncForPortfolio(t *testing.T) {
 	db := setupTestDB(t)
 	s := New(db, setupTestRouter(db))
-	s.Stop()
+	t.Cleanup(s.Stop)
 
 	if !s.TriggerSyncForPortfolio(uuid.MustParse("00000000-0000-0000-0000-000000000001"), uuid.MustParse("00000000-0000-0000-0000-000000000010")) {
 		t.Error("expected first trigger to succeed")
 	}
 }
 
-func TestPriceScheduler_ConcurrentTriggerSync_NoDuplicateStates(t *testing.T) {
+func TestPriceScheduler_TriggerSyncRejectedAfterStop(t *testing.T) {
 	db := setupTestDB(t)
 	s := New(db, setupTestRouter(db))
 	s.Stop()
+
+	userID := uuid.New()
+	portfolioID := uuid.New()
+	if s.TriggerSyncForPortfolio(userID, portfolioID) {
+		t.Fatal("expected TriggerSyncForPortfolio to return false after Stop")
+	}
+	if _, ok := s.TriggerSyncForPortfolioSync(userID, portfolioID); ok {
+		t.Fatal("expected TriggerSyncForPortfolioSync to return false after Stop")
+	}
+	s.mu.RLock()
+	count := len(s.states)
+	s.mu.RUnlock()
+	if count != 0 {
+		t.Fatalf("expected no state created after Stop, got %d", count)
+	}
+}
+
+func TestPriceScheduler_ConcurrentTriggerSync_NoDuplicateStates(t *testing.T) {
+	db := setupTestDB(t)
+	s := New(db, setupTestRouter(db))
+	t.Cleanup(s.Stop)
 
 	const goroutines = 100
 	var wg sync.WaitGroup
@@ -98,7 +119,7 @@ func TestPriceScheduler_ConcurrentTriggerSync_NoDuplicateStates(t *testing.T) {
 func TestPriceScheduler_ConcurrentTriggerSyncForPortfolioSync_NoDuplicateStates(t *testing.T) {
 	db := setupTestDB(t)
 	s := New(db, setupTestRouter(db))
-	s.Stop()
+	t.Cleanup(s.Stop)
 
 	const goroutines = 50
 	var wg sync.WaitGroup
@@ -125,7 +146,7 @@ func TestPriceScheduler_ConcurrentTriggerSyncForPortfolioSync_NoDuplicateStates(
 func TestPriceScheduler_ConcurrentDifferentPortfolios(t *testing.T) {
 	db := setupTestDB(t)
 	s := New(db, setupTestRouter(db))
-	s.Stop()
+	t.Cleanup(s.Stop)
 
 	const goroutines = 50
 	var wg sync.WaitGroup
@@ -153,7 +174,7 @@ func TestPriceScheduler_ConcurrentDifferentPortfolios(t *testing.T) {
 func TestPriceScheduler_TriggerSyncForPortfolioSync_ReturnsFalseWhenBusy(t *testing.T) {
 	db := setupTestDB(t)
 	s := New(db, setupTestRouter(db))
-	s.Stop()
+	t.Cleanup(s.Stop)
 
 	userID := uuid.New()
 	portfolioID := uuid.New()
@@ -240,7 +261,7 @@ func TestPriceScheduler_SyncDeduplicatesTargetsAndBatchUpdates(t *testing.T) {
 	t.Cleanup(router.Close)
 
 	s := New(db, router)
-	s.Stop()
+	t.Cleanup(s.Stop)
 
 	userID := uuid.New()
 	portfolioID := uuid.New()

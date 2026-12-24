@@ -300,13 +300,14 @@ func (s *PriceScheduler) isStopped() bool {
 	return s.stopped
 }
 
-type quoteKey struct {
-	symbol string
-	market string
+// PriceKey uniquely identifies a quoted instrument across markets.
+type PriceKey struct {
+	Symbol string
+	Market string
 }
 
 type syncResult struct {
-	key      quoteKey
+	key      PriceKey
 	holdings []*models.Holding
 	result   *marketsource.Quote
 	err      error
@@ -377,14 +378,14 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 
 	synced := 0
 	failed := 0
-	syncedPrices := make(map[string]decimal.Decimal)
+	syncedPrices := make(map[PriceKey]decimal.Decimal)
 	holdingUpdates := make([]HoldingUpdate, 0, len(holdings))
 
 	// Deduplicate quote fetches by (symbol, market) across accounts in the same portfolio.
-	grouped := make(map[quoteKey][]*models.Holding, len(holdings))
-	uniqueKeys := make([]quoteKey, 0, len(holdings))
+	grouped := make(map[PriceKey][]*models.Holding, len(holdings))
+	uniqueKeys := make([]PriceKey, 0, len(holdings))
 	for i := range holdings {
-		k := quoteKey{symbol: holdings[i].Symbol, market: holdings[i].Market}
+		k := PriceKey{Symbol: holdings[i].Symbol, Market: holdings[i].Market}
 		if _, exists := grouped[k]; !exists {
 			uniqueKeys = append(uniqueKeys, k)
 		}
@@ -398,12 +399,12 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 	for i, k := range uniqueKeys {
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(key quoteKey, hs []*models.Holding) {
+		go func(key PriceKey, hs []*models.Holding) {
 			defer func() {
 				<-sem
 				wg.Done()
 			}()
-			result, err := s.router.FetchQuote(userID, key.symbol, key.market)
+			result, err := s.router.FetchQuote(userID, key.Symbol, key.Market)
 			results <- syncResult{key: key, holdings: hs, result: result, err: err}
 		}(k, grouped[k])
 		if i < len(uniqueKeys)-1 {
@@ -419,7 +420,7 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 	pendingUpdates := make([]holdingPriceUpdate, 0, len(holdings))
 	for r := range results {
 		if r.err != nil {
-			slog.Error("failed to fetch price", "userId", userID.String(), "portfolioId", portfolioID.String(), "symbol", r.key.symbol, "market", r.key.market, "affectedHoldings", len(r.holdings), "error", r.err)
+			slog.Error("failed to fetch price", "userId", userID.String(), "portfolioId", portfolioID.String(), "symbol", r.key.Symbol, "market", r.key.Market, "affectedHoldings", len(r.holdings), "error", r.err)
 			failed += len(r.holdings)
 			continue
 		}
@@ -438,7 +439,7 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 		} else {
 			for _, u := range pendingUpdates {
 				synced++
-				syncedPrices[u.holding.Symbol] = u.price
+				syncedPrices[PriceKey{Symbol: u.holding.Symbol, Market: u.holding.Market}] = u.price
 				holdingUpdates = append(holdingUpdates, HoldingUpdate{
 					HoldingID: u.holding.ID.String(),
 					Symbol:    u.holding.Symbol,
@@ -492,6 +493,10 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 func (s *PriceScheduler) TriggerSyncForPortfolio(userID, portfolioID uuid.UUID) bool {
 	key := syncKey(userID, portfolioID)
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return false
+	}
 	state, exists := s.states[key]
 	if !exists {
 		state = &syncState{}
@@ -516,6 +521,10 @@ func (s *PriceScheduler) TriggerSyncForPortfolio(userID, portfolioID uuid.UUID) 
 func (s *PriceScheduler) TriggerSyncForPortfolioSync(userID, portfolioID uuid.UUID) (SyncStatus, bool) {
 	key := syncKey(userID, portfolioID)
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return SyncStatus{}, false
+	}
 	state, exists := s.states[key]
 	if !exists {
 		state = &syncState{}

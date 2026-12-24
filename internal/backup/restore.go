@@ -277,6 +277,7 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 	txIDMap := make(map[uuid.UUID]uuid.UUID, len(d.FundTransactions))
 
 	restoredPortfolioIDs := make([]uuid.UUID, 0, len(d.Portfolios))
+	var removedSyncAccountIDs []uuid.UUID
 
 	err = db.Transaction(func(tx *gorm.DB) error {
 		existingPortfolioNames := make(map[string]bool)
@@ -304,6 +305,16 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 				return err
 			}
 			if _, err := gorm.G[models.FundTransaction](tx).Where("user_id = ?", userID).Delete(ctx); err != nil {
+				return err
+			}
+			var syncCfgs []models.AccountSyncConfig
+			if err := tx.Select("account_id").Where("user_id = ?", userID).Find(&syncCfgs).Error; err != nil {
+				return err
+			}
+			for _, cfg := range syncCfgs {
+				removedSyncAccountIDs = append(removedSyncAccountIDs, cfg.AccountID)
+			}
+			if _, err := gorm.G[models.AccountSyncConfig](tx).Where("user_id = ?", userID).Delete(ctx); err != nil {
 				return err
 			}
 			if _, err := gorm.G[models.Portfolio](tx).Where("user_id = ?", userID).Delete(ctx); err != nil {
@@ -683,5 +694,6 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 	}
 
 	result.RestoredPortfolioIDs = restoredPortfolioIDs
+	result.RemovedSyncAccountIDs = removedSyncAccountIDs
 	return result, nil
 }

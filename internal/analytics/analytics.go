@@ -201,6 +201,7 @@ func Compute(input ComputeInput) (Result, error) {
 	fullNav := make([]float64, n)
 	subReturns := make([]float64, n)
 	subCF := make([]decimal.Decimal, n)
+	subExtraCF := make([]decimal.Decimal, n)
 	fullNav[0] = 1.0
 
 	half := decimal.NewFromFloat(0.5)
@@ -215,11 +216,9 @@ func Compute(input ComputeInput) (Result, error) {
 
 		cfSum := decimal.Zero
 		wcf := decimal.Zero
-		foundCF := false
 		for cfIdx < len(sortedCF) && !sortedCF[cfIdx].Timestamp.After(curr.Timestamp) {
 			cf := sortedCF[cfIdx]
 			cfIdx++
-			foundCF = true
 			cfSum = cfSum.Add(cf.Amount)
 			w := 0.5
 			if totalSec > 0 {
@@ -229,9 +228,13 @@ func Compute(input ComputeInput) (Result, error) {
 			wcf = wcf.Add(cf.Amount.Mul(decimal.NewFromFloat(w)))
 		}
 
-		if !foundCF && !curr.Principal.Equal(prev.Principal) {
-			cfSum = curr.Principal.Sub(prev.Principal)
-			wcf = cfSum.Mul(half)
+		// Reconcile any principal change not explained by explicit cash flows (e.g. API-synced holdings).
+		principalDelta := curr.Principal.Sub(prev.Principal)
+		extraCF := principalDelta.Sub(cfSum)
+		if !extraCF.IsZero() {
+			cfSum = cfSum.Add(extraCF)
+			wcf = wcf.Add(extraCF.Mul(half))
+			subExtraCF[i] = extraCF
 		}
 
 		vPrev := prev.Total.InexactFloat64()
@@ -452,11 +455,29 @@ func Compute(input ComputeInput) (Result, error) {
 	var xirrFlows []CashFlow
 	if rng == "ALL" && len(sortedCF) > 0 {
 		end := window[len(window)-1]
+		cfUpToFirst := decimal.Zero
 		for _, cf := range sortedCF {
 			if !cf.Timestamp.After(end.Timestamp) {
 				xirrFlows = append(xirrFlows, CashFlow{
 					Timestamp: cf.Timestamp,
 					Amount:    cf.Amount.Neg(),
+				})
+				if !cf.Timestamp.After(dedup[0].Timestamp) {
+					cfUpToFirst = cfUpToFirst.Add(cf.Amount)
+				}
+			}
+		}
+		if initialExtra := dedup[0].Principal.Sub(cfUpToFirst); !initialExtra.IsZero() {
+			xirrFlows = append(xirrFlows, CashFlow{
+				Timestamp: dedup[0].Timestamp,
+				Amount:    initialExtra.Neg(),
+			})
+		}
+		for i := 1; i < n; i++ {
+			if !subExtraCF[i].IsZero() {
+				xirrFlows = append(xirrFlows, CashFlow{
+					Timestamp: dedup[i].Timestamp,
+					Amount:    subExtraCF[i].Neg(),
 				})
 			}
 		}
@@ -471,24 +492,20 @@ func Compute(input ComputeInput) (Result, error) {
 			Timestamp: start.Timestamp,
 			Amount:    start.Total.Neg(),
 		})
-		hasCFInWindow := false
 		for _, cf := range sortedCF {
 			if cf.Timestamp.After(start.Timestamp) && !cf.Timestamp.After(end.Timestamp) {
-				hasCFInWindow = true
 				xirrFlows = append(xirrFlows, CashFlow{
 					Timestamp: cf.Timestamp,
 					Amount:    cf.Amount.Neg(),
 				})
 			}
 		}
-		if !hasCFInWindow {
-			for i := startIdx + 1; i < n; i++ {
-				if !subCF[i].IsZero() {
-					xirrFlows = append(xirrFlows, CashFlow{
-						Timestamp: dedup[i].Timestamp,
-						Amount:    subCF[i].Neg(),
-					})
-				}
+		for i := startIdx + 1; i < n; i++ {
+			if !subExtraCF[i].IsZero() {
+				xirrFlows = append(xirrFlows, CashFlow{
+					Timestamp: dedup[i].Timestamp,
+					Amount:    subExtraCF[i].Neg(),
+				})
 			}
 		}
 		xirrFlows = append(xirrFlows, CashFlow{

@@ -168,6 +168,8 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			if err := models.ValidateLotsTimeline(holding.Symbol, lots); err != nil {
 				return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
 			}
+			changedLots := models.RecalcSellLotCosts(holding.Symbol, lots, uuid.Nil())
+			sellLot.Cost = lots[len(lots)-1].Cost
 			models.RecalcFromLots(&holding, lots)
 			if holding.Shares.IsNegative() || (holding.Symbol == "" && holding.Value.IsNegative()) {
 				return &httpError{status: consts.StatusBadRequest, msg: "卖出后持仓数量或市值为负数"}
@@ -184,6 +186,16 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			}
 			if err := models.CreateLot(tx, &sellLot); err != nil {
 				return err
+			}
+			for i := range changedLots {
+				if changedLots[i].ID == sellLot.ID {
+					continue
+				}
+				if err := tx.Model(&models.HoldingLot{}).
+					Where("id = ? AND holding_id = ?", changedLots[i].ID, holding.ID).
+					Update("cost", changedLots[i].Cost).Error; err != nil {
+					return err
+				}
 			}
 
 			if realizedValue.IsPositive() {

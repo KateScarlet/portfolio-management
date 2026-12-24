@@ -158,6 +158,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				if existing.Symbol != "" && input.Price.IsPositive() {
 					existing.Price = input.Price
 				}
+				changedLots := models.RecalcSellLotCosts(existing.Symbol, existingLots, uuid.Nil())
 				models.RecalcFromLots(&existing, existingLots)
 				created = false
 				result = existing
@@ -166,6 +167,13 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				}
 				if err := models.CreateLot(tx, &newLot); err != nil {
 					return err
+				}
+				for i := range changedLots {
+					if err := tx.Model(&models.HoldingLot{}).
+						Where("id = ? AND holding_id = ?", changedLots[i].ID, existing.ID).
+						Update("cost", changedLots[i].Cost).Error; err != nil {
+						return err
+					}
 				}
 				resultLots = existingLots
 			} else {
@@ -484,13 +492,16 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			}
 
 			if hasNewCostPrice {
+				if !isAPIManaged {
+					return &httpError{status: consts.StatusBadRequest, msg: "手工持仓请通过交易记录修改成本价"}
+				}
 				loadedLots, err := models.LoadLots(tx, holding.ID)
 				if err != nil {
 					return err
 				}
 				updatedSnapshotBuy := false
 				for i := range loadedLots {
-					if loadedLots[i].ExternalID == "" && loadedLots[i].Type != "sell" {
+					if loadedLots[i].ExternalID == "" && loadedLots[i].Type != "sell" && loadedLots[i].Source != "dividend_reinvest" {
 						loadedLots[i].CostPrice = newCostPrice
 						loadedLots[i].Cost = loadedLots[i].Shares.Mul(newCostPrice)
 						if isAPIManaged {

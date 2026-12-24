@@ -121,7 +121,7 @@ func TestNotifier_PerChannelTogglesThresholdsAndSummaryTimestamps(t *testing.T) 
 	}}
 
 	// First sync seeds prevPrices and sends summary to telegram only (bark summaryOn=false)
-	n.NotifyAfterSync(userID, portfolioID, holdings, map[string]decimal.Decimal{"AAPL.US": decimal.NewFromInt(100)})
+	n.NotifyAfterSync(userID, portfolioID, holdings, map[PriceKey]decimal.Decimal{{Symbol: "AAPL.US"}: decimal.NewFromInt(100)})
 	if len(tg.summaries) != 1 {
 		t.Fatalf("expected telegram summary once, got %d", len(tg.summaries))
 	}
@@ -135,7 +135,7 @@ func TestNotifier_PerChannelTogglesThresholdsAndSummaryTimestamps(t *testing.T) 
 	// Enable bark summary later: telegram's lastSummaryTime must NOT block bark!
 	bk.summaryOn = true
 	// +5% price move: exceeds bark threshold (3%), blocked by telegramPriceAlert=false
-	n.NotifyAfterSync(userID, portfolioID, holdings, map[string]decimal.Decimal{"AAPL.US": decimal.NewFromInt(105)})
+	n.NotifyAfterSync(userID, portfolioID, holdings, map[PriceKey]decimal.Decimal{{Symbol: "AAPL.US"}: decimal.NewFromInt(105)})
 	if len(tg.priceAlerts) != 0 {
 		t.Fatalf("expected telegram price alert disabled, got %d", len(tg.priceAlerts))
 	}
@@ -179,11 +179,70 @@ func TestNotifier_AbortsSummaryOnFXFailure(t *testing.T) {
 		Cost:        decimal.NewFromInt(80),
 	}}
 
-	n.NotifyAfterSync(userID, portfolioID, holdings, map[string]decimal.Decimal{})
+	n.NotifyAfterSync(userID, portfolioID, holdings, map[PriceKey]decimal.Decimal{})
 	if len(tg.summaries) != 0 {
 		t.Fatalf("expected summary aborted when FX conversion fails, got %d", len(tg.summaries))
 	}
 	if !holdings[0].Value.Equal(decimal.NewFromInt(100)) {
 		t.Fatalf("expected caller holdings slice not to be mutated, got %s", holdings[0].Value)
+	}
+}
+
+func TestNotifier_PriceAlertDistinguishesMarkets(t *testing.T) {
+	db := setupTestDB(t)
+
+	userID := uuid.New()
+	portfolioID := uuid.New()
+	if err := db.Create(&models.Portfolio{ID: portfolioID, UserID: userID, Name: "CrossMarket"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	bk := &fakeChannel{name: "bark", enabled: true, priceEnabled: true, driftEnabled: false, summaryOn: false, threshold: decimal.NewFromInt(3)}
+	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"sina": failingFXSource{}})
+	n := NewNotifier(db, router)
+	n.channels = []notifications.Channel{bk}
+
+	holdings := []models.Holding{
+		{
+			ID:          uuid.New(),
+			UserID:      userID,
+			PortfolioID: portfolioID,
+			AssetId:     "stocks",
+			Symbol:      "BABA",
+			Market:      "US",
+			Name:        "Alibaba US",
+			Currency:    "USD",
+		},
+		{
+			ID:          uuid.New(),
+			UserID:      userID,
+			PortfolioID: portfolioID,
+			AssetId:     "stocks",
+			Symbol:      "BABA",
+			Market:      "HK",
+			Name:        "Alibaba HK",
+			Currency:    "HKD",
+		},
+	}
+
+	// First sync seeds distinct prices for (BABA, US) and (BABA, HK).
+	n.NotifyAfterSync(userID, portfolioID, holdings, map[PriceKey]decimal.Decimal{
+		{Symbol: "BABA", Market: "US"}: decimal.NewFromInt(100),
+		{Symbol: "BABA", Market: "HK"}: decimal.NewFromInt(80),
+	})
+	if len(bk.priceAlerts) != 0 {
+		t.Fatalf("expected no alert on initial seed, got %d", len(bk.priceAlerts))
+	}
+
+	// Second sync: US unchanged, HK moves +10% (80 -> 88). Only Alibaba HK should alert.
+	n.NotifyAfterSync(userID, portfolioID, holdings, map[PriceKey]decimal.Decimal{
+		{Symbol: "BABA", Market: "US"}: decimal.NewFromInt(100),
+		{Symbol: "BABA", Market: "HK"}: decimal.NewFromInt(88),
+	})
+	if len(bk.priceAlerts) != 1 || len(bk.priceAlerts[0]) != 1 {
+		t.Fatalf("expected exactly 1 price alert for HK only, got %+v", bk.priceAlerts)
+	}
+	if bk.priceAlerts[0][0].Name != "Alibaba HK" {
+		t.Fatalf("expected alert for Alibaba HK, got %q", bk.priceAlerts[0][0].Name)
 	}
 }

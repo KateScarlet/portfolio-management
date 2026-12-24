@@ -156,7 +156,7 @@ func main() {
 	api.GET("/settings/card-layout", handlers.GetCardLayout(database))
 	api.PUT("/settings/card-layout", handlers.UpdateCardLayout(database))
 	api.GET("/backup/export", handlers.ExportBackup(database))
-	api.POST("/backup/restore", handlers.RestoreBackup(database, router, priceScheduler))
+	api.POST("/backup/restore", handlers.RestoreBackup(database, router, priceScheduler, accountSyncScheduler))
 
 	api.GET("/portfolios", handlers.ListPortfolios(database))
 	api.POST("/portfolios", handlers.CreatePortfolio(database))
@@ -228,7 +228,7 @@ func main() {
 	admin.Use(middleware.AdminRequired())
 	admin.GET("/users", handlers.ListUsers(database))
 	admin.POST("/users", handlers.Register(database))
-	admin.DELETE("/users/:id", handlers.DeleteUser(database, priceScheduler))
+	admin.DELETE("/users/:id", handlers.DeleteUser(database, priceScheduler, accountSyncScheduler))
 
 	serveFrontend(h)
 

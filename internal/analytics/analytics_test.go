@@ -332,3 +332,64 @@ func TestCompute_RangeFilteringAndRebasing(t *testing.T) {
 		t.Fatalf("expected YTD TWR=0.331, got %v", resYTD.Metrics.TWR)
 	}
 }
+
+func TestCompute_MixedManualCashFlowsAndAPIPrincipal(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	t1 := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+
+	// Initial principal = 150 (100 manual deposit + 50 API holding already present at t0).
+	// Between t0 and t1: +20 manual deposit AND +30 API holding deposit, with 0% investment return (Total: 150 -> 200).
+	// Between t1 and t2: +10% investment return on 200 -> 220 with no new deposits.
+	points := []ValuationPoint{
+		{Timestamp: t0, Total: d("150"), Principal: d("150")},
+		{Timestamp: t1, Total: d("200"), Principal: d("200")},
+		{Timestamp: t2, Total: d("220"), Principal: d("200"), IsLive: true},
+	}
+	cashFlows := []CashFlow{
+		{Timestamp: t0, Amount: d("100")},
+		{Timestamp: t0.AddDate(0, 1, 15), Amount: d("20")},
+	}
+
+	resAll, err := Compute(ComputeInput{
+		Points:    points,
+		CashFlows: cashFlows,
+		Range:     "ALL",
+		Now:       t2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sub-period 1 return must be 0% (not inflated by the +30 API principal inflow).
+	// Sub-period 2 return is +10%, so overall TWR must be 0.10.
+	if resAll.Metrics.TWR == nil || !approxEqual(*resAll.Metrics.TWR, 0.10, 1e-6) {
+		t.Fatalf("expected ALL TWR=0.10, got %v", resAll.Metrics.TWR)
+	}
+	// XIRR must reflect 20 profit on 200 invested over ~0.5 years (~20-26% annualized, NOT inflated by missing 80 API principal).
+	if resAll.Metrics.XIRR == nil {
+		t.Fatal("expected non-nil ALL XIRR")
+	}
+	if *resAll.Metrics.XIRR <= 0.15 || *resAll.Metrics.XIRR >= 0.35 {
+		t.Fatalf("expected ALL XIRR in (0.15, 0.35), got %f", *resAll.Metrics.XIRR)
+	}
+
+	// Windowed range (6M) with both manual CF and API principal increment inside the window.
+	res6M, err := Compute(ComputeInput{
+		Points:    points,
+		CashFlows: cashFlows,
+		Range:     "6M",
+		Now:       t2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res6M.Metrics.TWR == nil || !approxEqual(*res6M.Metrics.TWR, 0.10, 1e-6) {
+		t.Fatalf("expected 6M TWR=0.10, got %v", res6M.Metrics.TWR)
+	}
+	if res6M.Metrics.XIRR == nil {
+		t.Fatal("expected non-nil 6M XIRR")
+	}
+	if *res6M.Metrics.XIRR <= 0.15 || *res6M.Metrics.XIRR >= 0.35 {
+		t.Fatalf("expected 6M XIRR in (0.15, 0.35), got %f", *res6M.Metrics.XIRR)
+	}
+}

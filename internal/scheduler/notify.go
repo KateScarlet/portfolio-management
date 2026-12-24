@@ -22,7 +22,7 @@ type Notifier struct {
 	db              *gorm.DB
 	router          *marketsource.Router
 	mu              sync.RWMutex
-	prevPrices      map[string]map[string]decimal.Decimal
+	prevPrices      map[string]map[PriceKey]decimal.Decimal
 	lastDriftAlert  map[string]time.Time
 	lastSummaryTime map[string]time.Time
 	channels        []notifications.Channel
@@ -32,7 +32,7 @@ func NewNotifier(db *gorm.DB, router *marketsource.Router) *Notifier {
 	n := &Notifier{
 		db:              db,
 		router:          router,
-		prevPrices:      make(map[string]map[string]decimal.Decimal),
+		prevPrices:      make(map[string]map[PriceKey]decimal.Decimal),
 		lastDriftAlert:  make(map[string]time.Time),
 		lastSummaryTime: make(map[string]time.Time),
 	}
@@ -91,7 +91,7 @@ func (n *Notifier) loadPortfolioName(portfolioID uuid.UUID) string {
 	return portfolio.Name
 }
 
-func (n *Notifier) NotifyAfterSync(userID, portfolioID uuid.UUID, holdings []models.Holding, syncedSymbols map[string]decimal.Decimal) {
+func (n *Notifier) NotifyAfterSync(userID, portfolioID uuid.UUID, holdings []models.Holding, syncedPrices map[PriceKey]decimal.Decimal) {
 	var activeChannels []notifications.Channel
 	for _, ch := range n.channels {
 		if ch.IsEnabled(userID, portfolioID, n.db) {
@@ -103,12 +103,12 @@ func (n *Notifier) NotifyAfterSync(userID, portfolioID uuid.UUID, holdings []mod
 	}
 
 	portfolioName := n.loadPortfolioName(portfolioID)
-	n.checkPriceAlert(userID, portfolioID, portfolioName, activeChannels, holdings, syncedSymbols)
+	n.checkPriceAlert(userID, portfolioID, portfolioName, activeChannels, holdings, syncedPrices)
 	n.checkDriftAlert(userID, portfolioID, portfolioName, activeChannels)
 	n.checkSummary(userID, portfolioID, portfolioName, activeChannels, holdings)
 }
 
-func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName string, channels []notifications.Channel, holdings []models.Holding, syncedPrices map[string]decimal.Decimal) {
+func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName string, channels []notifications.Channel, holdings []models.Holding, syncedPrices map[PriceKey]decimal.Decimal) {
 	settings := notifications.LoadPortfolioSettings(n.db, portfolioID)
 
 	type priceDelta struct {
@@ -119,13 +119,13 @@ func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName 
 	key := notifications.StateKey(userID, portfolioID)
 	n.mu.Lock()
 	if n.prevPrices[key] == nil {
-		n.prevPrices[key] = make(map[string]decimal.Decimal)
+		n.prevPrices[key] = make(map[PriceKey]decimal.Decimal)
 	}
 	oldPrices := n.prevPrices[key]
 
 	var deltas []priceDelta
-	for symbol, newPrice := range syncedPrices {
-		oldPrice, ok := oldPrices[symbol]
+	for pk, newPrice := range syncedPrices {
+		oldPrice, ok := oldPrices[pk]
 		if !ok || oldPrice.IsZero() {
 			continue
 		}
@@ -133,7 +133,7 @@ func (n *Notifier) checkPriceAlert(userID, portfolioID uuid.UUID, portfolioName 
 		changePct := newPrice.Sub(oldPrice).Div(oldPrice).Mul(decimal.NewFromInt(100))
 		for i := range holdings {
 			h := &holdings[i]
-			if h.Symbol == symbol {
+			if h.Symbol == pk.Symbol && h.Market == pk.Market {
 				arrow := "📈"
 				if changePct.IsNegative() {
 					arrow = "📉"

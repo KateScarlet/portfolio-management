@@ -573,6 +573,14 @@ func DeleteAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 				if err != nil {
 					return err
 				}
+				changedLots := models.RecalcSellLotCosts(dst.Symbol, mergedLots, uuid.Nil())
+				for i := range changedLots {
+					if err := tx.Model(&models.HoldingLot{}).
+						Where("id = ? AND holding_id = ?", changedLots[i].ID, dst.ID).
+						Update("cost", changedLots[i].Cost).Error; err != nil {
+						return err
+					}
+				}
 				models.RecalcFromLots(&dst, mergedLots)
 				if err := tx.Save(&dst).Error; err != nil {
 					return err

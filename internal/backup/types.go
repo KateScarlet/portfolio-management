@@ -82,8 +82,9 @@ type RestoreResult struct {
 	Mode                 RestoreMode  `json:"mode"`
 	Metadata             Metadata     `json:"metadata"`
 	Counts               BackupCounts `json:"counts"`
-	Warnings             []string     `json:"warnings"`
-	RestoredPortfolioIDs []uuid.UUID  `json:"-"`
+	Warnings              []string     `json:"warnings"`
+	RestoredPortfolioIDs  []uuid.UUID  `json:"-"`
+	RemovedSyncAccountIDs []uuid.UUID  `json:"-"`
 }
 
 // CSVImportRow describes one parsed row from a holdings CSV import.

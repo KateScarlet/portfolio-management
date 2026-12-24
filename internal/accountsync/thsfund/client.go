@@ -18,12 +18,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"portfolio-management/internal/accountsync"
 	"portfolio-management/internal/marketsource"
 	"portfolio-management/models"
 
-	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -204,7 +204,7 @@ func (c *Client) BuildAuthURL(_ accountsync.Credentials) (string, error) {
 func (c *Client) StartScanSession(ctx context.Context, creds accountsync.Credentials) (string, string, error) {
 	deviceInfo := strings.TrimSpace(creds["deviceInfo"])
 	if deviceInfo == "" {
-		deviceInfo = fmt.Sprintf(`{"device_type":"portfolio_management","uid":%q}`, uuid.NewString())
+		deviceInfo = fmt.Sprintf(`{"device_type":"portfolio_management","uid":%q}`, uuid.New().String())
 	}
 	deviceName := strings.TrimSpace(creds["deviceName"])
 	if deviceName == "" {

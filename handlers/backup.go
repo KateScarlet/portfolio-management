@@ -44,7 +44,8 @@ func ExportBackup(db *gorm.DB) app.HandlerFunc {
 	}
 }
 
-func RestoreBackup(db *gorm.DB, router *marketsource.Router, s *scheduler.PriceScheduler) app.HandlerFunc {
+func RestoreBackup(db *gorm.DB, router *marketsource.Router, s *scheduler.PriceScheduler, syncSchedulers ...*scheduler.AccountSyncScheduler) app.HandlerFunc {
+	syncSched := firstSyncScheduler(syncSchedulers)
 	return func(ctx context.Context, c *app.RequestContext) {
 		user := middleware.GetUser(c)
 		if user == nil {
@@ -90,6 +91,11 @@ func RestoreBackup(db *gorm.DB, router *marketsource.Router, s *scheduler.PriceS
 				for _, pid := range res.RestoredPortfolioIDs {
 					s.UpdateSchedule(user.UserID, pid)
 					s.UpdateSnapshotSchedule(user.UserID, pid)
+				}
+			}
+			if syncSched != nil {
+				for _, aid := range res.RemovedSyncAccountIDs {
+					syncSched.UnscheduleAccount(aid)
 				}
 			}
 		}

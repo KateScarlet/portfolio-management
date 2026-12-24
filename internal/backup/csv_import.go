@@ -486,6 +486,14 @@ func ImportHoldingsCSV(
 				if existing.Market == "" && op.row.Market != "" {
 					existing.Market = op.row.Market
 				}
+				changedLots := models.RecalcSellLotCosts(existing.Symbol, lots, uuid.Nil())
+				for i := range changedLots {
+					if err := tx.Model(&models.HoldingLot{}).
+						Where("id = ? AND holding_id = ?", changedLots[i].ID, existing.ID).
+						Update("cost", changedLots[i].Cost).Error; err != nil {
+						return err
+					}
+				}
 				models.RecalcFromLots(existing, lots)
 				if err := tx.Save(existing).Error; err != nil {
 					return err
