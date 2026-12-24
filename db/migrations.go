@@ -171,9 +171,9 @@ var schemaMigrations = []migration{
 		},
 	},
 	{
-		Version: 6,
-		Name:    "restrict_account_sync_config_portfolio_delete",
-		Up: func(tx *gorm.DB) error {
+		version: 6,
+		name:    "restrict_account_sync_config_portfolio_delete",
+		up: func(tx *gorm.DB) error {
 			stmt := `DO $$ BEGIN
 				IF EXISTS (
 					SELECT 1 FROM pg_constraint
