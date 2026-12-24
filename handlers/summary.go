@@ -97,12 +97,20 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 		})
 		g.Go(func() error {
 			return db.WithContext(gctx).Raw(`
-				SELECT portfolio_id, currency,
-				       COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount
-				FROM fund_transactions
-				WHERE portfolio_id IN ? AND type IN ('transfer_in', 'transfer_out')
+				SELECT portfolio_id, currency, COALESCE(SUM(amount), 0) AS amount
+				FROM (
+					SELECT portfolio_id, currency,
+					       CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END AS amount
+					FROM fund_transactions
+					WHERE portfolio_id IN ? AND type IN ('transfer_in', 'transfer_out')
+					UNION ALL
+					SELECT h.portfolio_id, h.currency, h.cost AS amount
+					FROM holdings h
+					INNER JOIN accounts a ON a.id = h.account_id
+					WHERE h.portfolio_id IN ? AND a.management_type = ? AND h.cost != 0
+				) t
 				GROUP BY portfolio_id, currency
-			`, portfolioIDs).Scan(&principalAggs).Error
+			`, portfolioIDs, portfolioIDs, models.AccountManagementAPI).Scan(&principalAggs).Error
 		})
 		if err := g.Wait(); err != nil {
 			writeInternalError(c, err)

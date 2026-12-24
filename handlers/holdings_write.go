@@ -368,9 +368,13 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 			isAPIManaged := account.IsAPIManaged()
-			if isAPIManaged && !(hasNewCostPrice && len(safeUpdates) == 1) {
-				// Allow manual cost-basis override on API-managed holdings when ONLY costPrice is updated.
-				return &httpError{status: consts.StatusForbidden, msg: apiAccountReadOnlyMsg}
+			if isAPIManaged {
+				// Allow manual cost-basis override and portfolio reassignment on API-managed holdings.
+				for k := range safeUpdates {
+					if k != "costPrice" && k != "portfolio_id" {
+						return &httpError{status: consts.StatusForbidden, msg: apiAccountReadOnlyMsg}
+					}
+				}
 			}
 
 			effectiveSymbol := holding.Symbol

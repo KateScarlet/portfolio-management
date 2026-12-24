@@ -348,7 +348,7 @@ func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 				if cfg.TargetPortfolioID != prevTargetPortfolioID {
 					var apiHoldings []models.Holding
 					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-						Where("user_id = ? AND account_id = ?", user.UserID, account.ID).
+						Where("user_id = ? AND account_id = ? AND portfolio_id = ?", user.UserID, account.ID, prevTargetPortfolioID).
 						Find(&apiHoldings).Error; err != nil {
 						return err
 					}

@@ -166,24 +166,25 @@ export default function HoldingsManager({
 
   const openMoveModal = useCallback(
     (h: MergedHolding) => {
-      const manualSubs = (h.accounts || []).filter((a) => !apiAccountIds.has(a.accountId))
-      const target = manualSubs[0]
+      const subs = h.accounts || []
+      const target = subs[0]
       setMovingHolding(h)
       setMovingTargetHoldingId(target?.holdingId || h.id)
       setMovingAccountId(target?.accountId || h.accountId)
       setMovingPortfolioId(portfolioId)
     },
-    [apiAccountIds, portfolioId]
+    [portfolioId]
   )
 
   const handleSaveMove = useCallback(async () => {
     if (!movingHolding || !movingTargetHoldingId) return
-    const manualSubs = (movingHolding.accounts || []).filter((a) => !apiAccountIds.has(a.accountId))
-    const currentSub = manualSubs.find((a) => a.holdingId === movingTargetHoldingId)
+    const subs = movingHolding.accounts || []
+    const currentSub = subs.find((a) => a.holdingId === movingTargetHoldingId)
     const currentAccountId = currentSub?.accountId || movingHolding.accountId
+    const isSelectedAPI = apiAccountIds.has(currentAccountId)
 
     const updates: Partial<Holding> = {}
-    if (movingAccountId && movingAccountId !== currentAccountId) {
+    if (!isSelectedAPI && movingAccountId && movingAccountId !== currentAccountId) {
       updates.accountId = movingAccountId
     }
     if (movingPortfolioId && movingPortfolioId !== portfolioId) {
@@ -914,6 +915,19 @@ export default function HoldingsManager({
                               >
                                 改成本
                               </button>
+                              {portfolios.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openMoveModal(h)}
+                                  className={cn(
+                                    ACTION_PILL,
+                                    "hover:bg-indigo-50 hover:text-indigo-700"
+                                  )}
+                                  title="将此 API 持仓分配到其他投资组合"
+                                >
+                                  换组合
+                                </button>
+                              )}
                             </div>
                           ) : (
                             <div className="inline-flex items-center gap-0.5">
@@ -1207,6 +1221,16 @@ export default function HoldingsManager({
                         >
                           改成本
                         </button>
+                        {portfolios.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => openMoveModal(h)}
+                            className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+                            title="将此 API 持仓分配到其他投资组合"
+                          >
+                            换组合
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <>
@@ -1473,50 +1497,64 @@ export default function HoldingsManager({
               {movingHolding.symbol ? `（${movingHolding.symbol}）` : ""}
             </p>
             {(() => {
-              const manualSubs = (movingHolding.accounts || []).filter(
-                (a) => !apiAccountIds.has(a.accountId)
-              )
-              if (manualSubs.length <= 1) return null
+              const subs = movingHolding.accounts || []
+              const currentSub = subs.find((a) => a.holdingId === movingTargetHoldingId)
+              const currentAccId = currentSub?.accountId || movingHolding.accountId
+              const isSelectedAPI = apiAccountIds.has(currentAccId)
               return (
-                <div className="mt-3">
-                  <label className="mb-1 block text-xs font-medium text-[#5A6272]">
-                    选择要调整的子持仓
-                  </label>
-                  <select
-                    value={movingTargetHoldingId}
-                    onChange={(e) => {
-                      const nextId = e.target.value
-                      setMovingTargetHoldingId(nextId)
-                      const sub = manualSubs.find((a) => a.holdingId === nextId)
-                      if (sub) setMovingAccountId(sub.accountId)
-                    }}
-                    className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
-                  >
-                    {manualSubs.map((a) => (
-                      <option key={a.holdingId} value={a.holdingId}>
-                        {a.accountName}（{formatShares(a.shares)}）
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <>
+                  {subs.length > 1 && (
+                    <div className="mt-3">
+                      <label className="mb-1 block text-xs font-medium text-[#5A6272]">
+                        选择要调整的子持仓
+                      </label>
+                      <select
+                        value={movingTargetHoldingId}
+                        onChange={(e) => {
+                          const nextId = e.target.value
+                          setMovingTargetHoldingId(nextId)
+                          const sub = subs.find((a) => a.holdingId === nextId)
+                          if (sub) setMovingAccountId(sub.accountId)
+                        }}
+                        className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
+                      >
+                        {subs.map((a) => (
+                          <option key={a.holdingId} value={a.holdingId}>
+                            {a.accountName}
+                            {apiAccountIds.has(a.accountId) ? " [API]" : ""}（
+                            {formatShares(a.shares)}）
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {isSelectedAPI ? (
+                    <p className="mt-3 rounded-lg bg-indigo-50 px-2.5 py-2 text-[11px] text-indigo-800">
+                      API 托管持仓不可更换账户，仅支持调整所属投资组合（后续同步将保留新的组合归属）。
+                    </p>
+                  ) : (
+                    manualAccounts.length > 0 && (
+                      <div className="mt-3">
+                        <label className="mb-1 block text-xs font-medium text-[#5A6272]">
+                          所属账户
+                        </label>
+                        <select
+                          value={movingAccountId}
+                          onChange={(e) => setMovingAccountId(e.target.value)}
+                          className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
+                        >
+                          {manualAccounts.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {acc.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )
+                  )}
+                </>
               )
             })()}
-            {manualAccounts.length > 0 && (
-              <div className="mt-3">
-                <label className="mb-1 block text-xs font-medium text-[#5A6272]">所属账户</label>
-                <select
-                  value={movingAccountId}
-                  onChange={(e) => setMovingAccountId(e.target.value)}
-                  className="w-full rounded-xl border border-[#DCE0E8] bg-white px-3 py-2 text-sm text-[#14161A] focus:border-indigo-500 focus:outline-none"
-                >
-                  {manualAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
             {portfolios.length > 0 && (
               <div className="mt-3">
                 <label className="mb-1 block text-xs font-medium text-[#5A6272]">所属组合</label>

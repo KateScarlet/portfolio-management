@@ -1361,4 +1361,56 @@ func TestUpdateHolding_ChangeAccountAndPortfolio(t *testing.T) {
 	if cDup.Response.StatusCode() != 409 {
 		t.Fatalf("expected 409 on duplicate target holding, got %d: %s", cDup.Response.StatusCode(), cDup.Response.Body())
 	}
+
+	// 4. API-managed holding can be reassigned to another portfolio (cascading dividends),
+	//    but changing its accountId is still forbidden (403).
+	apiHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: apiAccount.ID,
+		AssetId: "stocks", Symbol: "001811.CNOF", Market: "FUND", Currency: "CNY",
+		Shares: decimal.NewFromInt(100), Price: decimal.NewFromInt(2), Value: decimal.NewFromInt(200), Cost: decimal.NewFromInt(180),
+	}
+	apiDiv := models.Dividend{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, HoldingID: apiHolding.ID,
+		Type: "cash", GrossAmount: decimal.NewFromInt(10), NetAmount: decimal.NewFromInt(10),
+		Currency: "CNY", PaymentDate: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), FundTxID: uuid.Nil(),
+	}
+	if err := db.Create(&apiHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiDiv).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	cAPIReassignAcc := newUserCtx("PUT", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+apiHolding.ID.String(), map[string]any{
+		"accountId": defaultAccount.ID.String(),
+	})
+	cAPIReassignAcc.Params = append(cAPIReassignAcc.Params, param.Param{Key: "id", Value: apiHolding.ID.String()})
+	UpdateHolding(db)(context.Background(), cAPIReassignAcc)
+	if cAPIReassignAcc.Response.StatusCode() != 403 {
+		t.Fatalf("expected 403 changing accountId on API holding, got %d: %s", cAPIReassignAcc.Response.StatusCode(), cAPIReassignAcc.Response.Body())
+	}
+
+	cAPIReassignPortfolio := newUserCtx("PUT", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+apiHolding.ID.String(), map[string]any{
+		"portfolioId": secondPortfolio.ID.String(),
+	})
+	cAPIReassignPortfolio.Params = append(cAPIReassignPortfolio.Params, param.Param{Key: "id", Value: apiHolding.ID.String()})
+	UpdateHolding(db)(context.Background(), cAPIReassignPortfolio)
+	if cAPIReassignPortfolio.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 moving API holding to another portfolio, got %d: %s", cAPIReassignPortfolio.Response.StatusCode(), cAPIReassignPortfolio.Response.Body())
+	}
+
+	var movedAPI models.Holding
+	if err := db.First(&movedAPI, "id = ?", apiHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if movedAPI.PortfolioID != secondPortfolio.ID || movedAPI.AccountID != apiAccount.ID {
+		t.Fatalf("unexpected moved API holding state: %+v", movedAPI)
+	}
+	var movedAPIDiv models.Dividend
+	if err := db.First(&movedAPIDiv, "id = ?", apiDiv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if movedAPIDiv.PortfolioID != secondPortfolio.ID {
+		t.Fatalf("expected API dividend portfolioId to cascade to %s, got %s", secondPortfolio.ID, movedAPIDiv.PortfolioID)
+	}
 }

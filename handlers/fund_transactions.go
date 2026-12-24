@@ -43,30 +43,57 @@ func calcAvailableFundsTotal(ctx context.Context, db *gorm.DB, userID, portfolio
 }
 
 func CalcPrincipal(db *gorm.DB, userID, portfolioID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
-	return calcPrincipalByQuery(db.Where("portfolio_id = ? AND type IN ?", portfolioID, []string{"transfer_in", "transfer_out"}), userID, targetCurrency, router)
+	return calcPrincipalWithSQL(db, userID, targetCurrency, router, `
+		SELECT currency, COALESCE(SUM(amount), 0) AS amount
+		FROM (
+			SELECT currency,
+			       CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END AS amount
+			FROM fund_transactions
+			WHERE portfolio_id = ? AND type IN ('transfer_in', 'transfer_out')
+			UNION ALL
+			SELECT h.currency, h.cost AS amount
+			FROM holdings h
+			INNER JOIN accounts a ON a.id = h.account_id
+			WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+		) t
+		GROUP BY currency
+	`, portfolioID, portfolioID, models.AccountManagementAPI)
 }
 
 func CalcPrincipalByUser(db *gorm.DB, userID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
-	return calcPrincipalByQuery(db.Where("user_id = ? AND type IN ?", userID, []string{"transfer_in", "transfer_out"}), userID, targetCurrency, router)
+	return calcPrincipalWithSQL(db, userID, targetCurrency, router, `
+		SELECT currency, COALESCE(SUM(amount), 0) AS amount
+		FROM (
+			SELECT currency,
+			       CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END AS amount
+			FROM fund_transactions
+			WHERE user_id = ? AND type IN ('transfer_in', 'transfer_out')
+			UNION ALL
+			SELECT h.currency, h.cost AS amount
+			FROM holdings h
+			INNER JOIN accounts a ON a.id = h.account_id
+			WHERE h.user_id = ? AND a.management_type = ? AND h.cost != 0
+		) t
+		GROUP BY currency
+	`, userID, userID, models.AccountManagementAPI)
 }
 
-func calcPrincipalByQuery(query *gorm.DB, userID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
+func calcPrincipalWithSQL(db *gorm.DB, userID uuid.UUID, targetCurrency string, router *marketsource.Router, sql string, args ...any) (decimal.Decimal, error) {
 	type currencyTotal struct {
 		Currency string          `gorm:"column:currency"`
 		Amount   decimal.Decimal `gorm:"column:amount"`
 	}
 	var rows []currencyTotal
-	err := query.Model(&models.FundTransaction{}).
-		Select("currency, COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount").
-		Group("currency").
-		Scan(&rows).Error
-	if err != nil {
+	if err := db.Raw(sql, args...).Scan(&rows).Error; err != nil {
 		return decimal.Zero, err
 	}
 
 	conv := router.NewRateConverter(userID, targetCurrency)
 	total := decimal.Zero
 	for _, r := range rows {
+		if r.Amount.IsZero() {
+			continue
+		}
 		amt, err := conv.Convert(r.Amount, r.Currency)
 		if err != nil {
 			return decimal.Zero, err
@@ -77,7 +104,7 @@ func calcPrincipalByQuery(query *gorm.DB, userID uuid.UUID, targetCurrency strin
 }
 
 // GetFundPrincipal returns per-currency net external deposits (transfer_in - transfer_out)
-// aggregated directly in PostgreSQL so clients don't need to fetch all fund transactions.
+// plus the net invested cost of API-managed holdings in the portfolio.
 func GetFundPrincipal(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		_, portfolioID, ok := requirePortfolioAccess(db, c)
@@ -91,13 +118,21 @@ func GetFundPrincipal(db *gorm.DB) app.HandlerFunc {
 		}
 		var rows []currencyTotal
 		err := db.WithContext(ctx).Raw(`
-			SELECT currency,
-			       COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount
-			FROM fund_transactions
-			WHERE portfolio_id = ? AND type IN ('transfer_in', 'transfer_out')
+			SELECT currency, COALESCE(SUM(amount), 0) AS amount
+			FROM (
+				SELECT currency,
+				       CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END AS amount
+				FROM fund_transactions
+				WHERE portfolio_id = ? AND type IN ('transfer_in', 'transfer_out')
+				UNION ALL
+				SELECT h.currency, h.cost AS amount
+				FROM holdings h
+				INNER JOIN accounts a ON a.id = h.account_id
+				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+			) t
 			GROUP BY currency
 			ORDER BY currency ASC
-		`, portfolioID).Scan(&rows).Error
+		`, portfolioID, portfolioID, models.AccountManagementAPI).Scan(&rows).Error
 		if err != nil {
 			writeInternalError(c, err)
 			return

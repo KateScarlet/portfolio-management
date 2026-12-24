@@ -42,11 +42,17 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			Value    decimal.Decimal `gorm:"column:value"`
 		}
 
+		type apiPrincipalAgg struct {
+			Currency string          `gorm:"column:currency"`
+			Amount   decimal.Decimal `gorm:"column:amount"`
+		}
+
 		var (
-			records     []models.PortfolioRecord
-			txs         []models.FundTransaction
-			holdingAggs []holdingAgg
-			funds       []models.AvailableFund
+			records          []models.PortfolioRecord
+			txs              []models.FundTransaction
+			holdingAggs      []holdingAgg
+			funds            []models.AvailableFund
+			apiPrincipalAggs []apiPrincipalAgg
 		)
 
 		g, gctx := errgroup.WithContext(ctx)
@@ -73,6 +79,15 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			var qErr error
 			funds, qErr = gorm.G[models.AvailableFund](db).Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(gctx)
 			return qErr
+		})
+		g.Go(func() error {
+			return db.WithContext(gctx).Raw(`
+				SELECT h.currency, COALESCE(SUM(h.cost), 0) AS amount
+				FROM holdings h
+				INNER JOIN accounts a ON a.id = h.account_id
+				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+				GROUP BY h.currency
+			`, portfolioID, models.AccountManagementAPI).Scan(&apiPrincipalAggs).Error
 		})
 		if err := g.Wait(); err != nil {
 			writeInternalError(c, err)
@@ -118,6 +133,14 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 				Timestamp: tx.CreatedAt,
 				Amount:    amt,
 			})
+			livePrincipal = livePrincipal.Add(amt)
+		}
+		for i := range apiPrincipalAggs {
+			amt, err := conv.Convert(apiPrincipalAggs[i].Amount, apiPrincipalAggs[i].Currency)
+			if err != nil {
+				writeInternalError(c, err)
+				return
+			}
 			livePrincipal = livePrincipal.Add(amt)
 		}
 

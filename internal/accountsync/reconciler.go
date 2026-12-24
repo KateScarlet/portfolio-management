@@ -128,25 +128,8 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 		}
 
 		byKey := make(map[string]*models.Holding, len(existing))
-		var migratedIDs []uuid.UUID
 		for i := range existing {
-			if cfg.TargetPortfolioID != uuid.Nil() && existing[i].PortfolioID != cfg.TargetPortfolioID {
-				existing[i].PortfolioID = cfg.TargetPortfolioID
-				migratedIDs = append(migratedIDs, existing[i].ID)
-			}
 			byKey[holdingKey(existing[i].Symbol, existing[i].Name, existing[i].AssetId)] = &existing[i]
-		}
-		if len(migratedIDs) > 0 {
-			if err := tx.Model(&models.Holding{}).
-				Where("id IN ?", migratedIDs).
-				Update("portfolio_id", cfg.TargetPortfolioID).Error; err != nil {
-				return err
-			}
-			if err := tx.Model(&models.Dividend{}).
-				Where("holding_id IN ?", migratedIDs).
-				Update("portfolio_id", cfg.TargetPortfolioID).Error; err != nil {
-				return err
-			}
 		}
 
 		ensureHolding := func(symbol, name, market, assetID, currency string, price decimal.Decimal, date time.Time, overwriteName bool) (*models.Holding, string, bool, error) {

@@ -219,6 +219,23 @@ func BuildSummaryData(
 			byCurrency[txs[i].Currency] = byCurrency[txs[i].Currency].Sub(txs[i].Amount)
 		}
 	}
+	type apiPrincipalRow struct {
+		Currency string          `gorm:"column:currency"`
+		Amount   decimal.Decimal `gorm:"column:amount"`
+	}
+	var apiRows []apiPrincipalRow
+	if err := db.Raw(`
+		SELECT h.currency, COALESCE(SUM(h.cost), 0) AS amount
+		FROM holdings h
+		INNER JOIN accounts a ON a.id = h.account_id
+		WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+		GROUP BY h.currency
+	`, portfolioID, models.AccountManagementAPI).Scan(&apiRows).Error; err != nil {
+		return SummaryData{}, fmt.Errorf("load api holding principal for summary: %w", err)
+	}
+	for i := range apiRows {
+		byCurrency[apiRows[i].Currency] = byCurrency[apiRows[i].Currency].Add(apiRows[i].Amount)
+	}
 	principal := decimal.Zero
 	for currency, amount := range byCurrency {
 		if currency == displayCurrency || amount.IsZero() {

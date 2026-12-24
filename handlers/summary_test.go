@@ -185,6 +185,73 @@ func TestGetFundPrincipal_SQLAggregation(t *testing.T) {
 	}
 }
 
+func TestGetFundPrincipal_IncludesAPIManagedHoldings(t *testing.T) {
+	db := setupTestDB(t)
+	manualAcc := models.Account{
+		ID: uuid.New(), UserID: testUserID, Name: "手工账户", ManagementType: models.AccountManagementManual,
+	}
+	apiAcc := models.Account{
+		ID: uuid.New(), UserID: testUserID, Name: "同花顺爱基金", ManagementType: models.AccountManagementAPI,
+	}
+	if err := db.Create(&manualAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Manual deposit 1000 CNY + manual holding (should NOT be double-counted) + API holdings (800 CNY + 200 USD)
+	if err := db.Create(&models.FundTransaction{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Type: "transfer_in", Amount: decimal.NewFromInt(1000), Currency: "CNY",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	holdings := []models.Holding{
+		{
+			ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: manualAcc.ID,
+			AssetId: "stocks", Symbol: "600519.SH", Currency: "CNY",
+			Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(1000), Value: decimal.NewFromInt(1000), Cost: decimal.NewFromInt(900),
+		},
+		{
+			ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: apiAcc.ID,
+			AssetId: "stocks", Symbol: "001811.CNOF", Currency: "CNY",
+			Shares: decimal.NewFromInt(400), Price: decimal.NewFromInt(2), Value: decimal.NewFromInt(800), Cost: decimal.NewFromInt(750),
+		},
+		{
+			ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: apiAcc.ID,
+			AssetId: "stocks", Symbol: "AAPL.US", Currency: "USD",
+			Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(220), Value: decimal.NewFromInt(220), Cost: decimal.NewFromInt(200),
+		},
+	}
+	if err := db.Create(&holdings).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := makeAuthedContext(testUserID, param.Params{{Key: "pid", Value: testPortfolioID.String()}}, "")
+	GetFundPrincipal(db)(context.Background(), c)
+	if c.Response.StatusCode() != consts.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+
+	var items []struct {
+		Currency string          `json:"currency"`
+		Amount   decimal.Decimal `json:"amount"`
+	}
+	if err := json.Unmarshal(c.Response.Body(), &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 currencies (CNY, USD), got %+v", items)
+	}
+	if items[0].Currency != "CNY" || !items[0].Amount.Equal(decimal.NewFromInt(1750)) {
+		t.Fatalf("expected CNY principal 1750 (1000 transfer_in + 750 API cost), got %+v", items[0])
+	}
+	if items[1].Currency != "USD" || !items[1].Amount.Equal(decimal.NewFromInt(200)) {
+		t.Fatalf("expected USD principal 200 (API cost), got %+v", items[1])
+	}
+}
+
 func TestListRecordsAndFundTransactions_Pagination(t *testing.T) {
 	db := setupTestDB(t)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

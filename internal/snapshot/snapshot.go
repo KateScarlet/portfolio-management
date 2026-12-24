@@ -75,12 +75,20 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 	})
 	g.Go(func() error {
 		return db.WithContext(gctx).Raw(`
-			SELECT currency,
-			       COALESCE(SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END), 0) AS amount
-			FROM fund_transactions
-			WHERE portfolio_id = ? AND type IN ('transfer_in', 'transfer_out')
+			SELECT currency, COALESCE(SUM(amount), 0) AS amount
+			FROM (
+				SELECT currency,
+				       CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END AS amount
+				FROM fund_transactions
+				WHERE portfolio_id = ? AND type IN ('transfer_in', 'transfer_out')
+				UNION ALL
+				SELECT h.currency, h.cost AS amount
+				FROM holdings h
+				INNER JOIN accounts a ON a.id = h.account_id
+				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+			) t
 			GROUP BY currency
-		`, input.PortfolioID).Scan(&principalRows).Error
+		`, input.PortfolioID, input.PortfolioID, models.AccountManagementAPI).Scan(&principalRows).Error
 	})
 	if err := g.Wait(); err != nil {
 		return nil, err
