@@ -348,12 +348,6 @@ func ensureDefaultAccountTx(tx *gorm.DB, userID uuid.UUID) error {
 	return nil
 }
 
-func ensureDefaultPortfolio(db *gorm.DB, userID uuid.UUID) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		return ensureDefaultPortfolioTx(tx, userID)
-	})
-}
-
 func ensureDefaultPortfolioTx(tx *gorm.DB, userID uuid.UUID) error {
 	if err := lockUserForDefaults(tx, userID); err != nil {
 		return err

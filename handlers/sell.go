@@ -174,9 +174,9 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			}
 
 			updates := map[string]any{
-				"shares":    holding.Shares,
-				"value":     holding.Value,
-				"cost":      holding.Cost,
+				"shares":     holding.Shares,
+				"value":      holding.Value,
+				"cost":       holding.Cost,
 				"cost_price": holding.CostPrice,
 			}
 			if err := tx.Model(&holding).Updates(updates).Error; err != nil {

@@ -57,25 +57,6 @@ func userOwnsPortfolio(db *gorm.DB, userID, portfolioID uuid.UUID) (bool, error)
 
 const apiAccountReadOnlyMsg = "该账户由 API 自动同步管理，不支持手工修改"
 
-func validateAccountOwnership(tx *gorm.DB, userID, accountID uuid.UUID) error {
-	if accountID == uuid.Nil() {
-		return &httpError{status: consts.StatusBadRequest, msg: "账户ID不能为空"}
-	}
-
-	var account models.Account
-	err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&account, "id = ?", accountID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return &httpError{status: consts.StatusBadRequest, msg: "账户不存在"}
-	}
-	if err != nil {
-		return err
-	}
-	if account.UserID != userID {
-		return &httpError{status: consts.StatusForbidden, msg: "无权使用此账户"}
-	}
-	return nil
-}
-
 func loadOwnedAccount(tx *gorm.DB, userID, accountID uuid.UUID) (*models.Account, error) {
 	if accountID == uuid.Nil() {
 		return nil, &httpError{status: consts.StatusBadRequest, msg: "账户ID不能为空"}

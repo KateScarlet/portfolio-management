@@ -78,7 +78,7 @@ func stripFormulaPrefix(s string) string {
 	return s
 }
 
-func parseOptionalDecimal(raw string, fieldName string) (decimal.Decimal, bool, error) {
+func parseOptionalDecimal(raw, fieldName string) (decimal.Decimal, bool, error) {
 	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, ",", ""))
 	if trimmed == "" {
 		return decimal.Zero, false, nil

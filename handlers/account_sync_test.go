@@ -18,18 +18,6 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-func setupAccountSyncTestDeps(t *testing.T) (*scheduler.AccountSyncScheduler, *accountsync.Registry) {
-	t.Helper()
-	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-	if err != nil {
-		t.Fatalf("NewCipher: %v", err)
-	}
-	reg := accountsync.NewRegistry(binance.New())
-	sched := scheduler.NewAccountSyncScheduler(nil, reg, cipher, nil)
-	t.Cleanup(func() { sched.Stop() })
-	return sched, reg
-}
-
 func TestAPIAccount_CreateReadOnlyProtectionAndConvert(t *testing.T) {
 	db := setupTestDB(t)
 	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
