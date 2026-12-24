@@ -156,7 +156,10 @@ export default function Dashboard({
                     key={entry.id}
                     fill={entry.color}
                     fillOpacity={hoveredAsset && hoveredAsset !== entry.id ? 0.35 : 1}
-                    style={{ transition: "fill-opacity 180ms ease", cursor: onSelectAsset ? "pointer" : "default" }}
+                    style={{
+                      transition: "fill-opacity 180ms ease",
+                      cursor: onSelectAsset ? "pointer" : "default",
+                    }}
                     onClick={onSelectAsset ? () => onSelectAsset(entry.id) : undefined}
                   />
                 ))}
@@ -193,7 +196,9 @@ export default function Dashboard({
                 <p className="font-mono text-2xl font-semibold tracking-tight text-[#14161A]">
                   {formatPercent(
                     toDecimal(totalAssets).gt(0)
-                      ? toDecimal(assets[hoveredAsset] || "0").div(totalAssets).toNumber()
+                      ? toDecimal(assets[hoveredAsset] || "0")
+                          .div(totalAssets)
+                          .toNumber()
                       : 0
                   )}
                 </p>
@@ -215,7 +220,9 @@ export default function Dashboard({
                   {isPositive ? "+" : ""}
                   {formatPercent(returnRate)}
                 </p>
-                <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">累计收益</p>
+                <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">
+                  累计收益
+                </p>
               </>
             )}
           </div>

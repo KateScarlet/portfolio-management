@@ -61,7 +61,7 @@ type Config struct {
 	JWTSecret     string `mapstructure:"jwtSecret"`     //nolint:gosec // Config field, not exposed
 	EncryptionKey string `mapstructure:"encryptionKey"` //nolint:gosec // Config field, not exposed
 	CookieSecure  bool   `mapstructure:"cookieSecure"`
-	Database     struct {
+	Database      struct {
 		Type string `mapstructure:"type"`
 		DSN  string `mapstructure:"dsn"`
 	} `mapstructure:"database"`
@@ -99,10 +99,10 @@ func (c *Config) snapshotLocked() configSnapshot {
 		JWTSecret:     c.JWTSecret,
 		EncryptionKey: c.EncryptionKey,
 		CookieSecure:  c.CookieSecure,
-		DatabaseType: c.Database.Type,
-		DatabaseDSN:  c.Database.DSN,
-		OIDC:         c.OIDC,
-		WebAuthn:     c.WebAuthn,
+		DatabaseType:  c.Database.Type,
+		DatabaseDSN:   c.Database.DSN,
+		OIDC:          c.OIDC,
+		WebAuthn:      c.WebAuthn,
 	}
 	if snap.WebAuthn.RPOrigins != nil {
 		snap.WebAuthn.RPOrigins = slices.Clone(snap.WebAuthn.RPOrigins)

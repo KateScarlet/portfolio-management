@@ -179,13 +179,26 @@ export default function AccountView({
     [filter, filterOptions.currencies]
   )
   const filteredHoldings = useMemo(() => {
-    const base = filterAndSortHoldings(holdings || [], effectiveFilter, displayCurrency, exchangeRates)
+    const base = filterAndSortHoldings(
+      holdings || [],
+      effectiveFilter,
+      displayCurrency,
+      exchangeRates
+    )
     if (selectedAccount || managementFilter === "all") return base
     return base.filter((h) => {
       const isAPI = isHoldingAPIManaged(h)
       return managementFilter === "api" ? isAPI : !isAPI
     })
-  }, [holdings, effectiveFilter, displayCurrency, exchangeRates, selectedAccount, managementFilter, isHoldingAPIManaged])
+  }, [
+    holdings,
+    effectiveFilter,
+    displayCurrency,
+    exchangeRates,
+    selectedAccount,
+    managementFilter,
+    isHoldingAPIManaged,
+  ])
   const filteredSummary = useMemo(
     () => summarizeHoldings(filteredHoldings, displayCurrency, exchangeRates),
     [filteredHoldings, displayCurrency, exchangeRates]
@@ -645,11 +658,13 @@ export default function AccountView({
         </div>
         {!selectedAccount && hasAnyAPIAccount && (
           <div className="inline-flex rounded-lg border border-[#DCE0E8] bg-white p-0.5 text-xs">
-            {([
-              ["all", "全部账户"],
-              ["manual", "手工账户"],
-              ["api", "API 账户"],
-            ] as const).map(([value, label]) => (
+            {(
+              [
+                ["all", "全部账户"],
+                ["manual", "手工账户"],
+                ["api", "API 账户"],
+              ] as const
+            ).map(([value, label]) => (
               <button
                 key={value}
                 type="button"

@@ -831,7 +831,10 @@ export default function HoldingsManager({
                               <button
                                 type="button"
                                 onClick={() => openEditCostModal(h)}
-                                className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+                                className={cn(
+                                  ACTION_PILL,
+                                  "hover:bg-indigo-50 hover:text-indigo-700"
+                                )}
                                 title="手工覆盖期初/持仓成本价（后续同步将保留）"
                               >
                                 改成本
@@ -883,7 +886,10 @@ export default function HoldingsManager({
                               <button
                                 type="button"
                                 onClick={() => setDividendHolding(h)}
-                                className={cn(ACTION_PILL, "hover:bg-amber-50 hover:text-amber-700")}
+                                className={cn(
+                                  ACTION_PILL,
+                                  "hover:bg-amber-50 hover:text-amber-700"
+                                )}
                                 title="分红"
                               >
                                 分红
@@ -1010,7 +1016,12 @@ export default function HoldingsManager({
                       )}
                       {hasFiniteNumbers ? (
                         <>
-                          <p className={cn("privacy-sensitive mt-0.5 text-xs font-medium", profitColor)}>
+                          <p
+                            className={cn(
+                              "privacy-sensitive mt-0.5 text-xs font-medium",
+                              profitColor
+                            )}
+                          >
                             {isPositive ? "+" : ""}
                             {formatCurrencyByCode(profit.toString(), currency)}
                           </p>
@@ -1309,7 +1320,9 @@ export default function HoldingsManager({
                 </div>
               )}
             <div className="mt-3">
-              <label className="mb-1 block text-xs font-medium text-[#5A6272]">期初/持仓成本单价</label>
+              <label className="mb-1 block text-xs font-medium text-[#5A6272]">
+                期初/持仓成本单价
+              </label>
               <input
                 type="number"
                 inputMode="decimal"

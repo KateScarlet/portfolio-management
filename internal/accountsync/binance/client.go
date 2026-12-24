@@ -123,7 +123,7 @@ func parseSyncScopes(raw string) syncScopes {
 		return syncScopes{crypto: true, funding: true, usStocks: true}
 	}
 	var out syncScopes
-	for _, part := range strings.Split(s, ",") {
+	for part := range strings.SplitSeq(s, ",") {
 		switch strings.TrimSpace(part) {
 		case "all":
 			return syncScopes{crypto: true, funding: true, usStocks: true}
@@ -544,10 +544,7 @@ func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs int64, creds acc
 	nowMs := c.now().UnixMilli()
 	var startMs int64
 	if sinceMs > 0 {
-		startMs = sinceMs - equityTradeOverlapWindow.Milliseconds()
-		if startMs < 0 {
-			startMs = 0
-		}
+		startMs = max(sinceMs-equityTradeOverlapWindow.Milliseconds(), 0)
 	} else {
 		startMs = nowMs - defaultEquityTradeLookback.Milliseconds()
 	}
@@ -562,10 +559,7 @@ func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs int64, creds acc
 	maxExecMs := sinceMs
 
 	for winStart := startMs; winStart < nowMs; winStart += chunkMs {
-		winEnd := winStart + chunkMs
-		if winEnd > nowMs {
-			winEnd = nowMs
-		}
+		winEnd := min(winStart+chunkMs, nowMs)
 
 		var windowRows []equityTradeRow
 		for page := 1; page <= maxHistoryPagesPerChunk; page++ {
@@ -661,10 +655,7 @@ func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs int64, creds acc
 
 	// Advance cursor to at least the end of the scanned window (nowMs) so subsequent
 	// syncs without new fills do not re-scan months of empty 30-day windows.
-	nextCursorMs := nowMs
-	if maxExecMs > nextCursorMs {
-		nextCursorMs = maxExecMs
-	}
+	nextCursorMs := max(maxExecMs, nowMs)
 	return trades, nextCursorMs, nil
 }
 
@@ -673,7 +664,7 @@ func (c *Client) fetchCorpActionPages(ctx context.Context, path string, cutoffMs
 	var lastTime int64
 	var lastID int64
 
-	for page := 0; page < maxCorpActionPages; page++ {
+	for range maxCorpActionPages {
 		params := url.Values{}
 		params.Set("limit", "100")
 		if lastTime > 0 && lastID > 0 {
@@ -716,15 +707,15 @@ func resolveEquityAssetCode(assetCode string, tokenizedMap map[string]tokenizedA
 	if code == "" {
 		return "", "", "", false
 	}
-	if strings.HasPrefix(code, "EQ_HK_") {
-		hkCode := strings.TrimPrefix(code, "EQ_HK_")
+	if after, ok0 := strings.CutPrefix(code, "EQ_HK_"); ok0 {
+		hkCode := after
 		if hkCode == "" {
 			return "", "", "", false
 		}
 		return marketsource.NormalizeSymbol(hkCode, "HK"), "HK", "HKD", true
 	}
-	if strings.HasPrefix(code, "EQ_") {
-		ticker := strings.TrimPrefix(code, "EQ_")
+	if after, ok0 := strings.CutPrefix(code, "EQ_"); ok0 {
+		ticker := after
 		if ticker == "" {
 			return "", "", "", false
 		}
@@ -754,10 +745,7 @@ func (c *Client) fetchCorpActionEndpointDividends(
 	nowMs := now.UnixMilli()
 	var cutoffMs int64
 	if sinceMs > 0 {
-		cutoffMs = sinceMs - corpActionOverlapWindow.Milliseconds()
-		if cutoffMs < 0 {
-			cutoffMs = 0
-		}
+		cutoffMs = max(sinceMs-corpActionOverlapWindow.Milliseconds(), 0)
 	}
 
 	items, err := c.fetchCorpActionPages(ctx, epPath, cutoffMs, creds)
@@ -805,10 +793,7 @@ func (c *Client) fetchCorpActionEndpointDividends(
 		})
 	}
 
-	nextCursorMs := nowMs
-	if maxModifyMs > nextCursorMs {
-		nextCursorMs = maxModifyMs
-	}
+	nextCursorMs := max(maxModifyMs, nowMs)
 	return dividends, nextCursorMs, nil
 }
 

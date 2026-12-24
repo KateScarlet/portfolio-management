@@ -19,7 +19,13 @@ import {
   X,
 } from "lucide-react"
 import * as api from "../api"
-import { Account, AccountManagementType, AccountProvider, AccountSyncMode, Portfolio } from "../types"
+import {
+  Account,
+  AccountManagementType,
+  AccountProvider,
+  AccountSyncMode,
+  Portfolio,
+} from "../types"
 import { cn } from "../utils"
 import ConfirmDialog from "./ConfirmDialog"
 import { Modal, ModalHeader } from "./ui/Modal"
@@ -188,7 +194,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
         credentials,
       })
       window.open(res.authUrl, "_blank", "noopener,noreferrer")
-      setNotice("已打开授权页面，完成登录后请将浏览器跳转后的完整回调 URL 粘贴到下方输入框并换取 Token")
+      setNotice(
+        "已打开授权页面，完成登录后请将浏览器跳转后的完整回调 URL 粘贴到下方输入框并换取 Token"
+      )
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "生成 OAuth 授权链接失败")
     } finally {
@@ -548,7 +556,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                   value={newName}
                   onChange={(event) => setNewName(event.target.value)}
                   autoFocus
-                  placeholder={newManagementType === "api" ? "例如：Binance 现货" : "例如：股票主账户"}
+                  placeholder={
+                    newManagementType === "api" ? "例如：Binance 现货" : "例如：股票主账户"
+                  }
                   className={INPUT_CLASS}
                 />
               </label>
@@ -584,7 +594,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                       <KeyRound className="h-4 w-4" />
                       外部 API 同步配置
                     </div>
-                    <span className="text-[11px] text-[#767E8F]">凭证将使用 AES-256-GCM 加密存储</span>
+                    <span className="text-[11px] text-[#767E8F]">
+                      凭证将使用 AES-256-GCM 加密存储
+                    </span>
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -628,10 +640,24 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                       </label>
                     )}
 
-                    {(selectedCreateProvider?.credentialFields || [
-                      { key: "apiKey", label: "API Key", required: true, secret: false, placeholder: "输入 API Key" },
-                      { key: "apiSecret", label: "API Secret", required: true, secret: true, placeholder: "输入 API Secret" },
-                    ]).map((field) => (
+                    {(
+                      selectedCreateProvider?.credentialFields || [
+                        {
+                          key: "apiKey",
+                          label: "API Key",
+                          required: true,
+                          secret: false,
+                          placeholder: "输入 API Key",
+                        },
+                        {
+                          key: "apiSecret",
+                          label: "API Secret",
+                          required: true,
+                          secret: true,
+                          placeholder: "输入 API Secret",
+                        },
+                      ]
+                    ).map((field) => (
                       <label key={field.key} className="block sm:col-span-2">
                         <span className={cn(LABEL_CLASS, "mb-1.5")}>
                           {field.label}
@@ -673,7 +699,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                     )}
 
                     <label className="block">
-                      <span className={cn(LABEL_CLASS, "mb-1.5")}>自动同步间隔（分钟，0 为关闭）</span>
+                      <span className={cn(LABEL_CLASS, "mb-1.5")}>
+                        自动同步间隔（分钟，0 为关闭）
+                      </span>
                       <input
                         type="number"
                         min="0"
@@ -736,7 +764,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                   )}
 
                   {selectedCreateProvider?.description && (
-                    <p className="text-[11px] text-[#767E8F]">{selectedCreateProvider.description}</p>
+                    <p className="text-[11px] text-[#767E8F]">
+                      {selectedCreateProvider.description}
+                    </p>
                   )}
 
                   <div className="flex justify-end">
@@ -827,7 +857,9 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                 const isAPI = account.managementType === "api"
                 const isSyncing =
                   pendingAction === `sync:${account.id}` || account.syncConfig?.status === "syncing"
-                const editProviderMeta = providers.find((p) => p.id === account.syncConfig?.provider)
+                const editProviderMeta = providers.find(
+                  (p) => p.id === account.syncConfig?.provider
+                )
 
                 return (
                   <li
@@ -842,10 +874,7 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                     )}
                   >
                     {isEditing ? (
-                      <form
-                        onSubmit={(event) => void handleUpdate(event, account)}
-                        className="p-4"
-                      >
+                      <form onSubmit={(event) => void handleUpdate(event, account)} className="p-4">
                         <div className="mb-4 flex items-center justify-between gap-2">
                           <p className="flex items-center gap-2 text-sm font-semibold text-[#14161A]">
                             <Pencil className="h-4 w-4" /> 编辑账户
@@ -906,7 +935,8 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                             <div className="space-y-3 rounded-xl border border-indigo-200/70 bg-white p-3.5 sm:col-span-2">
                               <div className="flex items-center justify-between text-xs">
                                 <span className="font-semibold text-indigo-700">
-                                  API 同步设置（{editProviderMeta?.displayName || account.syncConfig?.provider}）
+                                  API 同步设置（
+                                  {editProviderMeta?.displayName || account.syncConfig?.provider}）
                                 </span>
                                 {account.syncConfig?.credentialsHint && (
                                   <span className="font-mono text-[11px] text-[#767E8F]">
@@ -937,19 +967,25 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                                     <span className={cn(LABEL_CLASS, "mb-1")}>同步模式</span>
                                     <select
                                       value={editSyncMode}
-                                      onChange={(e) => setEditSyncMode(e.target.value as AccountSyncMode)}
+                                      onChange={(e) =>
+                                        setEditSyncMode(e.target.value as AccountSyncMode)
+                                      }
                                       className={INPUT_CLASS}
                                     >
                                       {editProviderMeta?.supportedSyncModes.map((mode) => (
                                         <option key={mode} value={mode}>
-                                          {mode === "transactions" ? "持仓快照 + 交易/分红流水" : "仅持仓快照"}
+                                          {mode === "transactions"
+                                            ? "持仓快照 + 交易/分红流水"
+                                            : "仅持仓快照"}
                                         </option>
                                       ))}
                                     </select>
                                   </label>
                                 )}
                                 <label className="block">
-                                  <span className={cn(LABEL_CLASS, "mb-1")}>自动同步间隔（分钟）</span>
+                                  <span className={cn(LABEL_CLASS, "mb-1")}>
+                                    自动同步间隔（分钟）
+                                  </span>
                                   <input
                                     type="number"
                                     min="0"
@@ -958,14 +994,30 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                                     className={INPUT_CLASS}
                                   />
                                 </label>
-                                {(editProviderMeta?.credentialFields || [
-                                  { key: "apiKey", label: "API Key", required: false, secret: false, placeholder: "留空保持不变" },
-                                  { key: "apiSecret", label: "API Secret", required: false, secret: true, placeholder: "留空保持不变" },
-                                ]).map((field) => (
+                                {(
+                                  editProviderMeta?.credentialFields || [
+                                    {
+                                      key: "apiKey",
+                                      label: "API Key",
+                                      required: false,
+                                      secret: false,
+                                      placeholder: "留空保持不变",
+                                    },
+                                    {
+                                      key: "apiSecret",
+                                      label: "API Secret",
+                                      required: false,
+                                      secret: true,
+                                      placeholder: "留空保持不变",
+                                    },
+                                  ]
+                                ).map((field) => (
                                   <label key={field.key} className="block sm:col-span-2">
                                     <span className={cn(LABEL_CLASS, "mb-1")}>
                                       更新 {field.label}
-                                      <span className="font-normal text-[#9AA2B1]">（留空保持不变）</span>
+                                      <span className="font-normal text-[#9AA2B1]">
+                                        （留空保持不变）
+                                      </span>
                                     </span>
                                     <input
                                       type={field.secret ? "password" : "text"}
@@ -1149,32 +1201,33 @@ export default function AccountManager({ accounts, portfolios = [], onClose, onR
                           </p>
                           {isAPI && account.syncConfig && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-                                <span
-                                  className={cn(
-                                    "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium",
-                                    account.syncConfig.status === "error"
-                                      ? "bg-red-50 text-red-700"
-                                      : account.syncConfig.status === "partial"
-                                        ? "bg-amber-50 text-amber-700"
-                                        : account.syncConfig.status === "success"
-                                          ? "bg-emerald-50 text-emerald-700"
-                                          : account.syncConfig.status === "syncing"
-                                            ? "bg-blue-50 text-blue-700"
-                                            : "bg-[#F1F3F6] text-[#5A6272]"
-                                  )}
-                                >
-                                  {account.syncConfig.status === "error"
-                                    ? "同步异常"
+                              <span
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium",
+                                  account.syncConfig.status === "error"
+                                    ? "bg-red-50 text-red-700"
                                     : account.syncConfig.status === "partial"
-                                      ? "部分成功"
+                                      ? "bg-amber-50 text-amber-700"
                                       : account.syncConfig.status === "success"
-                                        ? "已同步"
+                                        ? "bg-emerald-50 text-emerald-700"
                                         : account.syncConfig.status === "syncing"
-                                          ? "同步中"
-                                          : "待同步"}
-                                </span>
+                                          ? "bg-blue-50 text-blue-700"
+                                          : "bg-[#F1F3F6] text-[#5A6272]"
+                                )}
+                              >
+                                {account.syncConfig.status === "error"
+                                  ? "同步异常"
+                                  : account.syncConfig.status === "partial"
+                                    ? "部分成功"
+                                    : account.syncConfig.status === "success"
+                                      ? "已同步"
+                                      : account.syncConfig.status === "syncing"
+                                        ? "同步中"
+                                        : "待同步"}
+                              </span>
                               <span className="text-[#767E8F]">
-                                {account.syncConfig.enabled && account.syncConfig.syncIntervalMinutes > 0
+                                {account.syncConfig.enabled &&
+                                account.syncConfig.syncIntervalMinutes > 0
                                   ? `每 ${account.syncConfig.syncIntervalMinutes} 分钟`
                                   : "仅手动同步"}
                               </span>

@@ -154,10 +154,7 @@ export default function PerformanceChart({
               单位净值
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span
-                className="w-3.5 border-t border-dashed border-[#BFC6D2]"
-                aria-hidden="true"
-              />
+              <span className="w-3.5 border-t border-dashed border-[#BFC6D2]" aria-hidden="true" />
               基准 1.0000
             </span>
           </>
@@ -186,137 +183,137 @@ export default function PerformanceChart({
       </div>
       <div className={cn("h-60 w-full sm:h-80", mode === "value" && "privacy-chart-yaxis")}>
         <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={data} margin={chartMargin}>
-          <defs>
-            <linearGradient id={navGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#14161A" stopOpacity={0.14} />
-              <stop offset="100%" stopColor="#14161A" stopOpacity={0.01} />
-            </linearGradient>
-            <linearGradient id={valGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#14161A" stopOpacity={0.12} />
-              <stop offset="100%" stopColor="#14161A" stopOpacity={0.01} />
-            </linearGradient>
-            <linearGradient id={ddGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#DC2626" stopOpacity={0.04} />
-              <stop offset="100%" stopColor="#DC2626" stopOpacity={0.22} />
-            </linearGradient>
-          </defs>
+          <ComposedChart data={data} margin={chartMargin}>
+            <defs>
+              <linearGradient id={navGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#14161A" stopOpacity={0.14} />
+                <stop offset="100%" stopColor="#14161A" stopOpacity={0.01} />
+              </linearGradient>
+              <linearGradient id={valGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#14161A" stopOpacity={0.12} />
+                <stop offset="100%" stopColor="#14161A" stopOpacity={0.01} />
+              </linearGradient>
+              <linearGradient id={ddGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#DC2626" stopOpacity={0.04} />
+                <stop offset="100%" stopColor="#DC2626" stopOpacity={0.22} />
+              </linearGradient>
+            </defs>
 
-          <CartesianGrid strokeDasharray="3 3" stroke="#EEF0F4" vertical={false} />
-          <XAxis
-            dataKey="date"
-            tickFormatter={formatShortDate}
-            tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
-            axisLine={{ stroke: "#E6E9EF" }}
-            tickLine={false}
-            minTickGap={28}
-          />
+            <CartesianGrid strokeDasharray="3 3" stroke="#EEF0F4" vertical={false} />
+            <XAxis
+              dataKey="date"
+              tickFormatter={formatShortDate}
+              tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
+              axisLine={{ stroke: "#E6E9EF" }}
+              tickLine={false}
+              minTickGap={28}
+            />
 
-          {mode === "nav" && (
-            <>
-              <YAxis
-                domain={["auto", "auto"]}
-                tickFormatter={(v: number) => v.toFixed(2)}
-                tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
-                axisLine={false}
-                tickLine={false}
-                width={isSmUp ? 48 : 40}
-              />
-              <ReferenceLine y={1} stroke="#BFC6D2" strokeDasharray="4 4" />
-              <Tooltip
-                allowEscapeViewBox={{ x: false, y: false }}
-                content={
-                  <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
-                }
-              />
-              <Area
-                type="monotone"
-                dataKey="nav"
-                name="单位净值"
-                stroke="#14161A"
-                strokeWidth={2}
-                fill={`url(#${navGradId})`}
-                animationDuration={300}
-                dot={false}
-                activeDot={{ r: 4, fill: "#14161A", stroke: "#fff", strokeWidth: 2 }}
-              />
-            </>
-          )}
+            {mode === "nav" && (
+              <>
+                <YAxis
+                  domain={["auto", "auto"]}
+                  tickFormatter={(v: number) => v.toFixed(2)}
+                  tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={isSmUp ? 48 : 40}
+                />
+                <ReferenceLine y={1} stroke="#BFC6D2" strokeDasharray="4 4" />
+                <Tooltip
+                  allowEscapeViewBox={{ x: false, y: false }}
+                  content={
+                    <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
+                  }
+                />
+                <Area
+                  type="monotone"
+                  dataKey="nav"
+                  name="单位净值"
+                  stroke="#14161A"
+                  strokeWidth={2}
+                  fill={`url(#${navGradId})`}
+                  animationDuration={300}
+                  dot={false}
+                  activeDot={{ r: 4, fill: "#14161A", stroke: "#fff", strokeWidth: 2 }}
+                />
+              </>
+            )}
 
-          {mode === "value" && (
-            <>
-              <YAxis
-                domain={["auto", "auto"]}
-                tickFormatter={(v: number) => formatCompactMoney(v, displayCurrency)}
-                tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
-                axisLine={false}
-                tickLine={false}
-                width={isSmUp ? 64 : 52}
-              />
-              <Tooltip
-                allowEscapeViewBox={{ x: false, y: false }}
-                content={
-                  <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
-                }
-              />
-              <Area
-                type="monotone"
-                dataKey="totalNum"
-                name="总资产"
-                stroke="#14161A"
-                strokeWidth={2}
-                fill={`url(#${valGradId})`}
-                animationDuration={300}
-                dot={false}
-                activeDot={{ r: 4, fill: "#14161A", stroke: "#fff", strokeWidth: 2 }}
-              />
-              <Line
-                type="monotone"
-                dataKey="principalNum"
-                name="净投入"
-                stroke="#868E96"
-                strokeWidth={1.75}
-                strokeDasharray="5 4"
-                animationDuration={300}
-                dot={false}
-                activeDot={{ r: 3.5, fill: "#868E96", stroke: "#fff", strokeWidth: 1.5 }}
-              />
-            </>
-          )}
+            {mode === "value" && (
+              <>
+                <YAxis
+                  domain={["auto", "auto"]}
+                  tickFormatter={(v: number) => formatCompactMoney(v, displayCurrency)}
+                  tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={isSmUp ? 64 : 52}
+                />
+                <Tooltip
+                  allowEscapeViewBox={{ x: false, y: false }}
+                  content={
+                    <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
+                  }
+                />
+                <Area
+                  type="monotone"
+                  dataKey="totalNum"
+                  name="总资产"
+                  stroke="#14161A"
+                  strokeWidth={2}
+                  fill={`url(#${valGradId})`}
+                  animationDuration={300}
+                  dot={false}
+                  activeDot={{ r: 4, fill: "#14161A", stroke: "#fff", strokeWidth: 2 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="principalNum"
+                  name="净投入"
+                  stroke="#868E96"
+                  strokeWidth={1.75}
+                  strokeDasharray="5 4"
+                  animationDuration={300}
+                  dot={false}
+                  activeDot={{ r: 3.5, fill: "#868E96", stroke: "#fff", strokeWidth: 1.5 }}
+                />
+              </>
+            )}
 
-          {mode === "drawdown" && (
-            <>
-              <YAxis
-                domain={[Math.min(-1, ...data.map((d) => d.drawdownPct)) * 1.1, 0]}
-                tickFormatter={(v: number) => `${v.toFixed(1)}%`}
-                tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
-                axisLine={false}
-                tickLine={false}
-                width={isSmUp ? 52 : 44}
-              />
-              <ReferenceLine y={0} stroke="#BFC6D2" />
-              <Tooltip
-                allowEscapeViewBox={{ x: false, y: false }}
-                content={
-                  <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
-                }
-              />
-              <Area
-                type="monotone"
-                dataKey="drawdownPct"
-                name="回撤"
-                baseValue={0}
-                stroke="#DC2626"
-                strokeWidth={1.75}
-                fill={`url(#${ddGradId})`}
-                animationDuration={300}
-                dot={false}
-                activeDot={{ r: 4, fill: "#DC2626", stroke: "#fff", strokeWidth: 2 }}
-              />
-            </>
-          )}
-        </ComposedChart>
-      </ResponsiveContainer>
+            {mode === "drawdown" && (
+              <>
+                <YAxis
+                  domain={[Math.min(-1, ...data.map((d) => d.drawdownPct)) * 1.1, 0]}
+                  tickFormatter={(v: number) => `${v.toFixed(1)}%`}
+                  tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={isSmUp ? 52 : 44}
+                />
+                <ReferenceLine y={0} stroke="#BFC6D2" />
+                <Tooltip
+                  allowEscapeViewBox={{ x: false, y: false }}
+                  content={
+                    <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
+                  }
+                />
+                <Area
+                  type="monotone"
+                  dataKey="drawdownPct"
+                  name="回撤"
+                  baseValue={0}
+                  stroke="#DC2626"
+                  strokeWidth={1.75}
+                  fill={`url(#${ddGradId})`}
+                  animationDuration={300}
+                  dot={false}
+                  activeDot={{ r: 4, fill: "#DC2626", stroke: "#fff", strokeWidth: 2 }}
+                />
+              </>
+            )}
+          </ComposedChart>
+        </ResponsiveContainer>
       </div>
     </div>
   )

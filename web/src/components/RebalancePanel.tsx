@@ -518,7 +518,9 @@ export default function RebalancePanel({
                               </div>
                             </div>
                             <div className="shrink-0 text-right font-mono">
-                              <p className="privacy-sensitive font-medium text-[#14161A]">{nativeText}</p>
+                              <p className="privacy-sensitive font-medium text-[#14161A]">
+                                {nativeText}
+                              </p>
                               {hs.rateMissing ? (
                                 <p className="text-[10px] text-amber-700">缺少汇率</p>
                               ) : hs.estimatedShares ? (

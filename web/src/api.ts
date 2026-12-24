@@ -510,10 +510,13 @@ export async function testProviderCredentials(data: {
   provider: string
   credentials: Record<string, string>
 }): Promise<{ success: boolean; message: string; credentials?: Record<string, string> }> {
-  return request<{ success: boolean; message: string; credentials?: Record<string, string> }>("/api/account-providers/test", {
-    method: "POST",
-    body: JSON.stringify(data),
-  })
+  return request<{ success: boolean; message: string; credentials?: Record<string, string> }>(
+    "/api/account-providers/test",
+    {
+      method: "POST",
+      body: JSON.stringify(data),
+    }
+  )
 }
 
 export async function fetchAccounts(): Promise<Account[]> {
@@ -554,9 +557,7 @@ export async function deleteAccount(id: string): Promise<void> {
   })
 }
 
-export async function testAccountSync(
-  id: string
-): Promise<{ success: boolean; message: string }> {
+export async function testAccountSync(id: string): Promise<{ success: boolean; message: string }> {
   return request<{ success: boolean; message: string }>(`/api/accounts/${id}/sync/test`, {
     method: "POST",
   })
