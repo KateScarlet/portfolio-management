@@ -29,6 +29,7 @@ import {
   TestSourcesResult,
   UserInfo,
 } from "./types"
+import type { PortfolioCardLayoutItem } from "./lib/cardLayout"
 
 const BASE = ""
 
@@ -177,6 +178,27 @@ export async function updateSettings(
     method: "PUT",
     body: JSON.stringify(settings),
   })
+}
+
+export async function fetchCardLayout(): Promise<{
+  layout: PortfolioCardLayoutItem[]
+  customized: boolean
+}> {
+  return request<{ layout: PortfolioCardLayoutItem[]; customized: boolean }>(
+    "/api/settings/card-layout"
+  )
+}
+
+export async function updateCardLayout(
+  layout: PortfolioCardLayoutItem[]
+): Promise<{ layout: PortfolioCardLayoutItem[]; customized: boolean }> {
+  return request<{ layout: PortfolioCardLayoutItem[]; customized: boolean }>(
+    "/api/settings/card-layout",
+    {
+      method: "PUT",
+      body: JSON.stringify({ layout }),
+    }
+  )
 }
 
 export async function fetchAvailableFunds(

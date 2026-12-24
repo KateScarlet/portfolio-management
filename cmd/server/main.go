@@ -153,6 +153,8 @@ func main() {
 	api.GET("/settings/market-sources", handlers.GetMarketSources(router))
 	api.PUT("/settings/market-sources", handlers.UpdateMarketSources(router))
 	api.POST("/settings/market-sources/test", handlers.TestMarketSources(router))
+	api.GET("/settings/card-layout", handlers.GetCardLayout(database))
+	api.PUT("/settings/card-layout", handlers.UpdateCardLayout(database))
 	api.GET("/backup/export", handlers.ExportBackup(database))
 	api.POST("/backup/restore", handlers.RestoreBackup(database, router, priceScheduler))
 

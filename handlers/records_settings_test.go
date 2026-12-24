@@ -1018,3 +1018,93 @@ func TestBatchUpdateSettings_ValidatesAndSchedulesSnapshots(t *testing.T) {
 		t.Fatalf("expected enabled monthly snapshot status with nextRunAt, got %+v", status)
 	}
 }
+
+func TestGetCardLayout_Default(t *testing.T) {
+	db := setupTestDB(t)
+	c := newUserCtx("GET", "/api/settings/card-layout", nil)
+
+	GetCardLayout(db)(context.Background(), c)
+
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+	var resp struct {
+		Layout     []CardLayoutItem `json:"layout"`
+		Customized bool             `json:"customized"`
+	}
+	if err := json.Unmarshal(c.Response.Body(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Customized {
+		t.Fatalf("expected customized=false by default")
+	}
+	if len(resp.Layout) != 5 || resp.Layout[0].ID != "dashboard" || resp.Layout[1].ID != "rebalance" {
+		t.Fatalf("unexpected default layout: %+v", resp.Layout)
+	}
+}
+
+func TestUpdateCardLayout_SaveAndGet(t *testing.T) {
+	db := setupTestDB(t)
+	reqBody := map[string]any{
+		"layout": []CardLayoutItem{
+			{ID: "holdings", Width: "full"},
+			{ID: "dashboard", Width: "compact"},
+			{ID: "performance", Width: "compact"},
+		},
+	}
+	c := newUserCtx("PUT", "/api/settings/card-layout", reqBody)
+	UpdateCardLayout(db)(context.Background(), c)
+
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+
+	var saved models.Setting
+	if err := db.Where(`"key" = ? AND user_id = ? AND portfolio_id = ?`, cardLayoutSettingKey, testUserID, uuid.Nil()).First(&saved).Error; err != nil {
+		t.Fatalf("expected user-level cardLayout setting in DB, got err: %v", err)
+	}
+
+	getCtx := newUserCtx("GET", "/api/settings/card-layout", nil)
+	GetCardLayout(db)(context.Background(), getCtx)
+	if getCtx.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200, got %d: %s", getCtx.Response.StatusCode(), getCtx.Response.Body())
+	}
+	var resp struct {
+		Layout     []CardLayoutItem `json:"layout"`
+		Customized bool             `json:"customized"`
+	}
+	if err := json.Unmarshal(getCtx.Response.Body(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Customized {
+		t.Fatalf("expected customized=true after save")
+	}
+	if len(resp.Layout) != 5 {
+		t.Fatalf("expected missing cards auto-appended to 5 items, got %d", len(resp.Layout))
+	}
+	if resp.Layout[0].ID != "holdings" || resp.Layout[1].ID != "dashboard" || resp.Layout[2].ID != "performance" || resp.Layout[2].Width != "compact" {
+		t.Fatalf("unexpected saved layout: %+v", resp.Layout)
+	}
+}
+
+func TestUpdateCardLayout_Validation(t *testing.T) {
+	db := setupTestDB(t)
+	cases := []struct {
+		name   string
+		layout []CardLayoutItem
+	}{
+		{"empty", []CardLayoutItem{}},
+		{"unknown_id", []CardLayoutItem{{ID: "unknown", Width: "full"}}},
+		{"duplicate_id", []CardLayoutItem{{ID: "dashboard", Width: "compact"}, {ID: "dashboard", Width: "full"}}},
+		{"invalid_width", []CardLayoutItem{{ID: "dashboard", Width: "half"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newUserCtx("PUT", "/api/settings/card-layout", map[string]any{"layout": tc.layout})
+			UpdateCardLayout(db)(context.Background(), c)
+			if c.Response.StatusCode() != 400 {
+				t.Fatalf("expected 400 for %s, got %d: %s", tc.name, c.Response.StatusCode(), c.Response.Body())
+			}
+		})
+	}
+}

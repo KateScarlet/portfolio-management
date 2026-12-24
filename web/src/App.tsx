@@ -1,7 +1,35 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react"
 import Decimal from "decimal.js"
-import { ChartPie, Eye, EyeOff, LoaderCircle, LogOut, RefreshCw } from "lucide-react"
+import {
+  ArrowDown,
+  ArrowUp,
+  ChartPie,
+  Check,
+  Columns2,
+  Eye,
+  EyeOff,
+  GripVertical,
+  LayoutGrid,
+  LoaderCircle,
+  LogOut,
+  Maximize2,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react"
 import { BTN_ICON } from "./components/ui/styles"
+import {
+  DEFAULT_PORTFOLIO_CARD_LAYOUT,
+  PORTFOLIO_CARD_META,
+  PortfolioCardId,
+  PortfolioCardLayoutItem,
+  getCardColSpanClass,
+  loadCardLayout,
+  moveCardByOffset,
+  normalizeCardLayout,
+  reorderCardLayout,
+  saveCardLayout,
+  toggleCardWidth,
+} from "./lib/cardLayout"
 import { usePortfolio } from "./usePortfolio"
 import { useExchangeRates } from "./useExchangeRates"
 import { useSSE } from "./hooks/useSSE"
@@ -114,10 +142,61 @@ export default function App() {
   const [showPortfolioManager, setShowPortfolioManager] = useState(false)
   const [viewMode, setViewMode] = useState<"portfolio" | "account">(() => getStoredViewMode())
   const [privacyMode, setPrivacyMode] = useState<boolean>(() => getStoredPrivacyMode())
+  const [cardLayout, setCardLayout] = useState<PortfolioCardLayoutItem[]>(() => loadCardLayout())
+  const [editingLayout, setEditingLayout] = useState(false)
+  const [layoutSaving, setLayoutSaving] = useState(false)
+  const [layoutSaveError, setLayoutSaveError] = useState("")
+  const [draggingCardId, setDraggingCardId] = useState<PortfolioCardId | null>(null)
+  const [dragOverCardId, setDragOverCardId] = useState<PortfolioCardId | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [currentAccount, setCurrentAccount] = useState<Account | null>(null)
   const [showAccountManager, setShowAccountManager] = useState(false)
   const accountsLoadedRef = useRef(false)
+  const cardLayoutRef = useRef<PortfolioCardLayoutItem[]>(cardLayout)
+  const layoutSaveSeqRef = useRef(0)
+
+  useEffect(() => {
+    cardLayoutRef.current = cardLayout
+  }, [cardLayout])
+
+  useEffect(() => {
+    if (viewMode !== "portfolio") {
+      setEditingLayout(false)
+    }
+  }, [viewMode])
+
+  const updateCardLayout = useCallback(
+    (updater: (prev: PortfolioCardLayoutItem[]) => PortfolioCardLayoutItem[]) => {
+      const next = updater(cardLayoutRef.current)
+      cardLayoutRef.current = next
+      setCardLayout(next)
+      saveCardLayout(next, user?.id)
+      if (!user?.id) return
+      const seq = ++layoutSaveSeqRef.current
+      setLayoutSaving(true)
+      setLayoutSaveError("")
+      api
+        .updateCardLayout(next)
+        .then((res) => {
+          if (layoutSaveSeqRef.current !== seq) return
+          const normalized = normalizeCardLayout(res.layout)
+          cardLayoutRef.current = normalized
+          setCardLayout(normalized)
+          saveCardLayout(normalized, user.id)
+        })
+        .catch((err) => {
+          if (layoutSaveSeqRef.current !== seq) return
+          console.error("Failed to save card layout", err)
+          setLayoutSaveError(err instanceof Error ? err.message : "布局保存失败")
+        })
+        .finally(() => {
+          if (layoutSaveSeqRef.current === seq) {
+            setLayoutSaving(false)
+          }
+        })
+    },
+    [user?.id]
+  )
 
   useLayoutEffect(() => {
     document.documentElement.dataset.privacy = privacyMode ? "masked" : "visible"
@@ -517,6 +596,30 @@ export default function App() {
   }, [user, applyAccounts])
 
   useEffect(() => {
+    if (!user?.id) return
+    let cancelled = false
+    const cached = loadCardLayout(user.id)
+    cardLayoutRef.current = cached
+    setCardLayout(cached)
+    setLayoutSaveError("")
+    api
+      .fetchCardLayout()
+      .then((res) => {
+        if (cancelled) return
+        const normalized = normalizeCardLayout(res.layout)
+        cardLayoutRef.current = normalized
+        setCardLayout(normalized)
+        saveCardLayout(normalized, user.id)
+      })
+      .catch((e) => {
+        console.error("Failed to load card layout", e)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [user?.id, settingsReloadNonce])
+
+  useEffect(() => {
     if (!currentPortfolio) return
     let cancelled = false
     api
@@ -855,6 +958,18 @@ export default function App() {
               >
                 <ChartPie className="h-4 w-4" />
               </button>
+              {viewMode === "portfolio" && (
+                <button
+                  type="button"
+                  onClick={() => setEditingLayout((prev) => !prev)}
+                  aria-pressed={editingLayout}
+                  className={`${BTN_ICON} ${editingLayout ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : ""}`}
+                  title={editingLayout ? "完成卡片布局调整" : "自定义卡片位置与宽度"}
+                  aria-label={editingLayout ? "完成卡片布局调整" : "自定义卡片位置与宽度"}
+                >
+                  <LayoutGrid className="h-4 w-4" />
+                </button>
+              )}
               <SettingsPanel
                 settings={settings}
                 onSave={handleSaveSettings}
@@ -967,104 +1082,266 @@ export default function App() {
         ) : (
           <div
             key="portfolio"
-            className="view-content-enter view-content-enter-from-left flex flex-col gap-4 sm:gap-7"
+            className="view-content-enter view-content-enter-from-left flex flex-col gap-4 sm:gap-6"
           >
-            <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12 lg:gap-8">
-              <div className="flex h-full flex-col gap-4 sm:gap-6 lg:col-span-5">
-                <Dashboard
-                  assets={assets}
-                  total={total.toString()}
-                  totalAssets={totalAssets}
-                  principal={principal.toString()}
-                  totalFees={totalFees.toString()}
-                  colorScheme={settings.colorScheme}
-                  availableFunds={availableFunds}
-                  exchangeRates={exchangeRates}
-                  portfolios={portfolios}
-                  currentPortfolioId={currentPortfolio.id}
-                  onRefreshFunds={handleRefreshAvailableFunds}
-                  displayCurrency={settings.displayCurrency}
-                  activeAssetFilter={holdingsAssetFilter}
-                  onSelectAsset={(assetId) => {
-                    setHoldingsAssetFilter((prev) => (prev === assetId ? "all" : assetId))
-                    holdingsSectionRef.current?.scrollIntoView({
-                      behavior: "smooth",
-                      block: "start",
-                    })
-                  }}
-                />
+            {editingLayout && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-4 py-2.5 text-xs text-indigo-900">
+                <div className="flex flex-wrap items-center gap-2 font-medium">
+                  <LayoutGrid className="h-4 w-4 text-indigo-600" />
+                  <span>拖拽卡片或使用上下/宽窄按钮自定义位置，修改会自动保存到账户配置</span>
+                  {layoutSaving && (
+                    <span className="inline-flex items-center gap-1 text-indigo-600">
+                      <LoaderCircle className="h-3 w-3 animate-spin" />
+                      保存中...
+                    </span>
+                  )}
+                  {layoutSaveError && (
+                    <span className="text-rose-600">保存失败：{layoutSaveError}</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateCardLayout(() =>
+                        DEFAULT_PORTFOLIO_CARD_LAYOUT.map((item) => ({ ...item }))
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100/70"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    恢复默认
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingLayout(false)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-indigo-700"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    完成
+                  </button>
+                </div>
               </div>
-              <div className="flex h-full flex-col gap-4 sm:gap-6 lg:col-span-7">
-                <RebalancePanel
-                  assets={assets}
-                  total={total.toString()}
-                  driftThreshold={settings.driftThreshold}
-                  colorScheme={settings.colorScheme}
-                  targetPcts={{
-                    stocks: settings.targetStocks,
-                    bonds: settings.targetBonds,
-                    cash: settings.targetCash,
-                    commodities: settings.targetCommodities,
-                  }}
-                  displayCurrency={settings.displayCurrency}
-                  holdings={holdings}
-                  availableFundsTotal={totalFundsDisplay.toString()}
-                  exchangeRates={exchangeRates}
-                  onInspectAsset={(assetId) => {
-                    setHoldingsAssetFilter(assetId)
-                    holdingsSectionRef.current?.scrollIntoView({
-                      behavior: "smooth",
-                      block: "start",
-                    })
-                  }}
-                />
-              </div>
-            </div>
+            )}
 
-            <div className="flex flex-col gap-4 sm:gap-6">
-              <PerformancePanel
-                portfolioId={currentPortfolio.id}
-                displayCurrency={settings.displayCurrency}
-                colorScheme={settings.colorScheme}
-                onSaveRecord={saveRecord}
-                refreshToken={`${history.length}:${history[0]?.id ?? ""}:${total.toString()}:${principal.toString()}`}
-                autoSnapshotLabel={
-                  settings.snapshotFrequency === "off"
-                    ? undefined
-                    : settings.snapshotFrequency === "daily"
-                      ? `每日 ${settings.snapshotTime}`
-                      : settings.snapshotFrequency === "weekly"
-                        ? `每周${["日", "一", "二", "三", "四", "五", "六"][settings.snapshotWeekday] ?? "五"} ${settings.snapshotTime}`
-                        : `每月${settings.snapshotDayOfMonth >= 31 ? "月末" : `${settings.snapshotDayOfMonth}日`} ${settings.snapshotTime}`
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12 lg:gap-7">
+              {cardLayout.map((item, idx) => {
+                const spanClass = getCardColSpanClass(cardLayout, idx)
+                const isDragging = draggingCardId === item.id
+                const isDragOver = dragOverCardId === item.id && draggingCardId !== item.id
+
+                const renderCardContent = () => {
+                  switch (item.id) {
+                    case "dashboard":
+                      return (
+                        <Dashboard
+                          assets={assets}
+                          total={total.toString()}
+                          totalAssets={totalAssets}
+                          principal={principal.toString()}
+                          totalFees={totalFees.toString()}
+                          colorScheme={settings.colorScheme}
+                          availableFunds={availableFunds}
+                          exchangeRates={exchangeRates}
+                          portfolios={portfolios}
+                          currentPortfolioId={currentPortfolio.id}
+                          onRefreshFunds={handleRefreshAvailableFunds}
+                          displayCurrency={settings.displayCurrency}
+                          activeAssetFilter={holdingsAssetFilter}
+                          onSelectAsset={(assetId) => {
+                            setHoldingsAssetFilter((prev) => (prev === assetId ? "all" : assetId))
+                            holdingsSectionRef.current?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            })
+                          }}
+                        />
+                      )
+                    case "rebalance":
+                      return (
+                        <RebalancePanel
+                          assets={assets}
+                          total={total.toString()}
+                          driftThreshold={settings.driftThreshold}
+                          colorScheme={settings.colorScheme}
+                          targetPcts={{
+                            stocks: settings.targetStocks,
+                            bonds: settings.targetBonds,
+                            cash: settings.targetCash,
+                            commodities: settings.targetCommodities,
+                          }}
+                          displayCurrency={settings.displayCurrency}
+                          holdings={holdings}
+                          availableFundsTotal={totalFundsDisplay.toString()}
+                          exchangeRates={exchangeRates}
+                          onInspectAsset={(assetId) => {
+                            setHoldingsAssetFilter(assetId)
+                            holdingsSectionRef.current?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            })
+                          }}
+                        />
+                      )
+                    case "performance":
+                      return (
+                        <PerformancePanel
+                          portfolioId={currentPortfolio.id}
+                          displayCurrency={settings.displayCurrency}
+                          colorScheme={settings.colorScheme}
+                          onSaveRecord={saveRecord}
+                          refreshToken={`${history.length}:${history[0]?.id ?? ""}:${total.toString()}:${principal.toString()}`}
+                          autoSnapshotLabel={
+                            settings.snapshotFrequency === "off"
+                              ? undefined
+                              : settings.snapshotFrequency === "daily"
+                                ? `每日 ${settings.snapshotTime}`
+                                : settings.snapshotFrequency === "weekly"
+                                  ? `每周${["日", "一", "二", "三", "四", "五", "六"][settings.snapshotWeekday] ?? "五"} ${settings.snapshotTime}`
+                                  : `每月${settings.snapshotDayOfMonth >= 31 ? "月末" : `${settings.snapshotDayOfMonth}日`} ${settings.snapshotTime}`
+                          }
+                        />
+                      )
+                    case "holdings":
+                      return (
+                        <div ref={holdingsSectionRef} className="scroll-mt-28 lg:scroll-mt-20">
+                          <HoldingsManager
+                            portfolioId={currentPortfolio.id}
+                            holdings={holdings}
+                            setHoldings={setHoldings}
+                            total={total.toString()}
+                            onAddHolding={handleAddHolding}
+                            onUpdateHolding={updateHolding}
+                            onRemoveHolding={handleRemoveHolding}
+                            onSaveRecord={saveRecord}
+                            colorScheme={settings.colorScheme}
+                            displayCurrency={settings.displayCurrency}
+                            onRefreshAvailableFunds={handleRefreshAvailableFunds}
+                            onSyncComplete={handleSyncComplete}
+                            accounts={accounts}
+                            portfolios={portfolios}
+                            exchangeRates={exchangeRates}
+                            assetFilter={holdingsAssetFilter}
+                            onAssetFilterChange={setHoldingsAssetFilter}
+                          />
+                        </div>
+                      )
+                    case "history":
+                      return (
+                        <HistoryPanel
+                          history={history}
+                          onDeleteRecord={deleteRecord}
+                          colorScheme={settings.colorScheme}
+                          displayCurrency={settings.displayCurrency}
+                        />
+                      )
+                  }
                 }
-              />
-              <div ref={holdingsSectionRef} className="scroll-mt-28 lg:scroll-mt-20">
-                <HoldingsManager
-                  portfolioId={currentPortfolio.id}
-                  holdings={holdings}
-                  setHoldings={setHoldings}
-                  total={total.toString()}
-                  onAddHolding={handleAddHolding}
-                  onUpdateHolding={updateHolding}
-                  onRemoveHolding={handleRemoveHolding}
-                  onSaveRecord={saveRecord}
-                  colorScheme={settings.colorScheme}
-                  displayCurrency={settings.displayCurrency}
-                  onRefreshAvailableFunds={handleRefreshAvailableFunds}
-                  onSyncComplete={handleSyncComplete}
-                  accounts={accounts}
-                  portfolios={portfolios}
-                  exchangeRates={exchangeRates}
-                  assetFilter={holdingsAssetFilter}
-                  onAssetFilterChange={setHoldingsAssetFilter}
-                />
-              </div>
-              <HistoryPanel
-                history={history}
-                onDeleteRecord={deleteRecord}
-                colorScheme={settings.colorScheme}
-                displayCurrency={settings.displayCurrency}
-              />
+
+                return (
+                  <div
+                    key={item.id}
+                    draggable={editingLayout}
+                    onDragStart={(e) => {
+                      if (!editingLayout) return
+                      setDraggingCardId(item.id)
+                      e.dataTransfer.effectAllowed = "move"
+                      e.dataTransfer.setData("text/plain", item.id)
+                    }}
+                    onDragOver={(e) => {
+                      if (!editingLayout || !draggingCardId) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = "move"
+                      if (dragOverCardId !== item.id) {
+                        setDragOverCardId(item.id)
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverCardId === item.id) {
+                        setDragOverCardId(null)
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!editingLayout) return
+                      e.preventDefault()
+                      const sourceId = (draggingCardId ||
+                        e.dataTransfer.getData("text/plain")) as PortfolioCardId
+                      if (sourceId && sourceId !== item.id) {
+                        updateCardLayout((prev) => reorderCardLayout(prev, sourceId, item.id))
+                      }
+                      setDraggingCardId(null)
+                      setDragOverCardId(null)
+                    }}
+                    onDragEnd={() => {
+                      setDraggingCardId(null)
+                      setDragOverCardId(null)
+                    }}
+                    className={`flex h-full flex-col transition-all ${spanClass} ${
+                      editingLayout
+                        ? "rounded-2xl border-2 border-dashed border-indigo-200/90 bg-indigo-50/20 p-2"
+                        : ""
+                    } ${isDragging ? "opacity-50" : ""} ${
+                      isDragOver ? "border-indigo-500 bg-indigo-50/60 ring-2 ring-indigo-300/60" : ""
+                    }`}
+                  >
+                    {editingLayout && (
+                      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-white/95 px-3 py-1.5 text-xs shadow-xs ring-1 ring-[#E6E9EF]">
+                        <div className="flex cursor-grab items-center gap-1.5 font-medium text-[#14161A] active:cursor-grabbing">
+                          <GripVertical className="h-3.5 w-3.5 text-indigo-500" />
+                          <span>{PORTFOLIO_CARD_META[item.id].label}</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCardLayout((prev) => moveCardByOffset(prev, item.id, -1))
+                            }
+                            disabled={idx === 0}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#5A6272] hover:bg-[#F1F3F6] hover:text-[#14161A] disabled:opacity-30"
+                            title="向前移动"
+                            aria-label={`向前移动${PORTFOLIO_CARD_META[item.id].label}`}
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCardLayout((prev) => moveCardByOffset(prev, item.id, 1))
+                            }
+                            disabled={idx === cardLayout.length - 1}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#5A6272] hover:bg-[#F1F3F6] hover:text-[#14161A] disabled:opacity-30"
+                            title="向后移动"
+                            aria-label={`向后移动${PORTFOLIO_CARD_META[item.id].label}`}
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCardLayout((prev) => toggleCardWidth(prev, item.id))
+                            }
+                            className="hidden h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[#5A6272] hover:bg-[#F1F3F6] hover:text-[#14161A] lg:inline-flex"
+                            title={item.width === "full" ? "切换为半宽" : "切换为整行"}
+                          >
+                            {item.width === "full" ? (
+                              <>
+                                <Columns2 className="h-3 w-3" />
+                                半宽
+                              </>
+                            ) : (
+                              <>
+                                <Maximize2 className="h-3 w-3" />
+                                整行
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex h-full flex-col">{renderCardContent()}</div>
+                  </div>
+                )
+              })}
             </div>
           </div>
         )}

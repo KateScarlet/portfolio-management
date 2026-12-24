@@ -109,6 +109,149 @@ func upsertSetting(db *gorm.DB, ctx context.Context, key, value string, userID, 
 	return err
 }
 
+const cardLayoutSettingKey = "cardLayout"
+
+type CardLayoutItem struct {
+	ID    string `json:"id"`
+	Width string `json:"width"`
+}
+
+var defaultCardLayout = []CardLayoutItem{
+	{ID: "dashboard", Width: "compact"},
+	{ID: "rebalance", Width: "compact"},
+	{ID: "performance", Width: "full"},
+	{ID: "holdings", Width: "full"},
+	{ID: "history", Width: "full"},
+}
+
+var validCardLayoutIDs = map[string]bool{
+	"dashboard":   true,
+	"rebalance":   true,
+	"performance": true,
+	"holdings":    true,
+	"history":     true,
+}
+
+func defaultCardLayoutCopy() []CardLayoutItem {
+	out := make([]CardLayoutItem, len(defaultCardLayout))
+	copy(out, defaultCardLayout)
+	return out
+}
+
+func normalizeCardLayout(items []CardLayoutItem) ([]CardLayoutItem, error) {
+	if len(items) == 0 {
+		return nil, errors.New("layout 不能为空")
+	}
+	seen := make(map[string]bool, len(items))
+	result := make([]CardLayoutItem, 0, len(defaultCardLayout))
+	for _, item := range items {
+		if !validCardLayoutIDs[item.ID] {
+			return nil, errors.New("不支持的卡片 ID: " + item.ID)
+		}
+		if seen[item.ID] {
+			return nil, errors.New("重复的卡片 ID: " + item.ID)
+		}
+		if item.Width != "compact" && item.Width != "full" {
+			return nil, errors.New("不支持的卡片宽度: " + item.Width)
+		}
+		seen[item.ID] = true
+		result = append(result, item)
+	}
+	for _, def := range defaultCardLayout {
+		if !seen[def.ID] {
+			result = append(result, def)
+		}
+	}
+	return result, nil
+}
+
+func GetCardLayout(db *gorm.DB) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		user := middleware.GetUser(c)
+		if user == nil {
+			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
+			return
+		}
+
+		setting, err := gorm.G[models.Setting](db).
+			Where("key = ? AND user_id = ? AND portfolio_id = ?", cardLayoutSettingKey, user.UserID, uuid.Nil()).
+			First(ctx)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(consts.StatusOK, map[string]any{
+				"layout":     defaultCardLayoutCopy(),
+				"customized": false,
+			})
+			return
+		}
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
+
+		var raw []CardLayoutItem
+		if err := json.Unmarshal([]byte(setting.Value), &raw); err != nil {
+			c.JSON(consts.StatusOK, map[string]any{
+				"layout":     defaultCardLayoutCopy(),
+				"customized": false,
+			})
+			return
+		}
+		normalized, err := normalizeCardLayout(raw)
+		if err != nil {
+			c.JSON(consts.StatusOK, map[string]any{
+				"layout":     defaultCardLayoutCopy(),
+				"customized": false,
+			})
+			return
+		}
+
+		c.JSON(consts.StatusOK, map[string]any{
+			"layout":     normalized,
+			"customized": true,
+		})
+	}
+}
+
+func UpdateCardLayout(db *gorm.DB) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		user := middleware.GetUser(c)
+		if user == nil {
+			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "未登录"})
+			return
+		}
+
+		var body struct {
+			Layout []CardLayoutItem `json:"layout"`
+		}
+		if err := c.BindAndValidate(&body); err != nil {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		normalized, err := normalizeCardLayout(body.Layout)
+		if err != nil {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		data, err := json.Marshal(normalized)
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
+
+		if err := upsertSetting(db, ctx, cardLayoutSettingKey, string(data), user.UserID, uuid.Nil()); err != nil {
+			writeInternalError(c, err)
+			return
+		}
+
+		c.JSON(consts.StatusOK, map[string]any{
+			"layout":     normalized,
+			"customized": true,
+		})
+	}
+}
+
 func GetAvailableFunds(db *gorm.DB) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		user, portfolioID, ok := requirePortfolioAccess(db, c)
