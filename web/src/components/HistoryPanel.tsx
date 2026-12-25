@@ -93,7 +93,7 @@ export default function HistoryPanel({
                 const recordCurrency = record.currency || displayCurrency
                 const principal = record.principal
                 const profit = toDecimal(record.total).minus(principal)
-                const returnRate = toDecimal(principal).isPositive()
+                const returnRate = toDecimal(principal).gt(0)
                   ? profit.div(principal).toNumber()
                   : 0
                 const isPositive = !profit.isNegative()
@@ -122,12 +122,12 @@ export default function HistoryPanel({
                         {formatCurrencyByCode(record.total, recordCurrency)}
                       </td>
                       <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-sm text-[#4B5262]">
-                        {toDecimal(principal).isPositive()
+                        {toDecimal(principal).gt(0)
                           ? formatCurrencyByCode(principal, recordCurrency)
                           : "-"}
                       </td>
                       <td className="px-6 py-3.5 text-right font-mono text-sm">
-                        {toDecimal(principal).isPositive() ? (
+                        {toDecimal(principal).gt(0) ? (
                           <div className={getProfitColor(isPositive, colorScheme)}>
                             <p className="privacy-sensitive font-medium">
                               {isPositive ? "+" : ""}
@@ -236,7 +236,7 @@ export default function HistoryPanel({
             const recordCurrency = record.currency || displayCurrency
             const principal = record.principal
             const profit = toDecimal(record.total).minus(principal)
-            const returnRate = toDecimal(principal).isPositive()
+            const returnRate = toDecimal(principal).gt(0)
               ? profit.div(principal).toNumber()
               : 0
             const isPositive = !profit.isNegative()
@@ -285,13 +285,13 @@ export default function HistoryPanel({
                     <p className="mt-0.5 text-[11px] text-[#767E8F]">
                       净投入{" "}
                       <span className="privacy-sensitive font-mono">
-                        {toDecimal(principal).isPositive()
+                        {toDecimal(principal).gt(0)
                           ? formatCurrencyByCode(principal, recordCurrency)
                           : "-"}
                       </span>
                     </p>
                   </div>
-                  {toDecimal(principal).isPositive() ? (
+                  {toDecimal(principal).gt(0) ? (
                     <div
                       className={cn(
                         "shrink-0 text-right font-mono text-xs",

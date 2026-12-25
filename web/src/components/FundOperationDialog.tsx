@@ -114,7 +114,7 @@ export default function FundOperationDialog({
   const rateValue = parseDecimalInput(exchangeRate)
   const hasInsufficientBalance = Boolean(
     usesAvailableCurrencies &&
-    amountValue?.isPositive() &&
+    amountValue?.gt(0) &&
     availableBalance &&
     amountValue.gt(availableBalance)
   )
@@ -139,7 +139,7 @@ export default function FundOperationDialog({
     const parsedAmount = parseDecimalInput(nextAmount)
     const parsedRate = parseDecimalInput(nextRate)
     setToAmount(
-      parsedAmount?.isPositive() && parsedRate?.isPositive()
+      parsedAmount?.gt(0) && parsedRate?.gt(0)
         ? parsedAmount.times(parsedRate).toString()
         : ""
     )
@@ -186,7 +186,7 @@ export default function FundOperationDialog({
     setFormError("")
     const parsedAmount = parseDecimalInput(amount)
     const parsedTargetAmount = parseDecimalInput(value)
-    if (parsedAmount?.isPositive() && parsedTargetAmount?.isPositive()) {
+    if (parsedAmount?.gt(0) && parsedTargetAmount?.gt(0)) {
       setExchangeRate(parsedTargetAmount.div(parsedAmount).toString())
     }
   }
@@ -222,7 +222,7 @@ export default function FundOperationDialog({
     setToAmount(amount)
     setFormError("")
     const rate = parseDecimalInput(exchangeRate)
-    setExchangeRate(rate?.isPositive() ? toDecimal(1).div(rate).toString() : "")
+    setExchangeRate(rate?.gt(0) ? toDecimal(1).div(rate).toString() : "")
   }
 
   const setAmountByRatio = (ratio: number) => {
@@ -235,7 +235,7 @@ export default function FundOperationDialog({
     event.preventDefault()
     setFormError("")
 
-    if (!amountValue?.isPositive()) {
+    if (!amountValue?.gt(0)) {
       setFormError("请输入大于 0 的金额")
       return
     }
@@ -247,7 +247,7 @@ export default function FundOperationDialog({
       setFormError("请选择目标组合")
       return
     }
-    if (type === "convert" && (!toAmountValue?.isPositive() || !rateValue?.isPositive())) {
+    if (type === "convert" && (!toAmountValue?.gt(0) || !rateValue?.gt(0))) {
       setFormError("请填写有效的目标金额和汇率")
       return
     }
@@ -555,7 +555,7 @@ export default function FundOperationDialog({
             </div>
           )}
 
-          {amountValue?.isPositive() && !hasInsufficientBalance && (
+          {amountValue?.gt(0) && !hasInsufficientBalance && (
             <div className="flex items-start gap-2.5 rounded-xl border border-[#E6E9EF] bg-[#FAFBFD] px-3.5 py-3">
               <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
               <div className="min-w-0 text-xs leading-5 text-[#5A6272]">
@@ -563,7 +563,7 @@ export default function FundOperationDialog({
                   <>
                     将 {formatCurrencyByCode(amount, currency)} 兑换为约{" "}
                     <strong className="font-mono font-semibold text-[#14161A]">
-                      {toAmountValue?.isPositive()
+                      {toAmountValue?.gt(0)
                         ? formatCurrencyByCode(toAmount, toCurrency)
                         : `— ${toCurrency}`}
                     </strong>

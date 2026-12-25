@@ -37,14 +37,14 @@ function getPerformance(total: string, principal: string) {
   const totalD = toDecimal(total)
   const principalD = toDecimal(principal)
   const profit = totalD.minus(principalD)
-  if (!principalD.isPositive()) return { profit, rate: null }
+  if (!principalD.gt(0)) return { profit, rate: null }
   const rate = profit.div(principalD).times(100).toNumber()
   return { profit, rate: Number.isFinite(rate) ? rate : null }
 }
 
 function getPercent(value: string, total: string) {
   const totalD = toDecimal(total)
-  if (!totalD.isPositive()) return 0
+  if (!totalD.gt(0)) return 0
   const percent = toDecimal(value).div(totalD).times(100).toNumber()
   return Number.isFinite(percent) ? Math.max(0, percent) : 0
 }

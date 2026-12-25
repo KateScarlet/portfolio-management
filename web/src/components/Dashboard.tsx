@@ -125,7 +125,7 @@ export default function Dashboard({
   const totalD = toDecimal(total)
   const principalD = toDecimal(principal)
   const profit = totalD.minus(principalD)
-  const returnRate = principalD.isPositive() ? profit.div(principalD).toNumber() : 0
+  const returnRate = principalD.gt(0) ? profit.div(principalD).toNumber() : 0
   const isPositive = profit.gte(0)
 
   const totalFunds = availableFunds.reduce((sum, f) => {

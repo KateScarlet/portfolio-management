@@ -282,7 +282,7 @@ export default function HoldingsTable({
                           <p>{formatPrice(h.price, metrics.currency)}</p>
                           <p className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</p>
                         </div>
-                      ) : toDecimal(h.shares).isPositive() ? (
+                      ) : toDecimal(h.shares).gt(0) ? (
                         <div>
                           <p>
                             {formatPrice(
@@ -324,7 +324,7 @@ export default function HoldingsTable({
                             {metrics.isPositive ? "+" : ""}
                             {formatCurrencyByCode(metrics.profit.toString(), metrics.currency)}
                           </p>
-                          {metrics.cost.isPositive() ? (
+                          {metrics.cost.gt(0) ? (
                             <p className={cn("text-[11px]", metrics.profitColor)}>
                               {metrics.isPositive ? "+" : ""}
                               {formatPercent(metrics.profit.div(metrics.cost).toNumber())}

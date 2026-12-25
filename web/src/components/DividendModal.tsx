@@ -42,7 +42,7 @@ export default function DividendModal({
   const [type, setType] = useState<"cash" | "reinvest">(dividend?.type ?? "cash")
   const [paymentDate, setPaymentDate] = useState(() => toLocalDateInputValue(dividend?.paymentDate))
   const [reinvestmentPrice, setReinvestmentPrice] = useState(
-    dividend?.reinvestmentPrice && new Decimal(dividend.reinvestmentPrice).isPositive()
+    dividend?.reinvestmentPrice && new Decimal(dividend.reinvestmentPrice).gt(0)
       ? dividend.reinvestmentPrice
       : holding.price || ""
   )
@@ -61,7 +61,7 @@ export default function DividendModal({
     const gross = parseDecimal(grossAmount)
     const tax = parseDecimal(taxAmount || "0")
     const price = parseDecimal(reinvestmentPrice)
-    if (!gross?.isPositive()) {
+    if (!gross?.gt(0)) {
       showToast("请输入大于 0 的分红总额", "error")
       return
     }
@@ -73,7 +73,7 @@ export default function DividendModal({
       showToast("请选择支付日期", "error")
       return
     }
-    if (type === "reinvest" && !price?.isPositive()) {
+    if (type === "reinvest" && !price?.gt(0)) {
       showToast("请输入大于 0 的再投资价格", "error")
       return
     }
@@ -226,13 +226,13 @@ export default function DividendModal({
             className={cn(INPUT_CLASS, "font-normal")}
           />
         </label>
-        {netAmount?.isPositive() && (
+        {netAmount?.gt(0) && (
           <div className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD] px-3.5 py-3 text-sm">
             <span className="text-[#767E8F]">净分红：</span>
             <span className="font-mono font-semibold text-[#14161A]">
               {netAmount.toString()} {holding.currency || "CNY"}
             </span>
-            {type === "reinvest" && parseDecimal(reinvestmentPrice)?.isPositive() && (
+            {type === "reinvest" && parseDecimal(reinvestmentPrice)?.gt(0) && (
               <div className="mt-1 text-xs text-[#767E8F]">
                 预计新增{" "}
                 <span className="font-mono">{netAmount.div(reinvestmentPrice).toString()}</span> 份

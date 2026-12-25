@@ -35,10 +35,10 @@ export function computeHoldingDisplay(
   const cost = toDecimal(h.cost)
   const hasFiniteNumbers = Number.isFinite(value.toNumber()) && Number.isFinite(cost.toNumber())
   const profit = value.minus(cost)
-  const isPositive = profit.isPositive()
+  const isPositive = profit.gt(0)
   const profitColor = profit.isZero() ? "text-[#767E8F]" : getProfitColor(isPositive, colorScheme)
   const hasCost = Boolean(h.cost && !cost.isZero())
-  const hasDividends = toDecimal(h.totalDividends || "0").isPositive()
+  const hasDividends = toDecimal(h.totalDividends || "0").gt(0)
   const hasActivity =
     (h.lots && h.lots.length > 0) || !value.isZero() || !cost.isZero() || hasDividends
 

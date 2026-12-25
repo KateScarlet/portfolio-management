@@ -135,7 +135,7 @@ export function HoldingExpandedDetailContent({
                     <span className="privacy-sensitive font-medium text-amber-700 sm:w-24 sm:text-right">
                       +{formatCurrencyByCode(div.netAmount, div.currency || "CNY")}
                     </span>
-                    {div.type === "reinvest" && toDecimal(div.reinvestedShares).isPositive() && (
+                    {div.type === "reinvest" && toDecimal(div.reinvestedShares).gt(0) && (
                       <span className="text-[#767E8F] sm:w-20 sm:text-right">
                         ×{formatShares(div.reinvestedShares)}
                       </span>

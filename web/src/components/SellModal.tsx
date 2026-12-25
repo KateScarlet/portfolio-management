@@ -52,7 +52,7 @@ export default function SellModal({
   const initialAccount = mergedAccounts.find((a) => a.accountId === initialAccountId)
   const initialMaxShares = initialAccount ? initialAccount.shares : holding.shares || "0"
   const initialMaxValue = initialAccount ? initialAccount.value : holding.value || "0"
-  const initialIsShareBased = Boolean(holding.symbol) && toDecimal(initialMaxShares).isPositive()
+  const initialIsShareBased = Boolean(holding.symbol) && toDecimal(initialMaxShares).gt(0)
   const holdingCurrency = holding.currency || displayCurrency
 
   const [sellPrice, setSellPrice] = useState(
@@ -69,7 +69,7 @@ export default function SellModal({
   const selectedAccount = mergedAccounts.find((a) => a.accountId === accountId)
   const maxShares = selectedAccount ? selectedAccount.shares : holding.shares || "0"
   const maxValue = selectedAccount ? selectedAccount.value : holding.value || "0"
-  const isShareBased = Boolean(holding.symbol) && toDecimal(maxShares).isPositive()
+  const isShareBased = Boolean(holding.symbol) && toDecimal(maxShares).gt(0)
   const [sellShares, setSellShares] = useState(
     initialIsShareBased ? initialMaxShares.toString() : ""
   )
@@ -80,7 +80,7 @@ export default function SellModal({
     const newAccount = mergedAccounts.find((a) => a.accountId === newAccountId)
     const newMaxShares = newAccount ? newAccount.shares : holding.shares || "0"
     const newMaxValue = newAccount ? newAccount.value : holding.value || "0"
-    if (Boolean(holding.symbol) && toDecimal(newMaxShares).isPositive()) {
+    if (Boolean(holding.symbol) && toDecimal(newMaxShares).gt(0)) {
       setSellShares(newMaxShares.toString())
       setSellPrice((holding.price || "0").toString())
     } else {
@@ -101,7 +101,7 @@ export default function SellModal({
     if (isShareBased) {
       const sShares = parseDecimalInput(sellShares)
       const sPrice = parseDecimalInput(sellPrice)
-      if (!sShares?.isPositive()) {
+      if (!sShares?.gt(0)) {
         showToast("请输入有效的卖出份额", "error")
         return
       }
@@ -109,11 +109,11 @@ export default function SellModal({
         showToast(`卖出份额不能超过持有量 ${maxShares}`, "error")
         return
       }
-      if (!sPrice?.isPositive()) {
+      if (!sPrice?.gt(0)) {
         showToast("请输入有效的卖出价格", "error")
         return
       }
-      if (parsedFee.isPositive() && !parsedFee.lessThan(sShares.times(sPrice))) {
+      if (parsedFee.gt(0) && !parsedFee.lessThan(sShares.times(sPrice))) {
         showToast("手续费不能超过卖出收入", "error")
         return
       }
@@ -142,7 +142,7 @@ export default function SellModal({
       }
     } else {
       const sValue = parseDecimalInput(sellPrice)
-      if (!sValue?.isPositive()) {
+      if (!sValue?.gt(0)) {
         showToast("请输入有效的卖出金额", "error")
         return
       }
@@ -153,7 +153,7 @@ export default function SellModal({
         )
         return
       }
-      if (parsedFee.isPositive() && !parsedFee.lessThan(sValue)) {
+      if (parsedFee.gt(0) && !parsedFee.lessThan(sValue)) {
         showToast("手续费不能超过卖出收入", "error")
         return
       }
@@ -212,7 +212,7 @@ export default function SellModal({
             >
               {mergedAccounts.map((a) => (
                 <option key={a.accountId} value={a.accountId}>
-                  {Boolean(holding.symbol) && toDecimal(a.shares).isPositive()
+                  {Boolean(holding.symbol) && toDecimal(a.shares).gt(0)
                     ? `${a.accountName} (${a.shares}股)`
                     : `${a.accountName} (${formatCurrencyByCode(a.value, holdingCurrency)})`}
                 </option>

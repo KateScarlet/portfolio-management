@@ -103,7 +103,7 @@ export default function BuyModal({
           } catch {
             rate = null
           }
-          if (!rate || !rate.isPositive()) {
+          if (!rate || !rate.gt(0)) {
             showToast(`汇率获取失败 (${costCurrency}/${targetCurrency})，请稍后重试`, "error")
             return
           }

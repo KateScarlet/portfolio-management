@@ -178,11 +178,11 @@ export default function LotRow({
                   const amountDec = parseNonNegativeDecimal(
                     isSell ? editingLotValue : editingLotCost
                   )
-                  if (!priceDec || !sharesDec || !sharesDec.isPositive() || !amountDec) {
+                  if (!priceDec || !sharesDec || !sharesDec.gt(0) || !amountDec) {
                     showToast("请输入有效的单价、数量和金额", "error")
                     return
                   }
-                  if (isSell && feeDec.isPositive() && !feeDec.lt(amountDec)) {
+                  if (isSell && feeDec.gt(0) && !feeDec.lt(amountDec)) {
                     showToast("手续费必须小于卖出金额", "error")
                     return
                   }
@@ -196,7 +196,7 @@ export default function LotRow({
                     showToast("请输入有效的数量、成本和当前价值", "error")
                     return
                   }
-                  if (isSell && feeDec.isPositive() && !feeDec.lt(valueDec)) {
+                  if (isSell && feeDec.gt(0) && !feeDec.lt(valueDec)) {
                     showToast("手续费必须小于卖出金额", "error")
                     return
                   }
@@ -278,7 +278,7 @@ export default function LotRow({
             </span>
           </>
         )}
-        {toDecimal(lot.fee).isPositive() && (
+        {toDecimal(lot.fee).gt(0) && (
           <span className="text-[11px] text-[#767E8F]">
             <span className="font-sans text-[#9AA2B1]">手续费 </span>
             <span className="privacy-sensitive">

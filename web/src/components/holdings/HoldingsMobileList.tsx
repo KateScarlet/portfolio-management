@@ -211,7 +211,7 @@ export default function HoldingsMobileList({
                         {metrics.isPositive ? "+" : ""}
                         {formatCurrencyByCode(metrics.profit.toString(), metrics.currency)}
                       </p>
-                      {metrics.cost.isPositive() ? (
+                      {metrics.cost.gt(0) ? (
                         <p className={cn("text-[11px]", metrics.profitColor)}>
                           {metrics.isPositive ? "+" : ""}
                           {formatPercent(metrics.profit.div(metrics.cost).toNumber())}
@@ -265,7 +265,7 @@ export default function HoldingsMobileList({
                       {formatPrice(h.price, metrics.currency)}{" "}
                       <span className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</span>
                     </p>
-                  ) : toDecimal(h.shares).isPositive() ? (
+                  ) : toDecimal(h.shares).gt(0) ? (
                     <p className="mt-0.5 truncate font-mono text-[#4B5262]">
                       {formatPrice(toDecimal(h.value).div(h.shares).toString(), metrics.currency)}{" "}
                       <span className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</span>
