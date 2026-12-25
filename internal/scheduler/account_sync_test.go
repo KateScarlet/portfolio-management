@@ -313,7 +313,7 @@ type stubSyncQuoteSource struct {
 	quotes map[string]*marketsource.Quote
 }
 
-func (s *stubSyncQuoteSource) Name() string               { return "stub" }
+func (s *stubSyncQuoteSource) Name() string               { return "eastmoney" }
 func (s *stubSyncQuoteSource) SupportedMarkets() []string { return []string{"US", "HK"} }
 func (s *stubSyncQuoteSource) FetchQuote(symbol, market string) (*marketsource.Quote, error) {
 	if q, ok := s.quotes[market+"|"+symbol]; ok {
@@ -328,20 +328,34 @@ func (s *stubSyncQuoteSource) FetchExchangeRate(string) (decimal.Decimal, error)
 func TestAccountSyncScheduler_EnrichesRawTickerNameFromRouter(t *testing.T) {
 	db := setupTestDB(t)
 	cipher := mustTestCipher(t)
-	userID, _, accID := seedAPIAccount(t, db, cipher, "binance", models.AccountSyncModeTransactions)
+	userID, _, accID := seedAPIAccount(
+		t, db, cipher, "binance",
+		accountsync.Credentials{"apiKey": "k1", "apiSecret": "s1"},
+		models.AccountSyncStatusIdle, 0, true,
+	)
+	if err := db.Model(&models.AccountSyncConfig{}).
+		Where("account_id = ?", accID).
+		Update("sync_mode", models.AccountSyncModeTransactions).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{
-		"stub": &stubSyncQuoteSource{
+		"eastmoney": &stubSyncQuoteSource{
 			quotes: map[string]*marketsource.Quote{
 				"US|QQQM.US": {
 					Symbol: "QQQM.US",
 					Name:   "纳指100ETF-Invesco",
 					Price:  decimal.RequireFromString("279.865"),
 				},
+				"HK|0700.HK": {
+					Symbol: "0700.HK",
+					Name:   "腾讯控股",
+					Price:  decimal.RequireFromString("420.5"),
+				},
 			},
 		},
 	})
-	defer router.Close()
+	t.Cleanup(router.Close)
 
 	provider := &mockSyncProvider{
 		id: "binance",
@@ -357,23 +371,200 @@ func TestAccountSyncScheduler_EnrichesRawTickerNameFromRouter(t *testing.T) {
 						Shares:   decimal.NewFromInt(4),
 						Price:    decimal.RequireFromString("279.865"),
 					},
+					{
+						AssetId:  models.AssetStocks,
+						Symbol:   "00700.HK",
+						Name:     "00700（含代币化）",
+						Market:   "HK",
+						Currency: "HKD",
+						Shares:   decimal.NewFromInt(10),
+						Price:    decimal.Zero,
+					},
+					{
+						AssetId:  models.AssetStocks,
+						Symbol:   "AAPL.US",
+						Name:     "Apple Inc.",
+						Market:   "US",
+						Currency: "USD",
+						Shares:   decimal.NewFromInt(2),
+						Price:    decimal.NewFromInt(200),
+					},
+					{
+						AssetId:  models.AssetCrypto,
+						Symbol:   "BTC.CC",
+						Name:     "BTC",
+						Market:   "CRYPTO",
+						Currency: "USD",
+						Shares:   decimal.NewFromInt(1),
+						Price:    decimal.NewFromInt(90000),
+					},
+				},
+				Trades: []accountsync.SyncedTrade{
+					{
+						ExternalID: "binance:eq:qqqm-1",
+						AssetId:    models.AssetStocks,
+						Symbol:     "QQQM.US",
+						Name:       "QQQM",
+						Market:     "US",
+						Currency:   "USD",
+						Type:       "buy",
+						Shares:     decimal.NewFromInt(4),
+						Price:      decimal.RequireFromString("270"),
+					},
 				},
 			}, nil
 		},
 	}
 
 	sched := NewAccountSyncScheduler(db, accountsync.NewRegistry(provider), cipher, nil, WithAccountSyncRouter(router))
-	defer sched.Stop()
+	t.Cleanup(sched.Stop)
 
 	if _, err := sched.SyncNow(context.Background(), userID, accID); err != nil {
 		t.Fatalf("SyncNow failed: %v", err)
 	}
 
-	var h models.Holding
-	if err := db.Where("account_id = ? AND symbol = ?", accID, "QQQM.US").First(&h).Error; err != nil {
+	var holdings []models.Holding
+	if err := db.Where("account_id = ?", accID).Find(&holdings).Error; err != nil {
 		t.Fatal(err)
 	}
-	if h.Name != "纳指100ETF-Invesco" {
-		t.Fatalf("expected enriched display name, got %q", h.Name)
+	bySymbol := make(map[string]models.Holding, len(holdings))
+	for _, h := range holdings {
+		bySymbol[h.Symbol] = h
+	}
+
+	if got := bySymbol["QQQM.US"].Name; got != "纳指100ETF-Invesco" {
+		t.Fatalf("expected enriched US display name, got %q", got)
+	}
+	hk := bySymbol["0700.HK"]
+	if hk.Name != "腾讯控股（含代币化）" || !hk.Price.Equal(decimal.RequireFromString("420.5")) {
+		t.Fatalf("expected tokenized suffix preserved and zero price filled, got name=%q price=%s", hk.Name, hk.Price)
+	}
+	if got := bySymbol["AAPL.US"].Name; got != "Apple Inc." {
+		t.Fatalf("expected existing descriptive name preserved, got %q", got)
+	}
+	if got := bySymbol["BTC.CC"].Name; got != "BTC" {
+		t.Fatalf("expected CRYPTO market skipped, got %q", got)
+	}
+
+	// Verify trade name enrichment via enrichPayloadMetadata directly.
+	payload := &accountsync.SyncPayload{
+		Trades: []accountsync.SyncedTrade{
+			{Symbol: "QQQM.US", Market: "US", Name: "QQQM"},
+			{Symbol: "BTC.CC", Market: "CRYPTO", Name: "BTC"},
+		},
+	}
+	sched.enrichPayloadMetadata(userID, payload)
+	if payload.Trades[0].Name != "纳指100ETF-Invesco" {
+		t.Fatalf("expected enriched trade name, got %q", payload.Trades[0].Name)
+	}
+	if payload.Trades[1].Name != "BTC" {
+		t.Fatalf("expected CRYPTO trade name unchanged, got %q", payload.Trades[1].Name)
+	}
+}
+
+type namedStubQuoteSource struct {
+	name   string
+	quotes map[string]*marketsource.Quote
+}
+
+func (s *namedStubQuoteSource) Name() string               { return s.name }
+func (s *namedStubQuoteSource) SupportedMarkets() []string { return []string{"US", "HK"} }
+func (s *namedStubQuoteSource) FetchQuote(symbol, market string) (*marketsource.Quote, error) {
+	if q, ok := s.quotes[market+"|"+symbol]; ok {
+		cp := *q
+		return &cp, nil
+	}
+	return nil, errors.New("not found")
+}
+func (s *namedStubQuoteSource) FetchExchangeRate(string) (decimal.Decimal, error) {
+	return decimal.Zero, marketsource.ErrNotSupported
+}
+
+func TestAccountSyncScheduler_FallbackNameAndExistingHoldingBackfill(t *testing.T) {
+	db := setupTestDB(t)
+	cipher := mustTestCipher(t)
+	userID, pid, accID := seedAPIAccount(
+		t, db, cipher, "binance",
+		accountsync.Credentials{"apiKey": "k1", "apiSecret": "s1"},
+		models.AccountSyncStatusIdle, 0, true,
+	)
+
+	// Seed an existing holding with raw name "QQQM" that will NOT appear in payload.Positions/Trades.
+	existingQQQM := models.Holding{
+		ID:          uuid.New(),
+		UserID:      userID,
+		PortfolioID: pid,
+		AccountID:   accID,
+		AssetId:     models.AssetStocks,
+		Symbol:      "QQQM.US",
+		Name:        "QQQM",
+		Market:      "US",
+		Currency:    "USD",
+		Shares:      decimal.NewFromInt(4),
+		Price:       decimal.RequireFromString("280.38"),
+		Value:       decimal.RequireFromString("1121.52"),
+	}
+	if err := db.Create(&existingQQQM).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Sina returns raw ticker "QQQM"; Yahoo returns descriptive name.
+	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{
+		"sina": &namedStubQuoteSource{
+			name: "sina",
+			quotes: map[string]*marketsource.Quote{
+				"US|QQQM.US": {Symbol: "QQQM.US", Name: "QQQM", Price: decimal.RequireFromString("280.38")},
+				"US|VOO.US":  {Symbol: "VOO.US", Name: "VOO", Price: decimal.RequireFromString("520.00")},
+			},
+		},
+		"yahoo": &namedStubQuoteSource{
+			name: "yahoo",
+			quotes: map[string]*marketsource.Quote{
+				"US|QQQM.US": {Symbol: "QQQM.US", Name: "Invesco NASDAQ 100 ETF", Price: decimal.RequireFromString("280.38")},
+				"US|VOO.US":  {Symbol: "VOO.US", Name: "Vanguard S&P 500 ETF", Price: decimal.RequireFromString("520.00")},
+			},
+		},
+	})
+	t.Cleanup(router.Close)
+
+	provider := &mockSyncProvider{
+		id: "binance",
+		syncFn: func(context.Context, string, accountsync.Credentials, string) (*accountsync.SyncPayload, error) {
+			return &accountsync.SyncPayload{
+				PartialSnapshot: true, // keep existing QQQM absent from Positions
+				Positions: []accountsync.SyncedPosition{
+					{
+						AssetId:  models.AssetStocks,
+						Symbol:   "VOO.US",
+						Name:     "VOO",
+						Market:   "US",
+						Currency: "USD",
+						Shares:   decimal.NewFromInt(2),
+						Price:    decimal.RequireFromString("520.00"),
+					},
+				},
+			}, nil
+		},
+	}
+
+	sched := NewAccountSyncScheduler(db, accountsync.NewRegistry(provider), cipher, nil, WithAccountSyncRouter(router))
+	t.Cleanup(sched.Stop)
+
+	if _, err := sched.SyncNow(context.Background(), userID, accID); err != nil {
+		t.Fatalf("SyncNow failed: %v", err)
+	}
+
+	var qqqm, voo models.Holding
+	if err := db.First(&qqqm, "id = ?", existingQQQM.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("account_id = ? AND symbol = ?", accID, "VOO.US").First(&voo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if qqqm.Name != "Invesco NASDAQ 100 ETF" {
+		t.Fatalf("expected existing absent QQQM name backfilled, got %q", qqqm.Name)
+	}
+	if voo.Name != "Vanguard S&P 500 ETF" {
+		t.Fatalf("expected payload VOO name enriched via yahoo fallback, got %q", voo.Name)
 	}
 }

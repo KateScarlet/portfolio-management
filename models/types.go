@@ -114,15 +114,16 @@ type AccountSyncConfig struct {
 }
 
 type AccountSyncSummary struct {
-	Provider            string     `json:"provider"`
-	TargetPortfolioID   uuid.UUID  `json:"targetPortfolioId"`
-	CredentialsHint     string     `json:"credentialsHint,omitempty"`
-	SyncMode            string     `json:"syncMode"`
-	SyncIntervalMinutes int        `json:"syncIntervalMinutes"`
-	Enabled             bool       `json:"enabled"`
-	Status              string     `json:"status"`
-	LastSyncedAt        *time.Time `json:"lastSyncedAt,omitempty"`
-	LastError           string     `json:"lastError,omitempty"`
+	Provider            string            `json:"provider"`
+	TargetPortfolioID   uuid.UUID         `json:"targetPortfolioId"`
+	CredentialsHint     string            `json:"credentialsHint,omitempty"`
+	SyncMode            string            `json:"syncMode"`
+	SyncIntervalMinutes int               `json:"syncIntervalMinutes"`
+	Enabled             bool              `json:"enabled"`
+	Status              string            `json:"status"`
+	LastSyncedAt        *time.Time        `json:"lastSyncedAt,omitempty"`
+	LastError           string            `json:"lastError,omitempty"`
+	OptionValues        map[string]string `json:"optionValues,omitempty"`
 }
 
 func (c AccountSyncConfig) ToSummary() *AccountSyncSummary {

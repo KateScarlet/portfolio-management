@@ -108,7 +108,7 @@ func (c *Client) Meta() accountsync.ProviderMeta {
 				Options: []accountsync.CredentialFieldOption{
 					{Value: "spot", Label: "现货账户"},
 					{Value: "funding", Label: "资金账户"},
-					{Value: "us_stocks", Label: "美股代币"},
+					{Value: "us_stocks", Label: "美股 / 代币化美股"},
 				},
 			},
 		},
@@ -118,33 +118,53 @@ func (c *Client) Meta() accountsync.ProviderMeta {
 }
 
 type syncScopes struct {
-	crypto   bool
-	funding  bool
-	usStocks bool
+	spot     bool // Spot wallet crypto & stablecoins
+	funding  bool // Funding wallet crypto & stablecoins
+	usStocks bool // US/HK equities (EQ_*) & tokenized stocks (*B) across Spot + Funding wallets
+}
+
+func (s syncScopes) needSpotWallet() bool {
+	return s.spot || s.usStocks
+}
+
+func (s syncScopes) needFundingWallet() bool {
+	return s.funding || s.usStocks
+}
+
+func (s syncScopes) includeCrypto() bool {
+	return s.spot || s.funding
+}
+
+func (s syncScopes) syncedMarkets() []string {
+	if s.usStocks && s.includeCrypto() {
+		return nil
+	}
+	if s.usStocks {
+		return []string{"US", "HK"}
+	}
+	return []string{"CRYPTO"}
 }
 
 func parseSyncScopes(raw string) syncScopes {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if s == "" || s == "all" {
-		return syncScopes{crypto: true, funding: true, usStocks: true}
+		return syncScopes{spot: true, funding: true, usStocks: true}
 	}
 	var out syncScopes
 	for part := range strings.SplitSeq(s, ",") {
 		switch strings.TrimSpace(part) {
 		case "all":
-			return syncScopes{crypto: true, funding: true, usStocks: true}
+			return syncScopes{spot: true, funding: true, usStocks: true}
 		case "spot", "crypto":
-			out.crypto = true
+			out.spot = true
 		case "funding", "card":
 			out.funding = true
 		case "us_stocks", "stocks", "equity", "tokenized", "bstocks":
 			out.usStocks = true
-			// Minted tokenized stocks settle into Funding (CARD) wallet by default.
-			out.funding = true
 		}
 	}
-	if !out.crypto && !out.funding && !out.usStocks {
-		return syncScopes{crypto: true, funding: true, usStocks: true}
+	if !out.spot && !out.funding && !out.usStocks {
+		return syncScopes{spot: true, funding: true, usStocks: true}
 	}
 	return out
 }
@@ -218,10 +238,20 @@ type accountResponse struct {
 }
 
 type fundingAsset struct {
-	Asset  string `json:"asset"`
-	Free   string `json:"free"`
-	Locked string `json:"locked"`
-	Freeze string `json:"freeze"`
+	Asset       string `json:"asset"`
+	Free        string `json:"free"`
+	Locked      string `json:"locked"`
+	Freeze      string `json:"freeze"`
+	Withdrawing string `json:"withdrawing"`
+}
+
+type userAsset struct {
+	Asset       string `json:"asset"`
+	Free        string `json:"free"`
+	Locked      string `json:"locked"`
+	Freeze      string `json:"freeze"`
+	Withdrawing string `json:"withdrawing"`
+	IPOable     string `json:"ipoable"`
 }
 
 type tickerPrice struct {
@@ -422,6 +452,23 @@ func (c *Client) fetchFundingAssets(ctx context.Context, creds accountsync.Crede
 	var out []fundingAsset
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("decode binance funding assets: %w", err)
+	}
+	return out, nil
+}
+
+// fetchUserAssets queries Binance Spot wallet balances including freeze/withdrawing/ipoable
+// fields omitted by GET /api/v3/account.
+func (c *Client) fetchUserAssets(ctx context.Context, creds accountsync.Credentials) ([]userAsset, error) {
+	body, _, err := c.doSignedRequest(ctx, http.MethodPost, "/sapi/v3/asset/getUserAsset", nil, creds)
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, nil
+	}
+	var out []userAsset
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("decode binance user assets: %w", err)
 	}
 	return out, nil
 }
@@ -931,28 +978,57 @@ type aggregatedPosition struct {
 func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Credentials, cursor string) (*accountsync.SyncPayload, error) {
 	scopes := parseSyncScopes(creds["scopes"])
 
-	acc, err := c.fetchAccount(ctx, creds)
-	if err != nil {
-		return nil, err
-	}
-
-	// Merge balances across Spot wallet and Funding wallet (CARD) by raw Binance asset code.
-	rawBalances := make(map[string]decimal.Decimal, len(acc.Balances))
-	for _, b := range acc.Balances {
-		asset := strings.ToUpper(strings.TrimSpace(b.Asset))
-		if asset == "" {
-			continue
-		}
-		total := parsePositiveDecimal(b.Free).Add(parsePositiveDecimal(b.Locked))
-		if total.IsPositive() {
-			rawBalances[asset] = rawBalances[asset].Add(total)
-		}
-	}
-
+	spotBalances := make(map[string]decimal.Decimal)
+	fundingBalances := make(map[string]decimal.Decimal)
 	partialSnapshot := false
 	var warnings []string
 
-	if scopes.funding {
+	if scopes.needSpotWallet() {
+		acc, err := c.fetchAccount(ctx, creds)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range acc.Balances {
+			asset := strings.ToUpper(strings.TrimSpace(b.Asset))
+			if asset == "" {
+				continue
+			}
+			total := parsePositiveDecimal(b.Free).Add(parsePositiveDecimal(b.Locked))
+			if total.IsPositive() {
+				spotBalances[asset] = spotBalances[asset].Add(total)
+			}
+		}
+
+		// Best-effort supplement from /sapi/v3/asset/getUserAsset to capture freeze,
+		// withdrawing, and ipoable balances omitted by /api/v3/account.
+		// Take max per asset rather than adding because both endpoints query Spot wallet.
+		if userAssets, uaErr := c.fetchUserAssets(ctx, creds); uaErr == nil {
+			uaTotals := make(map[string]decimal.Decimal, len(userAssets))
+			for _, ua := range userAssets {
+				asset := strings.ToUpper(strings.TrimSpace(ua.Asset))
+				if asset == "" {
+					continue
+				}
+				total := parsePositiveDecimal(ua.Free).
+					Add(parsePositiveDecimal(ua.Locked)).
+					Add(parsePositiveDecimal(ua.Freeze)).
+					Add(parsePositiveDecimal(ua.Withdrawing)).
+					Add(parsePositiveDecimal(ua.IPOable))
+				if total.IsPositive() {
+					uaTotals[asset] = uaTotals[asset].Add(total)
+				}
+			}
+			for asset, uaTotal := range uaTotals {
+				if uaTotal.GreaterThan(spotBalances[asset]) {
+					spotBalances[asset] = uaTotal
+				}
+			}
+		} else {
+			slog.Debug("binance getUserAsset skipped", "error", uaErr)
+		}
+	}
+
+	if scopes.needFundingWallet() {
 		if fundingList, err := c.fetchFundingAssets(ctx, creds); err == nil {
 			for _, f := range fundingList {
 				asset := strings.ToUpper(strings.TrimSpace(f.Asset))
@@ -961,12 +1037,16 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 				}
 				total := parsePositiveDecimal(f.Free).
 					Add(parsePositiveDecimal(f.Locked)).
-					Add(parsePositiveDecimal(f.Freeze))
+					Add(parsePositiveDecimal(f.Freeze)).
+					Add(parsePositiveDecimal(f.Withdrawing))
 				if total.IsPositive() {
-					rawBalances[asset] = rawBalances[asset].Add(total)
+					fundingBalances[asset] = fundingBalances[asset].Add(total)
 				}
 			}
 		} else {
+			if !scopes.needSpotWallet() {
+				return nil, err
+			}
 			partialSnapshot = true
 			slog.Warn("binance funding wallet sync failed; skipping vanished-holding cleanup", "error", err)
 			warnings = append(warnings, fmt.Sprintf("资金账户(Funding)拉取失败，已跳过缺失持仓清零: %v", err))
@@ -985,7 +1065,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 	}
 
 	var tickers map[string]decimal.Decimal
-	if scopes.crypto || len(tokenizedMap) > 0 {
+	if scopes.includeCrypto() || len(tokenizedMap) > 0 {
 		if t, err := c.fetchTickerPrices(ctx, creds); err == nil {
 			tickers = t
 		} else {
@@ -1012,7 +1092,15 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		return p
 	}
 
-	merged := make(map[string]*aggregatedPosition, len(rawBalances))
+	allAssets := make(map[string]struct{}, len(spotBalances)+len(fundingBalances))
+	for asset := range spotBalances {
+		allAssets[asset] = struct{}{}
+	}
+	for asset := range fundingBalances {
+		allAssets[asset] = struct{}{}
+	}
+
+	merged := make(map[string]*aggregatedPosition, len(allAssets))
 	dustThreshold := decimal.NewFromFloat(0.01)
 
 	addMerged := func(key string, pos accountsync.SyncedPosition, isUnderlying, isTokenized bool, underlyingName, tokenizedName string) {
@@ -1041,14 +1129,12 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		}
 	}
 
-	for asset, total := range rawBalances {
-		if !total.IsPositive() {
-			continue
-		}
+	for asset := range allAssets {
+		combinedTotal := spotBalances[asset].Add(fundingBalances[asset])
 
 		// 1. Defensive handling for HK equities (EQ_HK_<CODE>) so they are never misclassified as US stocks.
 		if strings.HasPrefix(asset, "EQ_HK_") {
-			if !scopes.usStocks {
+			if !scopes.usStocks || !combinedTotal.IsPositive() {
 				continue
 			}
 			hkCode := strings.TrimPrefix(asset, "EQ_HK_")
@@ -1062,7 +1148,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 				Name:      hkCode,
 				Market:    "HK",
 				Currency:  "HKD",
-				Shares:    total,
+				Shares:    combinedTotal,
 				Price:     decimal.Zero,
 				CostPrice: decimal.Zero,
 			}, true, false, hkCode, "")
@@ -1071,7 +1157,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 
 		// 2. Underlying US stocks & ETFs in Binance wallet (EQ_<TICKER>, e.g. EQ_AAPL).
 		if strings.HasPrefix(asset, "EQ_") {
-			if !scopes.usStocks {
+			if !scopes.usStocks || !combinedTotal.IsPositive() {
 				continue
 			}
 			ticker := strings.TrimPrefix(asset, "EQ_")
@@ -1079,7 +1165,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 				continue
 			}
 			price := getUSEquityPrice(ticker)
-			if price.IsPositive() && total.Mul(price).LessThan(dustThreshold) {
+			if price.IsPositive() && combinedTotal.Mul(price).LessThan(dustThreshold) {
 				continue
 			}
 			normSym := marketsource.NormalizeSymbol(ticker, "US")
@@ -1089,7 +1175,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 				Name:      ticker,
 				Market:    "US",
 				Currency:  "USD",
-				Shares:    total,
+				Shares:    combinedTotal,
 				Price:     price,
 				CostPrice: decimal.Zero,
 			}, true, false, ticker, "")
@@ -1098,14 +1184,14 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 
 		// 3. Tokenized US stocks / bStocks (e.g. AAPLB -> AAPL.US).
 		if tok, ok := tokenizedMap[asset]; ok {
-			if !scopes.usStocks {
+			if !scopes.usStocks || !combinedTotal.IsPositive() {
 				continue
 			}
 			underlying := strings.ToUpper(strings.TrimSpace(tok.UnderlyingEquitySymbol))
-			shares := total
+			shares := combinedTotal
 			if tok.MultiplierValid == nil || *tok.MultiplierValid {
 				if mult := parsePositiveDecimal(tok.Multiplier); mult.IsPositive() {
-					shares = total.Mul(mult)
+					shares = combinedTotal.Mul(mult)
 				}
 			}
 			price := getUSEquityPrice(underlying)
@@ -1133,8 +1219,18 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 			continue
 		}
 
-		// 4. Spot crypto & stablecoins.
-		if !scopes.crypto {
+		// 4. Spot & Funding crypto & stablecoins.
+		if !scopes.includeCrypto() {
+			continue
+		}
+		total := decimal.Zero
+		if scopes.spot {
+			total = total.Add(spotBalances[asset])
+		}
+		if scopes.funding {
+			total = total.Add(fundingBalances[asset])
+		}
+		if !total.IsPositive() {
 			continue
 		}
 		price := resolveUSDPrice(asset, tickers)
@@ -1182,6 +1278,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 	payload := &accountsync.SyncPayload{
 		Positions:       positions,
 		PartialSnapshot: partialSnapshot,
+		SyncedMarkets:   scopes.syncedMarkets(),
 	}
 
 	// 5. In transactions mode, also sync US Equity trade fills & corporate action dividends.

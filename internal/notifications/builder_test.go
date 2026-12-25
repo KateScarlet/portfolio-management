@@ -33,7 +33,7 @@ func (s stubFXSource) FetchExchangeRate(string) (decimal.Decimal, error) {
 }
 
 var notifTestSuite = testdb.NewSuite("notif", func(db *gorm.DB) error {
-	return db.AutoMigrate(&models.Portfolio{}, &models.Holding{}, &models.AvailableFund{}, &models.FundTransaction{}, &models.Setting{})
+	return db.AutoMigrate(&models.Portfolio{}, &models.Account{}, &models.Holding{}, &models.AvailableFund{}, &models.FundTransaction{}, &models.Setting{})
 })
 
 func TestMain(m *testing.M) {
@@ -107,6 +107,7 @@ func TestBuildDriftSnapshot_WithFXAndFunds(t *testing.T) {
 	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{
 		"sina": stubFXSource{rate: decimal.NewFromInt(7)},
 	})
+	t.Cleanup(router.Close)
 	snap, err := BuildDriftSnapshot(db, router, userID, pid, map[string]string{"displayCurrency": "CNY"}, true)
 	if err != nil {
 		t.Fatalf("BuildDriftSnapshot failed: %v", err)
@@ -162,6 +163,7 @@ func TestBuildSummaryData_NonMutatingAndStrictFX(t *testing.T) {
 	failRouter := marketsource.NewRouter(db, map[string]marketsource.MarketSource{
 		"sina": stubFXSource{err: errors.New("fx down")},
 	})
+	t.Cleanup(failRouter.Close)
 	if _, err := BuildSummaryData(db, failRouter, userID, pid, map[string]string{"displayCurrency": "CNY"}, holdings, time.Now(), true, true); err == nil {
 		t.Fatal("expected error when strictFX=true and FX fails")
 	}
@@ -181,6 +183,7 @@ func TestBuildSummaryData_NonMutatingAndStrictFX(t *testing.T) {
 	okRouter := marketsource.NewRouter(db, map[string]marketsource.MarketSource{
 		"sina": stubFXSource{rate: decimal.NewFromInt(7)},
 	})
+	t.Cleanup(okRouter.Close)
 	data, err := BuildSummaryData(db, okRouter, userID, pid, map[string]string{"displayCurrency": "CNY"}, holdings, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), true, true)
 	if err != nil {
 		t.Fatalf("unexpected strict summary error: %v", err)
@@ -190,32 +193,5 @@ func TestBuildSummaryData_NonMutatingAndStrictFX(t *testing.T) {
 	}
 	if !holdings[0].Value.Equal(decimal.NewFromInt(100)) || !holdings[0].Cost.Equal(decimal.NewFromInt(80)) {
 		t.Fatalf("caller holdings slice was mutated: value=%s cost=%s", holdings[0].Value, holdings[0].Cost)
-	}
-}
-
-func TestClientCache_ReuseInvalidateAndDelete(t *testing.T) {
-	cache := NewClientCache[string, int]()
-	builds := 0
-	build := func() (int, error) {
-		builds++
-		return builds, nil
-	}
-
-	v1, err := cache.GetOrCreate("k", "tok1", build)
-	if err != nil || v1 != 1 {
-		t.Fatalf("expected build 1, got %d (%v)", v1, err)
-	}
-	v2, err := cache.GetOrCreate("k", "tok1", build)
-	if err != nil || v2 != 1 || builds != 1 {
-		t.Fatalf("expected cache hit returning 1 with builds=1, got %d builds=%d (%v)", v2, builds, err)
-	}
-	v3, err := cache.GetOrCreate("k", "tok2", build)
-	if err != nil || v3 != 2 || builds != 2 {
-		t.Fatalf("expected rebuild on new credKey, got %d builds=%d (%v)", v3, builds, err)
-	}
-	cache.Delete("k")
-	v4, err := cache.GetOrCreate("k", "tok2", build)
-	if err != nil || v4 != 3 || builds != 3 {
-		t.Fatalf("expected rebuild after Delete, got %d builds=%d (%v)", v4, builds, err)
 	}
 }

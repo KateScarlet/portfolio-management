@@ -106,140 +106,128 @@ func newCtx(id string, body any) *app.RequestContext {
 	return c
 }
 
-func TestSell_FeeExceedsProceeds_ShareBased(t *testing.T) {
+func TestSell_FeeValidation(t *testing.T) {
 	db := setupTestDB(t)
-	id := createTestHolding(t, db, 10, 100, 900)
-
-	c := newCtx(id, SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.NewFromInt(600)})
-	SellHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400, got %d", c.Response.StatusCode())
-	}
-	var resp map[string]string
-	if err := json.Unmarshal(c.Response.Body(), &resp); err != nil {
+	shareID := createTestHolding(t, db, 10, 100, 900)
+	if err := db.Model(&models.Holding{}).Where("id = ?", shareID).Updates(map[string]any{
+		"symbol": "TEST_SHARE", "name": "Test Share",
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if resp["error"] != "手续费不能超过卖出收入" {
-		t.Errorf("unexpected error: %q", resp["error"])
-	}
-}
-
-func TestSell_FeeExceedsProceeds_ValueBased(t *testing.T) {
-	db := setupTestDB(t)
-	id := createTestHolding(t, db, 0, 0, 400)
-	db.Model(&models.Holding{}).Where("id = ?", id).Updates(map[string]any{
+	valueID := createTestHolding(t, db, 0, 0, 400)
+	if err := db.Model(&models.Holding{}).Where("id = ?", valueID).Updates(map[string]any{
 		"value": decimal.NewFromInt(500), "shares": decimal.Zero, "price": decimal.Zero,
-	})
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 
-	c := newCtx(id, SellRequest{Value: decimal.NewFromInt(300), Fee: decimal.NewFromInt(300)})
-	SellHolding(db)(context.Background(), c)
+	cases := []struct {
+		name    string
+		id      string
+		req     SellRequest
+		want    int
+		wantErr string
+	}{
+		{
+			name:    "fee exceeds proceeds share-based",
+			id:      shareID,
+			req:     SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.NewFromInt(600)},
+			want:    400,
+			wantErr: "手续费不能超过卖出收入",
+		},
+		{
+			name: "fee exceeds proceeds value-based",
+			id:   valueID,
+			req:  SellRequest{Value: decimal.NewFromInt(300), Fee: decimal.NewFromInt(300)},
+			want: 400,
+		},
+		{
+			name: "fee equals proceeds fails",
+			id:   shareID,
+			req:  SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.NewFromInt(500)},
+			want: 400,
+		},
+		{
+			name: "fee just under proceeds passes",
+			id:   shareID,
+			req:  SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.NewFromInt(499)},
+			want: 200,
+		},
+		{
+			name: "zero fee passes",
+			id:   shareID,
+			req:  SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.Zero},
+			want: 200,
+		},
+	}
 
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400, got %d", c.Response.StatusCode())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCtx(tc.id, tc.req)
+			SellHolding(db)(context.Background(), c)
+			if c.Response.StatusCode() != tc.want {
+				t.Errorf("expected %d, got %d: %s", tc.want, c.Response.StatusCode(), string(c.Response.Body()))
+			}
+			if tc.wantErr != "" {
+				var resp map[string]string
+				if err := json.Unmarshal(c.Response.Body(), &resp); err != nil {
+					t.Fatal(err)
+				}
+				if resp["error"] != tc.wantErr {
+					t.Errorf("unexpected error: %q", resp["error"])
+				}
+			}
+		})
 	}
 }
 
-func TestSell_FeeJustUnderProceeds_ShouldPass(t *testing.T) {
-	db := setupTestDB(t)
-	id := createTestHolding(t, db, 10, 100, 900)
-
-	c := newCtx(id, SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.NewFromInt(499)})
-	SellHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 200 {
-		t.Errorf("expected 200, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestSell_FeeEqualsProceeds_ShouldFail(t *testing.T) {
-	db := setupTestDB(t)
-	id := createTestHolding(t, db, 10, 100, 900)
-
-	c := newCtx(id, SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.NewFromInt(500)})
-	SellHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestSell_ZeroFee_ShouldPass(t *testing.T) {
-	db := setupTestDB(t)
-	id := createTestHolding(t, db, 10, 100, 900)
-
-	c := newCtx(id, SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.Zero})
-	SellHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 200 {
-		t.Errorf("expected 200, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestSell_ProceedsGoToCorrectCurrencyFund(t *testing.T) {
-	db := setupTestDB(t)
-	id := createTestHoldingWithCurrency(t, db, "USD", 10, 100, 900)
-
-	db.Create(&models.AvailableFund{
-		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
-		Currency: "USD", Amount: decimal.NewFromInt(1000),
-	})
-
-	c := newCtx(id, SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.Zero})
-	SellHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 200 {
-		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
+func TestSell_ProceedsCurrencyRouting(t *testing.T) {
+	cases := []struct {
+		name         string
+		currency     string
+		initialFund  int64
+		price        int64
+		fee          int64
+		wantAmount   int64
+		forbidCNYRow bool
+	}{
+		{name: "credits existing USD fund without creating CNY", currency: "USD", initialFund: 1000, price: 100, fee: 0, wantAmount: 1500, forbidCNYRow: true},
+		{name: "credits CNY fund with fee deducted", currency: "CNY", initialFund: 0, price: 100, fee: 10, wantAmount: 490},
+		{name: "creates new HKD fund on sell", currency: "HKD", initialFund: 0, price: 200, fee: 0, wantAmount: 1000},
 	}
 
-	var af models.AvailableFund
-	db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "USD").First(&af)
-	expected := decimal.NewFromInt(1500) // 1000 + 5*100
-	if !af.Amount.Equal(expected) {
-		t.Errorf("expected USD funds %s, got %s", expected, af.Amount)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupTestDB(t)
+			id := createTestHoldingWithCurrency(t, db, tc.currency, 10, float64(tc.price), float64(tc.price*9))
+			if tc.initialFund > 0 {
+				db.Create(&models.AvailableFund{
+					ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+					Currency: tc.currency, Amount: decimal.NewFromInt(tc.initialFund),
+				})
+			}
 
-	var cnCount int64
-	db.Model(&models.AvailableFund{}).Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "CNY").Count(&cnCount)
-	if cnCount != 0 {
-		t.Errorf("expected no CNY fund created, but found %d", cnCount)
-	}
-}
+			c := newCtx(id, SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(tc.price), Fee: decimal.NewFromInt(tc.fee)})
+			SellHolding(db)(context.Background(), c)
+			if c.Response.StatusCode() != 200 {
+				t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
+			}
 
-func TestSell_ProceedsGoToCNYFundByDefault(t *testing.T) {
-	db := setupTestDB(t)
-	id := createTestHoldingWithCurrency(t, db, "CNY", 10, 100, 900)
-
-	c := newCtx(id, SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(100), Fee: decimal.NewFromInt(10)})
-	SellHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 200 {
-		t.Fatalf("expected 200, got %d", c.Response.StatusCode())
-	}
-
-	var af models.AvailableFund
-	db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "CNY").First(&af)
-	expected := decimal.NewFromInt(490) // 5*100 - 10
-	if !af.Amount.Equal(expected) {
-		t.Errorf("expected CNY funds %s, got %s", expected, af.Amount)
-	}
-}
-
-func TestSell_NewCurrencyFundCreatedOnSell(t *testing.T) {
-	db := setupTestDB(t)
-	id := createTestHoldingWithCurrency(t, db, "HKD", 10, 200, 1800)
-
-	c := newCtx(id, SellRequest{Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(200), Fee: decimal.Zero})
-	SellHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 200 {
-		t.Fatalf("expected 200, got %d", c.Response.StatusCode())
-	}
-
-	var af models.AvailableFund
-	db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "HKD").First(&af)
-	if !af.Amount.Equal(decimal.NewFromInt(1000)) {
-		t.Errorf("expected HKD funds 1000, got %s", af.Amount)
+			var af models.AvailableFund
+			if err := db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, tc.currency).First(&af).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !af.Amount.Equal(decimal.NewFromInt(tc.wantAmount)) {
+				t.Errorf("expected %s funds %d, got %s", tc.currency, tc.wantAmount, af.Amount)
+			}
+			if tc.forbidCNYRow {
+				var cnCount int64
+				db.Model(&models.AvailableFund{}).Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "CNY").Count(&cnCount)
+				if cnCount != 0 {
+					t.Errorf("expected no CNY fund created, but found %d", cnCount)
+				}
+			}
+		})
 	}
 }
 

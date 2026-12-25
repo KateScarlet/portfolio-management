@@ -47,6 +47,7 @@ type eastmoneyResponse struct {
 		F57    string         `json:"f57"`
 		F58    string         `json:"f58"`
 		F59    int            `json:"f59"`
+		F60Raw jsontext.Value `json:"f60"`
 	} `json:"data"`
 }
 
@@ -66,6 +67,30 @@ func scaleEastmoneyPrice(f43, f59 int) (decimal.Decimal, error) {
 		return decimal.Zero, fmt.Errorf("invalid eastmoney f59 precision: %d", f59)
 	}
 	return decimal.New(int64(f43), int32(-f59)), nil
+}
+
+// parseEastmoneyPrice prefers the latest trade price (f43) and falls back to the previous
+// close (f60) when f43 is "-" or non-positive (e.g. holidays or pre-market).
+func parseEastmoneyPrice(f43Raw, f60Raw jsontext.Value, f59 int) (decimal.Decimal, error) {
+	if n, ok := parseF43(f43Raw); ok && n > 0 {
+		price, err := scaleEastmoneyPrice(n, f59)
+		if err != nil {
+			return decimal.Zero, err
+		}
+		if price.IsPositive() {
+			return price, nil
+		}
+	}
+	if n, ok := parseF43(f60Raw); ok && n > 0 {
+		price, err := scaleEastmoneyPrice(n, f59)
+		if err != nil {
+			return decimal.Zero, err
+		}
+		if price.IsPositive() {
+			return price, nil
+		}
+	}
+	return decimal.Zero, fmt.Errorf("no valid positive price in eastmoney f43/f60")
 }
 
 func Init() {
@@ -295,7 +320,7 @@ func fetchAShareQuote(symbol string) (*marketsource.Quote, error) {
 	var resp eastmoneyResponse
 	r, err := httpClient.R().
 		SetQueryParam("secid", secid).
-		SetQueryParam("fields", "f43,f57,f58,f59").
+		SetQueryParam("fields", "f43,f57,f58,f59,f60").
 		SetResult(&resp).
 		Get("http://push2.eastmoney.com/api/qt/stock/get")
 	if err != nil {
@@ -309,16 +334,9 @@ func fetchAShareQuote(symbol string) (*marketsource.Quote, error) {
 		return nil, fmt.Errorf("eastmoney no data for A-share %s", symbol)
 	}
 
-	f43, ok := parseF43(resp.Data.F43Raw)
-	if !ok {
-		return nil, fmt.Errorf("non-numeric f43 for A-share %s", symbol)
-	}
-	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
+	price, err := parseEastmoneyPrice(resp.Data.F43Raw, resp.Data.F60Raw, resp.Data.F59)
 	if err != nil {
-		return nil, fmt.Errorf("invalid price precision for A-share %s: %w", symbol, err)
-	}
-	if !price.IsPositive() {
-		return nil, fmt.Errorf("non-positive price for A-share %s", symbol)
+		return nil, fmt.Errorf("invalid price for A-share %s: %w", symbol, err)
 	}
 
 	slog.Info("eastmoney A-share price fetched from API", "symbol", symbol, "price", price)
@@ -346,7 +364,7 @@ func fetchUSStockQuote(symbol string) (*marketsource.Quote, error) {
 	var resp eastmoneyResponse
 	r, err := httpClient.R().
 		SetQueryParam("secid", secid).
-		SetQueryParam("fields", "f43,f57,f58,f59").
+		SetQueryParam("fields", "f43,f57,f58,f59,f60").
 		SetResult(&resp).
 		Get("http://push2.eastmoney.com/api/qt/stock/get")
 	if err != nil {
@@ -360,16 +378,9 @@ func fetchUSStockQuote(symbol string) (*marketsource.Quote, error) {
 		return nil, fmt.Errorf("eastmoney no data for US stock %s", symbol)
 	}
 
-	f43, ok := parseF43(resp.Data.F43Raw)
-	if !ok {
-		return nil, fmt.Errorf("non-numeric f43 for US stock %s", symbol)
-	}
-	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
+	price, err := parseEastmoneyPrice(resp.Data.F43Raw, resp.Data.F60Raw, resp.Data.F59)
 	if err != nil {
-		return nil, fmt.Errorf("invalid price precision for US stock %s: %w", symbol, err)
-	}
-	if !price.IsPositive() {
-		return nil, fmt.Errorf("non-positive price for US stock %s", symbol)
+		return nil, fmt.Errorf("invalid price for US stock %s: %w", symbol, err)
 	}
 
 	slog.Info("eastmoney US stock price fetched from API", "symbol", symbol, "price", price)
@@ -393,7 +404,7 @@ func fetchHKStockQuote(symbol string) (*marketsource.Quote, error) {
 	var resp eastmoneyResponse
 	r, err := httpClient.R().
 		SetQueryParam("secid", secid).
-		SetQueryParam("fields", "f43,f57,f58,f59").
+		SetQueryParam("fields", "f43,f57,f58,f59,f60").
 		SetResult(&resp).
 		Get("http://push2.eastmoney.com/api/qt/stock/get")
 	if err != nil {
@@ -407,16 +418,9 @@ func fetchHKStockQuote(symbol string) (*marketsource.Quote, error) {
 		return nil, fmt.Errorf("eastmoney no data for HK stock %s", symbol)
 	}
 
-	f43, ok := parseF43(resp.Data.F43Raw)
-	if !ok {
-		return nil, fmt.Errorf("non-numeric f43 for HK stock %s", symbol)
-	}
-	price, err := scaleEastmoneyPrice(f43, resp.Data.F59)
+	price, err := parseEastmoneyPrice(resp.Data.F43Raw, resp.Data.F60Raw, resp.Data.F59)
 	if err != nil {
-		return nil, fmt.Errorf("invalid price precision for HK stock %s: %w", symbol, err)
-	}
-	if !price.IsPositive() {
-		return nil, fmt.Errorf("non-positive price for HK stock %s", symbol)
+		return nil, fmt.Errorf("invalid price for HK stock %s: %w", symbol, err)
 	}
 
 	slog.Info("eastmoney HK stock price fetched from API", "symbol", symbol, "price", price)

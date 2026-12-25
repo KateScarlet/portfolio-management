@@ -43,7 +43,46 @@ func firstSyncScheduler(schedulers []*scheduler.AccountSyncScheduler) *scheduler
 	return nil
 }
 
-func ListAccounts(db *gorm.DB) app.HandlerFunc {
+func enrichSyncSummary(cfg models.AccountSyncConfig, syncSched *scheduler.AccountSyncScheduler) *models.AccountSyncSummary {
+	summary := cfg.ToSummary()
+	if syncSched == nil || syncSched.Registry() == nil || syncSched.Cipher() == nil || len(cfg.EncryptedCredentials) == 0 {
+		return summary
+	}
+	provider, ok := syncSched.Registry().Get(cfg.Provider)
+	if !ok {
+		return summary
+	}
+	creds, err := syncSched.Cipher().DecryptCredentials(cfg.EncryptedCredentials)
+	if err != nil {
+		return summary
+	}
+	var optionValues map[string]string
+	for _, f := range provider.Meta().CredentialFields {
+		// Strictly expose only non-secret option/selector fields (e.g. scopes),
+		// never API keys, app keys, or other credentials.
+		if f.Secret || len(f.Options) == 0 {
+			continue
+		}
+		val := strings.TrimSpace(creds[f.Key])
+		if val == "" {
+			val = strings.TrimSpace(f.DefaultValue)
+		}
+		if val == "" {
+			continue
+		}
+		if optionValues == nil {
+			optionValues = make(map[string]string)
+		}
+		optionValues[f.Key] = val
+	}
+	if len(optionValues) > 0 {
+		summary.OptionValues = optionValues
+	}
+	return summary
+}
+
+func ListAccounts(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncScheduler) app.HandlerFunc {
+	syncSched := firstSyncScheduler(syncSchedulers)
 	return func(ctx context.Context, c *app.RequestContext) {
 		user := middleware.GetUser(c)
 		if user == nil {
@@ -64,7 +103,7 @@ func ListAccounts(db *gorm.DB) app.HandlerFunc {
 		}
 		configMap := make(map[uuid.UUID]*models.AccountSyncSummary, len(configs))
 		for i := range configs {
-			configMap[configs[i].AccountID] = configs[i].ToSummary()
+			configMap[configs[i].AccountID] = enrichSyncSummary(configs[i], syncSched)
 		}
 
 		resp := make([]AccountResponse, len(accounts))
@@ -235,7 +274,7 @@ func CreateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 		syncSched.ScheduleAccount(account.ID)
 		c.JSON(consts.StatusCreated, AccountResponse{
 			Account:    account,
-			SyncConfig: syncCfg.ToSummary(),
+			SyncConfig: enrichSyncSummary(syncCfg, syncSched),
 		})
 	}
 }
@@ -445,7 +484,14 @@ func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 							merged[k] = trimmed
 						}
 					}
-					if strings.TrimSpace(merged["scopes"]) != prevScopes {
+					normalizeScopes := func(raw string) string {
+						s := strings.ToLower(strings.TrimSpace(raw))
+						if s == "" {
+							return "all"
+						}
+						return s
+					}
+					if normalizeScopes(merged["scopes"]) != normalizeScopes(prevScopes) {
 						cfgUpdates["cursor"] = ""
 						cfg.Cursor = ""
 					}
@@ -459,6 +505,7 @@ func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 					hint := accountsync.MaskCredentialHint(merged, meta.CredentialFields)
 					cfgUpdates["encrypted_credentials"] = enc
 					cfgUpdates["credentials_hint"] = hint
+					cfg.EncryptedCredentials = enc
 					cfg.CredentialsHint = hint
 				}
 
@@ -468,11 +515,11 @@ func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 					}
 					reschedule = true
 				}
-				syncSummary = cfg.ToSummary()
+				syncSummary = enrichSyncSummary(cfg, syncSched)
 			} else if account.IsAPIManaged() {
 				var cfg models.AccountSyncConfig
 				if err := tx.Where("account_id = ? AND user_id = ?", account.ID, user.UserID).First(&cfg).Error; err == nil {
-					syncSummary = cfg.ToSummary()
+					syncSummary = enrichSyncSummary(cfg, syncSched)
 				}
 			}
 			return nil

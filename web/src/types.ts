@@ -137,6 +137,7 @@ export interface AccountSyncSummary {
   status: AccountSyncStatus
   lastSyncedAt?: string
   lastError?: string
+  optionValues?: Record<string, string>
 }
 
 export interface Account {

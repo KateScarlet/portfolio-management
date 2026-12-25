@@ -103,6 +103,7 @@ func TestNotifier_PerChannelTogglesThresholdsAndSummaryTimestamps(t *testing.T) 
 	bk := &fakeChannel{name: "bark", enabled: true, priceEnabled: true, driftEnabled: true, summaryOn: false, threshold: decimal.NewFromInt(3)}
 
 	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"sina": failingFXSource{}})
+	t.Cleanup(router.Close)
 	n := NewNotifier(db, router)
 	n.channels = []notifications.Channel{tg, bk}
 
@@ -164,6 +165,7 @@ func TestNotifier_AbortsSummaryOnFXFailure(t *testing.T) {
 
 	tg := &fakeChannel{name: "telegram", enabled: true, priceEnabled: false, driftEnabled: false, summaryOn: true}
 	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"sina": failingFXSource{}})
+	t.Cleanup(router.Close)
 	n := NewNotifier(db, router)
 	n.channels = []notifications.Channel{tg}
 
@@ -199,6 +201,7 @@ func TestNotifier_PriceAlertDistinguishesMarkets(t *testing.T) {
 
 	bk := &fakeChannel{name: "bark", enabled: true, priceEnabled: true, driftEnabled: false, summaryOn: false, threshold: decimal.NewFromInt(3)}
 	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"sina": failingFXSource{}})
+	t.Cleanup(router.Close)
 	n := NewNotifier(db, router)
 	n.channels = []notifications.Channel{bk}
 

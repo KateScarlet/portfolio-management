@@ -3,7 +3,10 @@ package handlers
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"uuid"
@@ -227,6 +230,17 @@ func TestTransferBetween_SuccessAndEdgeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Missing target rejected.
+	cMissing := newFundCtx(testUserID, testPortfolioID, "POST", "/api/portfolios/"+testPortfolioID.String()+"/funds/transfer-between", map[string]any{
+		"currency":          "CNY",
+		"amount":            "100",
+		"targetPortfolioId": "",
+	})
+	TransferBetween(db)(context.Background(), cMissing)
+	if cMissing.Response.StatusCode() != consts.StatusBadRequest {
+		t.Fatalf("expected 400 for missing target portfolio, got %d", cMissing.Response.StatusCode())
+	}
+
 	// Same portfolio rejected.
 	cSame := newFundCtx(testUserID, testPortfolioID, "POST", "/api/portfolios/"+testPortfolioID.String()+"/funds/transfer-between", map[string]any{
 		"currency":          "CNY",
@@ -260,7 +274,7 @@ func TestTransferBetween_SuccessAndEdgeCases(t *testing.T) {
 		t.Fatalf("expected 403 for unowned target portfolio, got %d", cForbidden.Response.StatusCode())
 	}
 
-	// Insufficient balance rejected without touching target.
+	// Insufficient balance rejected without touching target or writing transactions.
 	cInsufficient := newFundCtx(testUserID, testPortfolioID, "POST", "/api/portfolios/"+testPortfolioID.String()+"/funds/transfer-between", map[string]any{
 		"currency":          "CNY",
 		"amount":            "999",
@@ -269,6 +283,12 @@ func TestTransferBetween_SuccessAndEdgeCases(t *testing.T) {
 	TransferBetween(db)(context.Background(), cInsufficient)
 	if cInsufficient.Response.StatusCode() != consts.StatusBadRequest {
 		t.Fatalf("expected 400 for insufficient balance, got %d", cInsufficient.Response.StatusCode())
+	}
+	var targetFunds, transactionCount int64
+	db.Model(&models.AvailableFund{}).Where("portfolio_id = ?", targetPID).Count(&targetFunds)
+	db.Model(&models.FundTransaction{}).Where("portfolio_id IN ?", []uuid.UUID{testPortfolioID, targetPID}).Count(&transactionCount)
+	if targetFunds != 0 || transactionCount != 0 {
+		t.Fatalf("expected complete rollback, target funds=%d transactions=%d", targetFunds, transactionCount)
 	}
 
 	// Valid transfer between portfolios.
@@ -366,6 +386,119 @@ func TestConvertCurrency_SuccessAndValidation(t *testing.T) {
 	}
 }
 
+func TestConvertCurrency_AllowsTinyNonZeroRemainder(t *testing.T) {
+	db := setupTestDB(t)
+	fromAmount := decimal.RequireFromString("0.00000002")
+	toAmount := decimal.RequireFromString("0.00000014")
+	rate := decimal.RequireFromString("7")
+
+	if err := db.Create(&models.AvailableFund{
+		ID:          uuid.New(),
+		UserID:      testUserID,
+		PortfolioID: testPortfolioID,
+		Currency:    "USD",
+		Amount:      decimal.RequireFromString("0.00000003"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := newUserCtx("POST", "/api/funds/convert", map[string]any{
+		"fromCurrency": "USD",
+		"toCurrency":   "CNY",
+		"fromAmount":   fromAmount,
+		"toAmount":     toAmount,
+		"exchangeRate": rate,
+	})
+	ConvertCurrency(db)(context.Background(), c)
+
+	if c.Response.StatusCode() != 201 {
+		t.Fatalf("expected 201, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+
+	expectedRemainder := decimal.RequireFromString("0.00000001")
+	if got := getAvailableFundAmount(t, db, testUserID, testPortfolioID, "USD"); !got.Equal(expectedRemainder) {
+		t.Fatalf("expected tiny USD remainder %s, got %s", expectedRemainder, got)
+	}
+	if got := getAvailableFundAmount(t, db, testUserID, testPortfolioID, "CNY"); !got.Equal(toAmount) {
+		t.Fatalf("expected CNY amount %s, got %s", toAmount, got)
+	}
+}
+
+func TestAddAvailableFund_ConcurrentCreditsDoNotLoseUpdates(t *testing.T) {
+	db := setupTestDB(t)
+	const workers = 24
+
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			<-start
+			errs <- db.Transaction(func(tx *gorm.DB) error {
+				return addAvailableFund(tx, testUserID, testPortfolioID, "USD", decimal.NewFromInt(1))
+			})
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent credit failed: %v", err)
+		}
+	}
+
+	if got := getAvailableFundAmount(t, db, testUserID, testPortfolioID, "USD"); !got.Equal(decimal.NewFromInt(workers)) {
+		t.Fatalf("expected all %d credits to be retained, got %s", workers, got)
+	}
+}
+
+func TestDeductAvailableFund_ConcurrentDebitsCannotOverspend(t *testing.T) {
+	db := setupTestDB(t)
+	if err := db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Currency: "USD", Amount: decimal.NewFromInt(100),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 10
+	start := make(chan struct{})
+	results := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			<-start
+			results <- db.Transaction(func(tx *gorm.DB) error {
+				return deductAvailableFund(tx, testUserID, testPortfolioID, "USD", decimal.NewFromInt(15))
+			})
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	succeeded := 0
+	for err := range results {
+		if err == nil {
+			succeeded++
+			continue
+		}
+		var httpErr *httpError
+		if !errors.As(err, &httpErr) || httpErr.status != 400 {
+			t.Fatalf("unexpected concurrent debit error: %v", err)
+		}
+	}
+	if succeeded != 6 {
+		t.Fatalf("expected exactly 6 successful debits, got %d", succeeded)
+	}
+
+	if got := getAvailableFundAmount(t, db, testUserID, testPortfolioID, "USD"); !got.Equal(decimal.NewFromInt(10)) {
+		t.Fatalf("expected 10 USD remaining, got %s", got)
+	}
+}
+
 func TestListFundTransactions_FilterAndPagination(t *testing.T) {
 	db := setupTestDB(t)
 	base := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
@@ -398,6 +531,23 @@ func TestListFundTransactions_FilterAndPagination(t *testing.T) {
 		t.Fatalf("unexpected paginated transactions: %+v", pageItems)
 	}
 
+	// Clamped maxPageLimit still returns remaining items with accurate X-Total-Count.
+	cClamped := newFundCtx(testUserID, testPortfolioID, "GET", fmt.Sprintf("/api/portfolios/%s/funds/transactions?limit=%d&offset=1", testPortfolioID, maxPageLimit+50), nil)
+	ListFundTransactions(db)(context.Background(), cClamped)
+	if cClamped.Response.StatusCode() != consts.StatusOK {
+		t.Fatalf("expected 200 for clamped limit, got %d", cClamped.Response.StatusCode())
+	}
+	if got := string(cClamped.Response.Header.Peek("X-Total-Count")); got != "3" {
+		t.Fatalf("expected X-Total-Count=3 for clamped limit, got %q", got)
+	}
+	var clampedItems []models.FundTransaction
+	if err := json.Unmarshal(cClamped.Response.Body(), &clampedItems); err != nil {
+		t.Fatal(err)
+	}
+	if len(clampedItems) != 2 {
+		t.Fatalf("expected 2 remaining transactions after offset=1, got %d", len(clampedItems))
+	}
+
 	// Filter by type.
 	cFilter := newFundCtx(testUserID, testPortfolioID, "GET", "/api/portfolios/"+testPortfolioID.String()+"/funds/transactions?type=transfer_in", nil)
 	ListFundTransactions(db)(context.Background(), cFilter)
@@ -408,11 +558,16 @@ func TestListFundTransactions_FilterAndPagination(t *testing.T) {
 		t.Fatalf("expected X-Total-Count=2 for filtered type, got %q", got)
 	}
 
-	// Invalid pagination parameter returns 400.
+	// Invalid pagination parameters return 400.
 	cBadLimit := newFundCtx(testUserID, testPortfolioID, "GET", "/api/portfolios/"+testPortfolioID.String()+"/funds/transactions?limit=0", nil)
 	ListFundTransactions(db)(context.Background(), cBadLimit)
 	if cBadLimit.Response.StatusCode() != consts.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid limit, got %d", cBadLimit.Response.StatusCode())
+	}
+	cBadOffset := newFundCtx(testUserID, testPortfolioID, "GET", "/api/portfolios/"+testPortfolioID.String()+"/funds/transactions?offset=-1", nil)
+	ListFundTransactions(db)(context.Background(), cBadOffset)
+	if cBadOffset.Response.StatusCode() != consts.StatusBadRequest {
+		t.Fatalf("expected 400 for negative offset, got %d", cBadOffset.Response.StatusCode())
 	}
 }
 
@@ -430,11 +585,12 @@ func TestFundPrincipal_IncludesAPIHoldingsAndExcludesManualHoldings(t *testing.T
 		t.Fatal(err)
 	}
 
-	// Net CNY transfer: 1000 - 250 = 750.
+	// Net CNY transfer: 1000 - 250 = 750 ("buy" and "convert" must be ignored).
 	// Net HKD transfer: 100 - 100 = 0 (omitted from GetFundPrincipal).
 	txs := []models.FundTransaction{
 		{ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, Type: "transfer_in", Amount: decimal.NewFromInt(1000), Currency: "CNY"},
 		{ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, Type: "transfer_out", Amount: decimal.NewFromInt(250), Currency: "CNY"},
+		{ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, Type: "buy", Amount: decimal.NewFromInt(500), Currency: "CNY"},
 		{ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, Type: "transfer_in", Amount: decimal.NewFromInt(100), Currency: "HKD"},
 		{ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, Type: "transfer_out", Amount: decimal.NewFromInt(100), Currency: "HKD"},
 		{ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, Type: "convert", Amount: decimal.NewFromInt(999), Currency: "CNY"},
@@ -445,12 +601,17 @@ func TestFundPrincipal_IncludesAPIHoldingsAndExcludesManualHoldings(t *testing.T
 		}
 	}
 
-	// API holding cost (100 USD) counts toward principal; manual holding cost (500 USD) does not.
+	// API holding costs (100 USD + 300 CNY) count toward principal; manual holding cost (500 USD) does not.
 	holdings := []models.Holding{
 		{
 			ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: apiAccID,
 			AssetId: "stocks", Symbol: "AAPL.US", Name: "Apple", Currency: "USD",
 			Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(120), Value: decimal.NewFromInt(120), Cost: decimal.NewFromInt(100),
+		},
+		{
+			ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: apiAccID,
+			AssetId: "stocks", Symbol: "001811.CNOF", Name: "基金", Currency: "CNY",
+			Shares: decimal.NewFromInt(150), Price: decimal.NewFromInt(2), Value: decimal.NewFromInt(300), Cost: decimal.NewFromInt(300),
 		},
 		{
 			ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: manualAccID,
@@ -480,8 +641,8 @@ func TestFundPrincipal_IncludesAPIHoldingsAndExcludesManualHoldings(t *testing.T
 	if len(rows) != 2 {
 		t.Fatalf("expected 2 non-zero currencies (CNY, USD), got %+v", rows)
 	}
-	if rows[0].Currency != "CNY" || !rows[0].Amount.Equal(decimal.NewFromInt(750)) {
-		t.Fatalf("expected CNY=750, got %+v", rows[0])
+	if rows[0].Currency != "CNY" || !rows[0].Amount.Equal(decimal.NewFromInt(1050)) {
+		t.Fatalf("expected CNY=1050 (750 transfer + 300 API cost), got %+v", rows[0])
 	}
 	if rows[1].Currency != "USD" || !rows[1].Amount.Equal(decimal.NewFromInt(100)) {
 		t.Fatalf("expected USD=100, got %+v", rows[1])
@@ -489,23 +650,23 @@ func TestFundPrincipal_IncludesAPIHoldingsAndExcludesManualHoldings(t *testing.T
 
 	// Verify CalcPrincipal and CalcPrincipalByUser with mocked FX rate (1 USD = 7 CNY).
 	fx := &countingFXSource{rate: decimal.NewFromInt(7)}
-	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"counting": fx})
+	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"sina": fx})
 	t.Cleanup(router.Close)
 
 	totalPortfolio, err := CalcPrincipal(db, testUserID, testPortfolioID, "CNY", router)
 	if err != nil {
 		t.Fatalf("CalcPrincipal failed: %v", err)
 	}
-	// 750 CNY + 100 USD * 7 = 1450 CNY
-	if !totalPortfolio.Equal(decimal.NewFromInt(1450)) {
-		t.Fatalf("expected portfolio principal 1450, got %s", totalPortfolio)
+	// 1050 CNY + 100 USD * 7 = 1750 CNY
+	if !totalPortfolio.Equal(decimal.NewFromInt(1750)) {
+		t.Fatalf("expected portfolio principal 1750, got %s", totalPortfolio)
 	}
 
 	totalUser, err := CalcPrincipalByUser(db, testUserID, "CNY", router)
 	if err != nil {
 		t.Fatalf("CalcPrincipalByUser failed: %v", err)
 	}
-	if !totalUser.Equal(decimal.NewFromInt(1450)) {
-		t.Fatalf("expected user principal 1450, got %s", totalUser)
+	if !totalUser.Equal(decimal.NewFromInt(1750)) {
+		t.Fatalf("expected user principal 1750, got %s", totalUser)
 	}
 }

@@ -5,14 +5,12 @@ import (
 	"encoding/json/v2"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 	"uuid"
 
 	"portfolio-management/internal/accountsync"
 	"portfolio-management/internal/accountsync/binance"
-	"portfolio-management/internal/marketsource"
 	"portfolio-management/internal/scheduler"
 	"portfolio-management/models"
 
@@ -218,226 +216,9 @@ func TestAPIAccount_CreateReadOnlyProtectionAndConvert(t *testing.T) {
 	if len(metas) == 0 || metas[0].ID != "binance" {
 		t.Fatalf("expected binance provider, got %+v", metas)
 	}
-
-	// Keep httptest imported/used if needed for future end-to-end sync test
-	_ = httptest.NewRecorder()
 }
 
-func TestReconcile_TradesDividendsAndSnapshotHybridIdempotency(t *testing.T) {
-	db := setupTestDB(t)
-
-	portfolio := models.Portfolio{
-		ID: uuid.New(), UserID: testUserID, Name: "主组合", IsDefault: true,
-	}
-	apiAccount := models.Account{
-		ID: uuid.New(), UserID: testUserID, Name: "Binance Stocks", ManagementType: models.AccountManagementAPI,
-	}
-	if err := db.Create(&portfolio).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&apiAccount).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := models.AccountSyncConfig{
-		AccountID:         apiAccount.ID,
-		UserID:            testUserID,
-		TargetPortfolioID: portfolio.ID,
-		Provider:          "binance",
-		SyncMode:          models.AccountSyncModeTransactions,
-	}
-
-	t1 := time.Date(2026, 11, 1, 14, 30, 0, 0, time.UTC)
-	t2 := time.Date(2026, 11, 10, 15, 0, 0, 0, time.UTC)
-	tDiv := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
-
-	payload := &accountsync.SyncPayload{
-		Positions: []accountsync.SyncedPosition{
-			{
-				AssetId:   "stocks",
-				Symbol:    "AAPL",
-				Name:      "AAPL",
-				Market:    "US",
-				Currency:  "USD",
-				Shares:    decimal.RequireFromString("5"), // 2 opening balance + 4 bought - 1 sold = 5
-				Price:     decimal.RequireFromString("200"),
-				CostPrice: decimal.RequireFromString("200"),
-			},
-		},
-		Trades: []accountsync.SyncedTrade{
-			{
-				ExternalID: "binance:eq_trade:exec-1",
-				AssetId:    "stocks",
-				Symbol:     "AAPL",
-				Name:       "AAPL",
-				Market:     "US",
-				Currency:   "USD",
-				Type:       "buy",
-				Date:       t1,
-				Shares:     decimal.RequireFromString("4"),
-				Price:      decimal.RequireFromString("180"),
-				Fee:        decimal.RequireFromString("0.5"),
-			},
-			{
-				ExternalID: "binance:eq_trade:exec-2",
-				AssetId:    "stocks",
-				Symbol:     "AAPL",
-				Name:       "AAPL",
-				Market:     "US",
-				Currency:   "USD",
-				Type:       "sell",
-				Date:       t2,
-				Shares:     decimal.RequireFromString("1"),
-				Price:      decimal.RequireFromString("195"),
-				Fee:        decimal.RequireFromString("0.2"),
-			},
-		},
-		Dividends: []accountsync.SyncedDividend{
-			{
-				ExternalID:  "binance:corp_action:9001",
-				Symbol:      "AAPL",
-				Market:      "US",
-				Currency:    "USD",
-				PaymentDate: tDiv,
-				GrossAmount: decimal.RequireFromString("2.50"),
-				TaxAmount:   decimal.Zero,
-				Type:        "cash",
-				Note:        "Binance 公司行动现金分红 (EQ_AAPL)",
-			},
-		},
-	}
-
-	res1, err := accountsync.Reconcile(context.Background(), db, cfg, payload)
-	if err != nil {
-		t.Fatalf("first Reconcile failed: %v", err)
-	}
-	if res1.Created != 1 || res1.TradesAdded != 2 || res1.DividendsAdded != 1 {
-		t.Fatalf("unexpected first reconcile result: %+v", res1)
-	}
-
-	var holdings []models.Holding
-	if err := db.Where("account_id = ?", cfg.AccountID).Find(&holdings).Error; err != nil {
-		t.Fatalf("query holdings: %v", err)
-	}
-	if len(holdings) != 1 {
-		t.Fatalf("expected 1 holding, got %d", len(holdings))
-	}
-	h := holdings[0]
-	if h.Symbol != "AAPL.US" || !h.Shares.Equal(decimal.RequireFromString("5")) {
-		t.Fatalf("unexpected holding: symbol=%s shares=%s", h.Symbol, h.Shares)
-	}
-	if !h.TotalDividends.Equal(decimal.RequireFromString("2.50")) {
-		t.Fatalf("expected TotalDividends 2.50, got %s", h.TotalDividends)
-	}
-
-	lots, err := models.LoadLots(db, h.ID)
-	if err != nil {
-		t.Fatalf("load lots: %v", err)
-	}
-	// Expect 3 lots: 2 tracked trades + 1 balancing opening lot (+2 shares)
-	if len(lots) != 3 {
-		t.Fatalf("expected 3 lots (2 trades + 1 balancing), got %d: %+v", len(lots), lots)
-	}
-
-	// Second reconcile with exact same payload must be 100% idempotent.
-	res2, err := accountsync.Reconcile(context.Background(), db, cfg, payload)
-	if err != nil {
-		t.Fatalf("second Reconcile failed: %v", err)
-	}
-	if res2.TradesAdded != 0 || res2.DividendsAdded != 0 || res2.Created != 0 || res2.Updated != 1 {
-		t.Fatalf("expected idempotent second reconcile, got %+v", res2)
-	}
-}
-
-func TestReconcile_PartialSnapshotDoesNotZeroMissingHoldings(t *testing.T) {
-	db := setupTestDB(t)
-
-	portfolio := models.Portfolio{
-		ID: uuid.New(), UserID: testUserID, Name: "主组合", IsDefault: true,
-	}
-	apiAccount := models.Account{
-		ID: uuid.New(), UserID: testUserID, Name: "Binance Partial", ManagementType: models.AccountManagementAPI,
-	}
-	if err := db.Create(&portfolio).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&apiAccount).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := models.AccountSyncConfig{
-		AccountID:         apiAccount.ID,
-		UserID:            testUserID,
-		TargetPortfolioID: portfolio.ID,
-		Provider:          "binance",
-		SyncMode:          models.AccountSyncModeSnapshot,
-	}
-
-	// Initial full snapshot with BTC and AAPL.
-	fullPayload := &accountsync.SyncPayload{
-		Positions: []accountsync.SyncedPosition{
-			{
-				AssetId: "stocks", Symbol: "BTC", Name: "BTC", Market: "CRYPTO", Currency: "USD",
-				Shares: decimal.RequireFromString("0.5"), Price: decimal.RequireFromString("90000"), CostPrice: decimal.RequireFromString("90000"),
-			},
-			{
-				AssetId: "stocks", Symbol: "AAPL", Name: "AAPL", Market: "US", Currency: "USD",
-				Shares: decimal.RequireFromString("3"), Price: decimal.RequireFromString("200"), CostPrice: decimal.RequireFromString("200"),
-			},
-		},
-	}
-	if _, err := accountsync.Reconcile(context.Background(), db, cfg, fullPayload); err != nil {
-		t.Fatalf("initial full Reconcile failed: %v", err)
-	}
-
-	// Partial snapshot missing AAPL (e.g. Funding/Tokenized endpoint failed): AAPL must NOT be zeroed out.
-	partialPayload := &accountsync.SyncPayload{
-		PartialSnapshot: true,
-		Warnings:        []string{"资金账户(Funding)拉取失败，已跳过缺失持仓清零"},
-		Positions: []accountsync.SyncedPosition{
-			{
-				AssetId: "stocks", Symbol: "BTC", Name: "BTC", Market: "CRYPTO", Currency: "USD",
-				Shares: decimal.RequireFromString("0.5"), Price: decimal.RequireFromString("91000"), CostPrice: decimal.RequireFromString("90000"),
-			},
-		},
-	}
-	partialRes, err := accountsync.Reconcile(context.Background(), db, cfg, partialPayload)
-	if err != nil {
-		t.Fatalf("partial Reconcile failed: %v", err)
-	}
-	if partialRes.Cleared != 0 || !partialRes.Partial || len(partialRes.Warnings) != 1 {
-		t.Fatalf("expected Partial=true, Cleared=0, 1 warning; got %+v", partialRes)
-	}
-
-	var aapl models.Holding
-	if err := db.Where("account_id = ? AND symbol = ?", apiAccount.ID, "AAPL.US").First(&aapl).Error; err != nil {
-		t.Fatalf("query AAPL.US after partial reconcile: %v", err)
-	}
-	if !aapl.Shares.Equal(decimal.RequireFromString("3")) {
-		t.Fatalf("expected AAPL.US shares to remain 3 after partial snapshot, got %s", aapl.Shares)
-	}
-
-	// Full snapshot missing AAPL (PartialSnapshot=false): AAPL should be zeroed out as vanished.
-	completeMissingPayload := &accountsync.SyncPayload{
-		PartialSnapshot: false,
-		Positions:       partialPayload.Positions,
-	}
-	clearRes, err := accountsync.Reconcile(context.Background(), db, cfg, completeMissingPayload)
-	if err != nil {
-		t.Fatalf("complete Reconcile failed: %v", err)
-	}
-	if clearRes.Cleared != 1 {
-		t.Fatalf("expected Cleared=1 on complete snapshot, got %+v", clearRes)
-	}
-	if err := db.Where("account_id = ? AND symbol = ?", apiAccount.ID, "AAPL.US").First(&aapl).Error; err != nil {
-		t.Fatalf("query AAPL.US after complete reconcile: %v", err)
-	}
-	if !aapl.Shares.IsZero() {
-		t.Fatalf("expected AAPL.US shares to be 0 after complete snapshot, got %s", aapl.Shares)
-	}
-}
-
-func TestReconcile_PreservesOpeningCost_BalancingSellDate_AndManualCostOverride(t *testing.T) {
+func TestAPIAccount_ManualCostOverridePreservedAcrossReconcile(t *testing.T) {
 	db := setupTestDB(t)
 
 	portfolio := models.Portfolio{
@@ -463,7 +244,7 @@ func TestReconcile_PreservesOpeningCost_BalancingSellDate_AndManualCostOverride(
 
 	tBuy := time.Date(2026, 11, 1, 14, 30, 0, 0, time.UTC)
 
-	// 1. Initial hybrid sync: 2 opening shares + 3 tracked buy shares @ 180 = 5 shares, market price 200, no broker CostPrice.
+	// 1. Initial hybrid sync: 2 opening shares @ 200 + 3 tracked buy shares @ 180 = 5 shares.
 	payload1 := &accountsync.SyncPayload{
 		Positions: []accountsync.SyncedPosition{
 			{
@@ -483,29 +264,12 @@ func TestReconcile_PreservesOpeningCost_BalancingSellDate_AndManualCostOverride(
 		t.Fatalf("payload1 reconcile: %v", err)
 	}
 
-	// 2. Market price jumps to 260 on next sync; opening lot cost MUST NOT drift from 200 to 260.
-	payload2 := &accountsync.SyncPayload{
-		Positions: []accountsync.SyncedPosition{
-			{
-				AssetId: "stocks", Symbol: "AAPL", Name: "AAPL", Market: "US", Currency: "USD",
-				Shares: decimal.RequireFromString("5"), Price: decimal.RequireFromString("260"), CostPrice: decimal.Zero,
-			},
-		},
-	}
-	if _, err := accountsync.Reconcile(context.Background(), db, cfg, payload2); err != nil {
-		t.Fatalf("payload2 reconcile: %v", err)
-	}
-
 	var aapl models.Holding
 	if err := db.Where("account_id = ? AND symbol = ?", apiAccount.ID, "AAPL.US").First(&aapl).Error; err != nil {
 		t.Fatal(err)
 	}
-	// Total cost should stay 2*200 + 3*180 = 940 (not 2*260 + 3*180 = 1060).
-	if !aapl.Cost.Equal(decimal.RequireFromString("940")) {
-		t.Fatalf("opening lot cost drifted after price jump: expected 940, got %s", aapl.Cost)
-	}
 
-	// 3. User manually overrides API holding costPrice to 150 via UpdateHolding.
+	// 2. User manually overrides API holding costPrice to 150 via UpdateHolding.
 	costCtx := newResourceCtx("PATCH", "/api/portfolios/"+portfolio.ID.String()+"/holdings/"+aapl.ID.String(), map[string]any{
 		"costPrice": "150",
 	})
@@ -518,8 +282,8 @@ func TestReconcile_PreservesOpeningCost_BalancingSellDate_AndManualCostOverride(
 		t.Fatalf("expected 200 on API costPrice override, got %d: %s", costCtx.Response.StatusCode(), costCtx.Response.Body())
 	}
 
-	// 4. Subsequent sync (even with broker CostPrice=220) must preserve user's 150 override.
-	payload3 := &accountsync.SyncPayload{
+	// 3. Subsequent sync (even with broker CostPrice=220) must preserve user's 150 override.
+	payload2 := &accountsync.SyncPayload{
 		Positions: []accountsync.SyncedPosition{
 			{
 				AssetId: "stocks", Symbol: "AAPL", Name: "AAPL", Market: "US", Currency: "USD",
@@ -527,8 +291,8 @@ func TestReconcile_PreservesOpeningCost_BalancingSellDate_AndManualCostOverride(
 			},
 		},
 	}
-	if _, err := accountsync.Reconcile(context.Background(), db, cfg, payload3); err != nil {
-		t.Fatalf("payload3 reconcile: %v", err)
+	if _, err := accountsync.Reconcile(context.Background(), db, cfg, payload2); err != nil {
+		t.Fatalf("payload2 reconcile: %v", err)
 	}
 	if err := db.Where("id = ?", aapl.ID).First(&aapl).Error; err != nil {
 		t.Fatal(err)
@@ -537,113 +301,11 @@ func TestReconcile_PreservesOpeningCost_BalancingSellDate_AndManualCostOverride(
 	if !aapl.Cost.Equal(decimal.RequireFromString("840")) {
 		t.Fatalf("manual cost override was not preserved after sync: expected 840, got %s", aapl.Cost)
 	}
-
-	// 5. Negative diff (tracked buys = 4 @ 100, live position = 3): balancing sell lot must be placed
-	// AFTER the tracked buy so RecalcSellLotCosts computes proportional cost 100 (NOT 0).
-	negPayload := &accountsync.SyncPayload{
-		Positions: []accountsync.SyncedPosition{
-			{
-				AssetId: "stocks", Symbol: "MSFT", Name: "MSFT", Market: "US", Currency: "USD",
-				Shares: decimal.RequireFromString("3"), Price: decimal.RequireFromString("120"), CostPrice: decimal.Zero,
-			},
-		},
-		Trades: []accountsync.SyncedTrade{
-			{
-				ExternalID: "binance:eq_trade:msft-1", AssetId: "stocks", Symbol: "MSFT", Name: "MSFT",
-				Market: "US", Currency: "USD", Type: "buy", Date: tBuy,
-				Shares: decimal.RequireFromString("4"), Price: decimal.RequireFromString("100"), Fee: decimal.Zero,
-			},
-		},
-	}
-	if _, err := accountsync.Reconcile(context.Background(), db, cfg, negPayload); err != nil {
-		t.Fatalf("negPayload reconcile: %v", err)
-	}
-	var msft models.Holding
-	if err := db.Where("account_id = ? AND symbol = ?", apiAccount.ID, "MSFT.US").First(&msft).Error; err != nil {
-		t.Fatal(err)
-	}
-	msftLots, err := models.LoadLots(db, msft.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var foundSell bool
-	for _, l := range msftLots {
-		if l.Type == "sell" {
-			foundSell = true
-			if !l.Date.After(tBuy) {
-				t.Fatalf("expected balancing sell lot date after tracked buy (%v), got %v", tBuy, l.Date)
-			}
-			if !l.Cost.Equal(decimal.RequireFromString("100")) {
-				t.Fatalf("expected balancing sell lot cost 100 (proportional), got %s", l.Cost)
-			}
-		}
-	}
-	if !foundSell {
-		t.Fatalf("expected a balancing sell lot for MSFT.US")
-	}
-	if !msft.Cost.Equal(decimal.RequireFromString("300")) {
-		t.Fatalf("expected remaining MSFT.US cost 300, got %s", msft.Cost)
-	}
-}
-
-func TestAccountSyncScheduler_RecoverStaleSyncingOnStart(t *testing.T) {
-	db := setupTestDB(t)
-	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	portfolio := models.Portfolio{
-		ID: uuid.New(), UserID: testUserID, Name: "主组合", IsDefault: true,
-	}
-	apiAccount := models.Account{
-		ID: uuid.New(), UserID: testUserID, Name: "Stuck Sync Account", ManagementType: models.AccountManagementAPI,
-	}
-	if err := db.Create(&portfolio).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&apiAccount).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	enc, err := cipher.EncryptCredentials(accountsync.Credentials{"apiKey": "k", "apiSecret": "s"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stuckCfg := models.AccountSyncConfig{
-		AccountID:            apiAccount.ID,
-		UserID:               testUserID,
-		Provider:             "binance",
-		TargetPortfolioID:    portfolio.ID,
-		EncryptedCredentials: enc,
-		SyncMode:             models.AccountSyncModeSnapshot,
-		SyncIntervalMinutes:  0,
-		Enabled:              false,
-		Status:               models.AccountSyncStatusSyncing,
-	}
-	if err := db.Create(&stuckCfg).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	reg := accountsync.NewRegistry(binance.New())
-	sched := scheduler.NewAccountSyncScheduler(db, reg, cipher, nil)
-	defer sched.Stop()
-
-	var recovered models.AccountSyncConfig
-	if err := db.First(&recovered, "account_id = ?", apiAccount.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if recovered.Status != models.AccountSyncStatusError {
-		t.Fatalf("expected stale syncing status to recover to error, got %q", recovered.Status)
-	}
-	if recovered.LastError == "" {
-		t.Fatalf("expected recovery last_error message to be populated")
-	}
 }
 
 func TestAPIAccount_HideAndUnhideHolding(t *testing.T) {
 	db := setupTestDB(t)
-	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
+	router := testRouter()
 	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
@@ -842,13 +504,18 @@ func TestUpdateAccount_TargetPortfolioConflictReturns409(t *testing.T) {
 	if err := db.Create(&apiAcc).Error; err != nil {
 		t.Fatal(err)
 	}
+	enc, err := cipher.EncryptCredentials(accountsync.Credentials{"apiKey": "k", "apiSecret": "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := models.AccountSyncConfig{
-		AccountID:         apiAcc.ID,
-		UserID:            testUserID,
-		Provider:          "binance",
-		TargetPortfolioID: portfolioA.ID,
-		SyncMode:          "snapshot",
-		Enabled:           true,
+		AccountID:            apiAcc.ID,
+		UserID:               testUserID,
+		Provider:             "binance",
+		TargetPortfolioID:    portfolioA.ID,
+		EncryptedCredentials: enc,
+		SyncMode:             "snapshot",
+		Enabled:              true,
 	}
 	if err := db.Create(&cfg).Error; err != nil {
 		t.Fatal(err)
@@ -1078,5 +745,115 @@ func TestExchangeProviderOAuthCode_ResetsErrorStatusToIdle(t *testing.T) {
 	}
 	if saved.Status != models.AccountSyncStatusSuccess {
 		t.Fatalf("expected success status preserved, got %q", saved.Status)
+	}
+}
+
+func TestAPIAccount_OptionValuesAndScopesCursorNormalization(t *testing.T) {
+	db := setupTestDB(t)
+	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := accountsync.NewRegistry(binance.New())
+	sched := scheduler.NewAccountSyncScheduler(db, reg, cipher, nil)
+	defer sched.Stop()
+
+	portfolio := models.Portfolio{ID: uuid.New(), UserID: testUserID, Name: "主组合", IsDefault: true}
+	apiAcc := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Binance Opts", ManagementType: models.AccountManagementAPI}
+	if err := db.Create(&portfolio).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+	enc, err := cipher.EncryptCredentials(accountsync.Credentials{
+		"apiKey":    "super-key-12345678",
+		"apiSecret": "super-secret-value",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := models.AccountSyncConfig{
+		AccountID:            apiAcc.ID,
+		UserID:               testUserID,
+		Provider:             "binance",
+		TargetPortfolioID:    portfolio.ID,
+		EncryptedCredentials: enc,
+		CredentialsHint:      "supe****5678",
+		SyncMode:             models.AccountSyncModeTransactions,
+		Cursor:               `{"equityTradeLastMs":1790000000000}`,
+		Enabled:              true,
+		Status:               models.AccountSyncStatusSuccess,
+	}
+	if err := db.Create(&cfg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// ListAccounts with scheduler exposes default "all" for scopes, never apiKey/apiSecret.
+	listCtx := newResourceCtx("GET", "/api/accounts", nil)
+	ListAccounts(db, sched)(context.Background(), listCtx)
+	if listCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", listCtx.Response.StatusCode(), listCtx.Response.Body())
+	}
+	var listed []AccountResponse
+	if err := json.Unmarshal(listCtx.Response.Body(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].SyncConfig == nil {
+		t.Fatalf("unexpected list response: %+v", listed)
+	}
+	opts := listed[0].SyncConfig.OptionValues
+	if opts["scopes"] != "all" {
+		t.Fatalf("expected default scopes='all', got %+v", opts)
+	}
+	if _, hasKey := opts["apiKey"]; hasKey {
+		t.Fatalf("apiKey must never be exposed in OptionValues")
+	}
+	if _, hasSecret := opts["apiSecret"]; hasSecret {
+		t.Fatalf("apiSecret must never be exposed in OptionValues")
+	}
+
+	// Updating scopes from "" to "all" is equivalent and must preserve cursor.
+	updEqCtx := newResourceCtx("PATCH", "/api/accounts/"+apiAcc.ID.String(), map[string]any{
+		"syncConfig": map[string]any{
+			"credentials": map[string]string{"scopes": "all"},
+		},
+	})
+	updEqCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	UpdateAccount(db, sched)(context.Background(), updEqCtx)
+	if updEqCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200 on equivalent scopes update, got %d: %s", updEqCtx.Response.StatusCode(), updEqCtx.Response.Body())
+	}
+	var saved models.AccountSyncConfig
+	if err := db.First(&saved, "account_id = ?", apiAcc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Cursor == "" {
+		t.Fatalf("expected cursor preserved when changing scopes '' -> 'all'")
+	}
+
+	// Updating scopes from "all" to "us_stocks" must reset cursor and return updated optionValues.
+	updChgCtx := newResourceCtx("PATCH", "/api/accounts/"+apiAcc.ID.String(), map[string]any{
+		"syncConfig": map[string]any{
+			"credentials": map[string]string{"scopes": "us_stocks"},
+		},
+	})
+	updChgCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	UpdateAccount(db, sched)(context.Background(), updChgCtx)
+	if updChgCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200 on scopes change, got %d: %s", updChgCtx.Response.StatusCode(), updChgCtx.Response.Body())
+	}
+	var updatedResp AccountResponse
+	if err := json.Unmarshal(updChgCtx.Response.Body(), &updatedResp); err != nil {
+		t.Fatal(err)
+	}
+	if updatedResp.SyncConfig == nil || updatedResp.SyncConfig.OptionValues["scopes"] != "us_stocks" {
+		t.Fatalf("expected updated response optionValues.scopes='us_stocks', got %+v", updatedResp.SyncConfig)
+	}
+	if err := db.First(&saved, "account_id = ?", apiAcc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Cursor != "" {
+		t.Fatalf("expected cursor reset when changing scopes 'all' -> 'us_stocks', got %q", saved.Cursor)
 	}
 }

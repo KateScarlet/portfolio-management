@@ -1,5 +1,4 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
-import type { ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import * as api from "../api"
 import type { PortfolioAnalytics, PortfolioSummary } from "../types"
@@ -9,15 +8,7 @@ vi.mock("../api", () => ({
   fetchSummaryAnalytics: vi.fn(),
 }))
 
-vi.mock("recharts", async () => {
-  const actual = await vi.importActual<typeof import("recharts")>("recharts")
-  return {
-    ...actual,
-    ResponsiveContainer: ({ children }: { children: ReactNode }) => (
-      <div style={{ width: 800, height: 320 }}>{children}</div>
-    ),
-  }
-})
+vi.mock("recharts", async () => await import("../test/rechartsMock"))
 
 const summary: PortfolioSummary = {
   total: "150000",

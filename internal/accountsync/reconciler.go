@@ -106,6 +106,14 @@ func Reconcile(ctx context.Context, db *gorm.DB, cfg models.AccountSyncConfig, p
 	return res, nil
 }
 
+func isRawHoldingDisplayName(name, symbol string) bool {
+	trimmed := strings.TrimSpace(name)
+	if base, ok := strings.CutSuffix(trimmed, "（含代币化）"); ok {
+		trimmed = strings.TrimSpace(base)
+	}
+	return marketsource.IsRawSymbolName(trimmed, symbol)
+}
+
 // ReconcileTx applies a normalized SyncPayload inside an existing database transaction
 // so callers can atomically persist holdings alongside sync status, cursor, and rotated credentials.
 func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload) (*ReconcileResult, error) {
@@ -138,12 +146,25 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 			return err
 		}
 
+		dirtyKeys := make(map[string]bool)
 		ensureHolding := func(symbol, name, market, assetID, currency string, price decimal.Decimal, date time.Time, fromLivePosition bool) (*models.Holding, string, bool, error) {
 			symbol, name, market, assetID, currency = normalizePositionIdentity(symbol, name, market, assetID, currency)
 			key := holdingKey(symbol, name, assetID)
 			if h, ok := byKey[key]; ok {
-				if name != "" && (fromLivePosition || h.Name == "" || h.Name == h.Symbol) {
-					h.Name = name
+				if name != "" {
+					prevName := h.Name
+					existingRaw := isRawHoldingDisplayName(h.Name, h.Symbol)
+					incomingRaw := isRawHoldingDisplayName(name, h.Symbol)
+					if existingRaw {
+						if !incomingRaw || h.Name == "" {
+							h.Name = name
+						}
+					} else if fromLivePosition && !incomingRaw {
+						h.Name = name
+					}
+					if h.Name != prevName {
+						dirtyKeys[key] = true
+					}
 				}
 				if market != "" {
 					h.Market = market
@@ -181,7 +202,6 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 
 		posByKey := make(map[string]SyncedPosition, len(payload.Positions))
 		createdKeys := make(map[string]bool)
-		dirtyKeys := make(map[string]bool)
 
 		// 1. Ensure holdings for all live positions.
 		for _, rawPos := range payload.Positions {
@@ -504,9 +524,22 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 		// 5. Zero out vanished holdings that no longer exist on the remote account.
 		// Skip destructive zeroing whenever the provider reports a partial snapshot so
 		// upstream sub-endpoint failures cannot wipe out existing holdings.
+		// When SyncedMarkets is populated, only clean up holdings within those markets.
 		if !payload.PartialSnapshot {
+			var syncedMarketSet map[string]bool
+			if len(payload.SyncedMarkets) > 0 {
+				syncedMarketSet = make(map[string]bool, len(payload.SyncedMarkets))
+				for _, m := range payload.SyncedMarkets {
+					if upper := strings.ToUpper(strings.TrimSpace(m)); upper != "" {
+						syncedMarketSet[upper] = true
+					}
+				}
+			}
 			for key, h := range byKey {
 				if _, inPos := posByKey[key]; inPos || h.Shares.IsZero() {
+					continue
+				}
+				if len(syncedMarketSet) > 0 && !syncedMarketSet[strings.ToUpper(strings.TrimSpace(h.Market))] {
 					continue
 				}
 				lots, err := models.LoadLots(tx, h.ID)

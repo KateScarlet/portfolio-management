@@ -194,7 +194,7 @@ func main() {
 	api.POST("/account-providers/test", handlers.TestProviderCredentials(accountSyncRegistry))
 	api.POST("/account-providers/oauth/url", handlers.BuildProviderOAuthURL(database, accountSyncScheduler))
 	api.POST("/account-providers/oauth/exchange", handlers.ExchangeProviderOAuthCode(database, accountSyncScheduler))
-	api.GET("/accounts", handlers.ListAccounts(database))
+	api.GET("/accounts", handlers.ListAccounts(database, accountSyncScheduler))
 	api.POST("/accounts", handlers.CreateAccount(database, accountSyncScheduler))
 	api.PATCH("/accounts/:id", handlers.UpdateAccount(database, accountSyncScheduler))
 	api.DELETE("/accounts/:id", handlers.DeleteAccount(database, accountSyncScheduler))

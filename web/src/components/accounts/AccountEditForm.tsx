@@ -44,7 +44,13 @@ export default function AccountEditForm({
       portfolios[0]?.id ||
       ""
   )
-  const [credentials, setCredentials] = useState<Record<string, string>>({})
+  const initialOptionValues = useMemo(
+    () => account.syncConfig?.optionValues ?? {},
+    [account.syncConfig?.optionValues]
+  )
+  const [credentials, setCredentials] = useState<Record<string, string>>(() => ({
+    ...initialOptionValues,
+  }))
   const [oauthCallback, setOAuthCallback] = useState("")
   const [oauthSessionId, setOAuthSessionId] = useState("")
   const [syncMode, setSyncMode] = useState<AccountSyncMode>(
@@ -55,19 +61,22 @@ export default function AccountEditForm({
   )
   const [syncEnabled, setSyncEnabled] = useState(account.syncConfig?.enabled ?? true)
   const [accountHoldings, setAccountHoldings] = useState<Holding[]>([])
-  const [loadingHoldings, setLoadingHoldings] = useState(false)
+  const [loadedHoldingsAccountId, setLoadedHoldingsAccountId] = useState<string | null>(null)
   const [showVisibleHoldings, setShowVisibleHoldings] = useState(false)
   const [togglingHoldingId, setTogglingHoldingId] = useState<string | null>(null)
 
   const isBusy = pendingAction !== null
   const isSaving = pendingAction === account.id
   const isAPI = account.managementType === "api"
+  const loadingHoldings =
+    isAPI &&
+    typeof api.fetchAccountHoldings === "function" &&
+    loadedHoldingsAccountId !== account.id
   const providerMeta = providers.find((p) => p.id === account.syncConfig?.provider)
 
   useEffect(() => {
     if (!isAPI || typeof api.fetchAccountHoldings !== "function") return
     let active = true
-    setLoadingHoldings(true)
     api
       .fetchAccountHoldings(account.id, { includeHidden: true })
       .then((list) => {
@@ -77,7 +86,7 @@ export default function AccountEditForm({
         // Non-fatal if holdings endpoint is unavailable
       })
       .finally(() => {
-        if (active) setLoadingHoldings(false)
+        if (active) setLoadedHoldingsAccountId(account.id)
       })
     return () => {
       active = false
@@ -196,7 +205,15 @@ export default function AccountEditForm({
       if (isAPI) {
         const nonEmptyCreds: Record<string, string> = {}
         for (const [k, v] of Object.entries(credentials)) {
-          if (v.trim()) nonEmptyCreds[k] = v.trim()
+          const trimmed = v.trim()
+          if (!trimmed) continue
+          if (
+            Object.prototype.hasOwnProperty.call(initialOptionValues, k) &&
+            trimmed === (initialOptionValues[k] || "").trim()
+          ) {
+            continue
+          }
+          nonEmptyCreds[k] = trimmed
         }
         payload.syncConfig = {
           targetPortfolioId: targetPortfolioId || undefined,
@@ -280,6 +297,7 @@ export default function AccountEditForm({
             portfolios={portfolios}
             targetPortfolioId={targetPortfolioId}
             credentials={credentials}
+            optionValues={initialOptionValues}
             syncMode={syncMode}
             syncInterval={syncInterval}
             syncEnabled={syncEnabled}

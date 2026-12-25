@@ -16,7 +16,7 @@ var (
 	emptyTestRouter *marketsource.Router
 	testDBSuite     = testdb.NewSuite("handlers", func(db *gorm.DB) error {
 		if err := db.AutoMigrate(
-			&models.Portfolio{}, &models.Account{}, &models.Holding{}, &models.HoldingLot{},
+			&models.Portfolio{}, &models.Account{}, &models.AccountSyncConfig{}, &models.Holding{}, &models.HoldingLot{},
 			&models.Setting{}, &models.PortfolioRecord{}, &models.AvailableFund{},
 			&models.FundTransaction{}, &models.User{}, &models.WebAuthnCredential{},
 			&models.WebAuthnSession{}, &models.Dividend{},
@@ -24,13 +24,20 @@ var (
 		); err != nil {
 			return err
 		}
-		if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_available_funds_unique ON available_funds(user_id, portfolio_id, currency)").Error; err != nil {
-			return err
+		for _, stmt := range []string{
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_available_funds_unique ON available_funds(user_id, portfolio_id, currency)",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_user_group_name ON tags(user_id, LOWER(group_name), LOWER(name))",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_portfolio_symbol_account ON holdings(portfolio_id, symbol, account_id) WHERE symbol != ''",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_portfolio_name_asset_account ON holdings(portfolio_id, name, asset_id, account_id) WHERE symbol = ''",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_holding_lots_holding_external_id ON holding_lots(holding_id, external_id) WHERE external_id != ''",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_dividend_events_holding_external_id ON dividend_events(holding_id, external_id) WHERE external_id != ''",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_users_sso ON users(sso_provider, sso_id) WHERE sso_provider != ''",
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				return err
+			}
 		}
-		if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_user_group_name ON tags(user_id, LOWER(group_name), LOWER(name))").Error; err != nil {
-			return err
-		}
-		return db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_portfolio_symbol_account ON holdings(portfolio_id, symbol, account_id) WHERE symbol != ''").Error
+		return nil
 	})
 )
 

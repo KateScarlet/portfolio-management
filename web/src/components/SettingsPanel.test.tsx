@@ -263,7 +263,7 @@ describe("SettingsPanel", () => {
     ).toBe(100)
   })
 
-  it("renders associated asset name labels and degrades narrow stacked-bar labels", () => {
+  it("renders associated asset name labels and degrades narrow stacked-bar labels", async () => {
     renderPanel({
       settings: {
         ...DEFAULT_SETTINGS,
@@ -277,6 +277,10 @@ describe("SettingsPanel", () => {
       },
     })
     fireEvent.click(screen.getByTitle("设置"))
+    await waitFor(() => {
+      expect(api.fetchSnapshotStatus).toHaveBeenCalledOnce()
+      expect(api.fetchMarketSources).toHaveBeenCalledOnce()
+    })
 
     const expectedNames = ["股票", "债券", "现金", "商品", "加密货币", "房地产/REITs", "其他"]
     for (const name of expectedNames) {

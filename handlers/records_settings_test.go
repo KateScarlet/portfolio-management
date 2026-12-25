@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -278,6 +277,7 @@ func TestCreateRecord_ConvertsAvailableFundsCurrency(t *testing.T) {
 	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{
 		"sina": &mockExchangeSource{rates: map[string]decimal.Decimal{"USDCNY": decimal.NewFromFloat(7.2)}},
 	})
+	t.Cleanup(router.Close)
 
 	c := newUserCtx("POST", "/api/records", nil)
 	CreateRecord(db, router)(context.Background(), c)
@@ -477,337 +477,6 @@ func TestGetAvailableFunds_HidesZeroAmount(t *testing.T) {
 	}
 }
 
-func TestTransferIn_Success(t *testing.T) {
-	db := setupTestDB(t)
-
-	c := newUserCtx("POST", "/api/funds/transfer-in", map[string]any{"currency": "USD", "amount": 3000, "note": "test"})
-	TransferIn(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 201 {
-		t.Fatalf("expected 201, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
-	}
-
-	var af models.AvailableFund
-	db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "USD").First(&af)
-	if !af.Amount.Equal(decimal.NewFromInt(3000)) {
-		t.Errorf("expected 3000, got %s", af.Amount)
-	}
-
-	var tx models.FundTransaction
-	db.Where("portfolio_id = ? AND type = ?", testPortfolioID, "transfer_in").First(&tx)
-	if !tx.Amount.Equal(decimal.NewFromInt(3000)) || tx.Currency != "USD" {
-		t.Errorf("expected transaction 3000 USD, got %s %s", tx.Amount, tx.Currency)
-	}
-}
-
-func TestTransferOut_InsufficientFunds(t *testing.T) {
-	db := setupTestDB(t)
-	db.Create(&models.AvailableFund{
-		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
-		Currency: "HKD", Amount: decimal.NewFromInt(100),
-	})
-
-	c := newUserCtx("POST", "/api/funds/transfer-out", map[string]any{"currency": "HKD", "amount": 200})
-	TransferOut(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400 for insufficient funds, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestTransferOut_Success(t *testing.T) {
-	db := setupTestDB(t)
-	db.Create(&models.AvailableFund{
-		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
-		Currency: "HKD", Amount: decimal.NewFromInt(100),
-	})
-
-	c := newUserCtx("POST", "/api/funds/transfer-out", map[string]any{"currency": "HKD", "amount": 50, "note": "withdraw"})
-	TransferOut(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 201 {
-		t.Fatalf("expected 201, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
-	}
-
-	var af models.AvailableFund
-	db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "HKD").First(&af)
-	if !af.Amount.Equal(decimal.NewFromInt(50)) {
-		t.Errorf("expected 50, got %s", af.Amount)
-	}
-}
-
-func TestAddAvailableFund_ConcurrentCreditsDoNotLoseUpdates(t *testing.T) {
-	db := setupTestDB(t)
-	const workers = 24
-
-	start := make(chan struct{})
-	errs := make(chan error, workers)
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Go(func() {
-			<-start
-			errs <- db.Transaction(func(tx *gorm.DB) error {
-				return addAvailableFund(tx, testUserID, testPortfolioID, "USD", decimal.NewFromInt(1))
-			})
-		})
-	}
-	close(start)
-	wg.Wait()
-	close(errs)
-
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent credit failed: %v", err)
-		}
-	}
-
-	var fund models.AvailableFund
-	if err := db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "USD").First(&fund).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !fund.Amount.Equal(decimal.NewFromInt(workers)) {
-		t.Fatalf("expected all %d credits to be retained, got %s", workers, fund.Amount)
-	}
-}
-
-func TestDeductAvailableFund_ConcurrentDebitsCannotOverspend(t *testing.T) {
-	db := setupTestDB(t)
-	if err := db.Create(&models.AvailableFund{
-		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
-		Currency: "USD", Amount: decimal.NewFromInt(100),
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	const workers = 10
-	start := make(chan struct{})
-	results := make(chan error, workers)
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Go(func() {
-			<-start
-			results <- db.Transaction(func(tx *gorm.DB) error {
-				return deductAvailableFund(tx, testUserID, testPortfolioID, "USD", decimal.NewFromInt(15))
-			})
-		})
-	}
-	close(start)
-	wg.Wait()
-	close(results)
-
-	succeeded := 0
-	for err := range results {
-		if err == nil {
-			succeeded++
-			continue
-		}
-		var httpErr *httpError
-		if !errors.As(err, &httpErr) || httpErr.status != 400 {
-			t.Fatalf("unexpected concurrent debit error: %v", err)
-		}
-	}
-	if succeeded != 6 {
-		t.Fatalf("expected exactly 6 successful debits, got %d", succeeded)
-	}
-
-	var fund models.AvailableFund
-	if err := db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "USD").First(&fund).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !fund.Amount.Equal(decimal.NewFromInt(10)) {
-		t.Fatalf("expected 10 USD remaining, got %s", fund.Amount)
-	}
-}
-
-func TestTransferBetween_SuccessAndTransactionHistory(t *testing.T) {
-	db := setupTestDB(t)
-	targetPortfolioID := uuid.New()
-	if err := db.Create(&models.Portfolio{
-		ID: targetPortfolioID, UserID: testUserID, Name: "Target",
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&models.AvailableFund{
-		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
-		Currency: "USD", Amount: decimal.NewFromInt(1000),
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	c := newUserCtx("POST", "/api/funds/transfer-between", map[string]any{
-		"currency": "USD", "amount": 250,
-		"targetPortfolioId": targetPortfolioID.String(), "note": "rebalance",
-	})
-	TransferBetween(db)(context.Background(), c)
-	if c.Response.StatusCode() != 201 {
-		t.Fatalf("expected 201, got %d: %s", c.Response.StatusCode(), c.Response.Body())
-	}
-
-	assertFundAmount := func(portfolioID uuid.UUID, want decimal.Decimal) {
-		t.Helper()
-		var fund models.AvailableFund
-		if err := db.Where("portfolio_id = ? AND currency = ?", portfolioID, "USD").First(&fund).Error; err != nil {
-			t.Fatal(err)
-		}
-		if !fund.Amount.Equal(want) {
-			t.Fatalf("portfolio %s: expected %s USD, got %s", portfolioID, want, fund.Amount)
-		}
-	}
-	assertFundAmount(testPortfolioID, decimal.NewFromInt(750))
-	assertFundAmount(targetPortfolioID, decimal.NewFromInt(250))
-
-	listCtx := newUserCtx("GET", "/api/funds/transactions?type=transfer_out", nil)
-	ListFundTransactions(db)(context.Background(), listCtx)
-	if listCtx.Response.StatusCode() != 200 {
-		t.Fatalf("list: expected 200, got %d: %s", listCtx.Response.StatusCode(), listCtx.Response.Body())
-	}
-	var transactions []models.FundTransaction
-	if err := json.Unmarshal(listCtx.Response.Body(), &transactions); err != nil {
-		t.Fatal(err)
-	}
-	if len(transactions) != 1 || transactions[0].Type != "transfer_out" ||
-		transactions[0].TargetPortfolioID == nil || *transactions[0].TargetPortfolioID != targetPortfolioID ||
-		transactions[0].Note != "rebalance" {
-		t.Fatalf("unexpected source transaction history: %+v", transactions)
-	}
-
-	var targetTx models.FundTransaction
-	if err := db.Where("portfolio_id = ? AND type = ?", targetPortfolioID, "transfer_in").First(&targetTx).Error; err != nil {
-		t.Fatal(err)
-	}
-	if targetTx.TargetPortfolioID == nil || *targetTx.TargetPortfolioID != testPortfolioID || !targetTx.Amount.Equal(decimal.NewFromInt(250)) {
-		t.Fatalf("unexpected target transaction: %+v", targetTx)
-	}
-}
-
-func TestTransferBetween_InsufficientFundsRollsBack(t *testing.T) {
-	db := setupTestDB(t)
-	targetPortfolioID := uuid.New()
-	if err := db.Create(&models.Portfolio{
-		ID: targetPortfolioID, UserID: testUserID, Name: "Target",
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&models.AvailableFund{
-		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
-		Currency: "CNY", Amount: decimal.NewFromInt(100),
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	c := newUserCtx("POST", "/api/funds/transfer-between", map[string]any{
-		"currency": "CNY", "amount": 200, "targetPortfolioId": targetPortfolioID.String(),
-	})
-	TransferBetween(db)(context.Background(), c)
-	if c.Response.StatusCode() != 400 {
-		t.Fatalf("expected 400, got %d: %s", c.Response.StatusCode(), c.Response.Body())
-	}
-
-	var source models.AvailableFund
-	if err := db.Where("portfolio_id = ? AND currency = ?", testPortfolioID, "CNY").First(&source).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !source.Amount.Equal(decimal.NewFromInt(100)) {
-		t.Fatalf("expected source balance unchanged, got %s", source.Amount)
-	}
-	var targetFunds, transactionCount int64
-	db.Model(&models.AvailableFund{}).Where("portfolio_id = ?", targetPortfolioID).Count(&targetFunds)
-	db.Model(&models.FundTransaction{}).Where("portfolio_id IN ?", []uuid.UUID{testPortfolioID, targetPortfolioID}).Count(&transactionCount)
-	if targetFunds != 0 || transactionCount != 0 {
-		t.Fatalf("expected complete rollback, target funds=%d transactions=%d", targetFunds, transactionCount)
-	}
-}
-
-func TestTransferBetween_ValidatesTargetOwnership(t *testing.T) {
-	db := setupTestDB(t)
-	otherPortfolioID := uuid.New()
-	if err := db.Create(&models.Portfolio{
-		ID: otherPortfolioID, UserID: uuid.New(), Name: "Other user's portfolio",
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	tests := []struct {
-		name   string
-		target string
-		want   int
-	}{
-		{name: "missing target", target: "", want: 400},
-		{name: "malformed target", target: "not-a-uuid", want: 400},
-		{name: "same portfolio", target: testPortfolioID.String(), want: 400},
-		{name: "other user's portfolio", target: otherPortfolioID.String(), want: 403},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := newUserCtx("POST", "/api/funds/transfer-between", map[string]any{
-				"currency": "USD", "amount": 1, "targetPortfolioId": tt.target,
-			})
-			TransferBetween(db)(context.Background(), c)
-			if c.Response.StatusCode() != tt.want {
-				t.Fatalf("expected %d, got %d: %s", tt.want, c.Response.StatusCode(), c.Response.Body())
-			}
-		})
-	}
-}
-
-func TestTransferIn_MissingCurrency(t *testing.T) {
-	db := setupTestDB(t)
-
-	c := newUserCtx("POST", "/api/funds/transfer-in", map[string]any{"amount": 100})
-	TransferIn(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400 for missing currency, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestConvertCurrency_AllowsTinyNonZeroRemainder(t *testing.T) {
-	db := setupTestDB(t)
-	fromAmount := decimal.RequireFromString("0.00000002")
-	toAmount := decimal.RequireFromString("0.00000014")
-	rate := decimal.RequireFromString("7")
-
-	if err := db.Create(&models.AvailableFund{
-		ID:          uuid.New(),
-		UserID:      testUserID,
-		PortfolioID: testPortfolioID,
-		Currency:    "USD",
-		Amount:      decimal.RequireFromString("0.00000003"),
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	c := newUserCtx("POST", "/api/funds/convert", map[string]any{
-		"fromCurrency": "USD",
-		"toCurrency":   "CNY",
-		"fromAmount":   fromAmount,
-		"toAmount":     toAmount,
-		"exchangeRate": rate,
-	})
-	ConvertCurrency(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 201 {
-		t.Fatalf("expected 201, got %d: %s", c.Response.StatusCode(), c.Response.Body())
-	}
-
-	var usd models.AvailableFund
-	if err := db.Where("portfolio_id = ? AND currency = ?", testPortfolioID, "USD").First(&usd).Error; err != nil {
-		t.Fatal(err)
-	}
-	expectedRemainder := decimal.RequireFromString("0.00000001")
-	if !usd.Amount.Equal(expectedRemainder) {
-		t.Fatalf("expected tiny USD remainder %s, got %s", expectedRemainder, usd.Amount)
-	}
-
-	var cny models.AvailableFund
-	if err := db.Where("portfolio_id = ? AND currency = ?", testPortfolioID, "CNY").First(&cny).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !cny.Amount.Equal(toAmount) {
-		t.Fatalf("expected CNY amount %s, got %s", toAmount, cny.Amount)
-	}
-}
-
 type mockSSEWriter struct {
 	buf bytes.Buffer
 }
@@ -892,6 +561,7 @@ func TestMarketSources_StreamsResultsBeforeAllJobsComplete(t *testing.T) {
 		"fast": &stubMarketSource{name: "fast"},
 		"slow": &stubMarketSource{name: "slow", release: releaseCh},
 	})
+	t.Cleanup(router.Close)
 
 	// 7 jobs (> maxConcurrentTest=5): 1 fast + 6 slow.
 	// Fast job must stream immediately before slow jobs are released.
@@ -1052,7 +722,7 @@ func TestUpdateCardLayout_SaveAndGet(t *testing.T) {
 			{ID: "performance", Width: "compact"},
 		},
 	}
-	c := newUserCtx("PUT", "/api/settings/card-layout", reqBody)
+	c := newResourceCtx("PUT", "/api/settings/card-layout", reqBody)
 	UpdateCardLayout(db)(context.Background(), c)
 
 	if c.Response.StatusCode() != 200 {
@@ -1090,20 +760,22 @@ func TestUpdateCardLayout_SaveAndGet(t *testing.T) {
 func TestUpdateCardLayout_Validation(t *testing.T) {
 	db := setupTestDB(t)
 	cases := []struct {
-		name   string
-		layout []CardLayoutItem
+		name    string
+		layout  []CardLayoutItem
+		wantErr string
 	}{
-		{"empty", []CardLayoutItem{}},
-		{"unknown_id", []CardLayoutItem{{ID: "unknown", Width: "full"}}},
-		{"duplicate_id", []CardLayoutItem{{ID: "dashboard", Width: "compact"}, {ID: "dashboard", Width: "full"}}},
-		{"invalid_width", []CardLayoutItem{{ID: "dashboard", Width: "half"}}},
+		{"empty", []CardLayoutItem{}, "layout 不能为空"},
+		{"unknown_id", []CardLayoutItem{{ID: "unknown", Width: "full"}}, "不支持的卡片 ID"},
+		{"duplicate_id", []CardLayoutItem{{ID: "dashboard", Width: "compact"}, {ID: "dashboard", Width: "full"}}, "重复的卡片 ID"},
+		{"invalid_width", []CardLayoutItem{{ID: "dashboard", Width: "half"}}, "不支持的卡片宽度"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := newUserCtx("PUT", "/api/settings/card-layout", map[string]any{"layout": tc.layout})
+			c := newResourceCtx("PUT", "/api/settings/card-layout", map[string]any{"layout": tc.layout})
 			UpdateCardLayout(db)(context.Background(), c)
-			if c.Response.StatusCode() != 400 {
-				t.Fatalf("expected 400 for %s, got %d: %s", tc.name, c.Response.StatusCode(), c.Response.Body())
+			body := string(c.Response.Body())
+			if c.Response.StatusCode() != 400 || !strings.Contains(body, tc.wantErr) {
+				t.Fatalf("expected 400 containing %q for %s, got %d: %s", tc.wantErr, tc.name, c.Response.StatusCode(), body)
 			}
 		})
 	}

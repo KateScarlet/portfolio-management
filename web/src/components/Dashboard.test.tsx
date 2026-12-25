@@ -1,18 +1,9 @@
 import { render, screen } from "@testing-library/react"
-import type { ReactNode } from "react"
 import { describe, expect, it, vi } from "vite-plus/test"
 import type { Portfolio } from "../types"
 import Dashboard from "./Dashboard"
 
-vi.mock("recharts", async () => {
-  const actual = await vi.importActual<typeof import("recharts")>("recharts")
-  return {
-    ...actual,
-    ResponsiveContainer: ({ children }: { children: ReactNode }) => (
-      <div style={{ width: 320, height: 240 }}>{children}</div>
-    ),
-  }
-})
+vi.mock("recharts", async () => await import("../test/rechartsMock"))
 
 const portfolio: Portfolio = {
   id: "p1",

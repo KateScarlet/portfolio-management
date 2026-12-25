@@ -92,6 +92,7 @@ type SyncPayload struct {
 	NextCursor         string
 	UpdatedCredentials Credentials // Optional rotated OAuth tokens to persist back encrypted
 	PartialSnapshot    bool        // True when any position-source or classification API failed; reconciler must not zero out missing holdings
+	SyncedMarkets      []string    // Optional normalized markets covered by Positions (empty means all markets); Step 5 skips holdings outside this set
 	Warnings           []string    // Non-fatal partial sync warnings surfaced to logs and status
 }
 

@@ -19,7 +19,6 @@ import (
 
 func TestGetPortfolioAnalytics_FullFlow(t *testing.T) {
 	db := setupTestDB(t)
-	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
 
 	now := time.Now().UTC()
 	t0 := now.AddDate(0, -3, 0)
@@ -85,7 +84,7 @@ func TestGetPortfolioAnalytics_FullFlow(t *testing.T) {
 
 	params := param.Params{{Key: "pid", Value: testPortfolioID.String()}}
 	c := makeAuthedContext(testUserID, params, "range=ALL&currency=CNY")
-	GetPortfolioAnalytics(db, router)(context.Background(), c)
+	GetPortfolioAnalytics(db, testRouter())(context.Background(), c)
 	if c.Response.StatusCode() != consts.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), c.Response.Body())
 	}
@@ -113,18 +112,17 @@ func TestGetPortfolioAnalytics_FullFlow(t *testing.T) {
 
 func TestGetPortfolioAnalytics_InvalidRangeAndForbidden(t *testing.T) {
 	db := setupTestDB(t)
-	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
 	params := param.Params{{Key: "pid", Value: testPortfolioID.String()}}
 
 	bad := makeAuthedContext(testUserID, params, "range=5Y")
-	GetPortfolioAnalytics(db, router)(context.Background(), bad)
+	GetPortfolioAnalytics(db, testRouter())(context.Background(), bad)
 	if bad.Response.StatusCode() != consts.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid range, got %d", bad.Response.StatusCode())
 	}
 
 	otherUser := uuid.New()
 	forbidden := makeAuthedContext(otherUser, params, "range=ALL")
-	GetPortfolioAnalytics(db, router)(context.Background(), forbidden)
+	GetPortfolioAnalytics(db, testRouter())(context.Background(), forbidden)
 	if forbidden.Response.StatusCode() != consts.StatusForbidden {
 		t.Fatalf("expected 403 for non-owner, got %d", forbidden.Response.StatusCode())
 	}
@@ -134,6 +132,7 @@ func TestGetPortfolioAnalytics_MultiCurrencyCachesFX(t *testing.T) {
 	db := setupTestDB(t)
 	fx := &countingFXSource{rate: decimal.RequireFromString("7.2")}
 	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"sina": fx})
+	t.Cleanup(router.Close)
 
 	now := time.Now().UTC()
 	t0 := now.AddDate(0, -1, 0)
@@ -238,10 +237,8 @@ func TestGetPortfolioAnalytics_WithBenchmarkAndGracefulError(t *testing.T) {
 	params := param.Params{{Key: "pid", Value: testPortfolioID.String()}}
 
 	// 1. Invalid benchmark returns 400
-	badRouter := marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
-	t.Cleanup(badRouter.Close)
 	badCtx := makeAuthedContext(testUserID, params, "range=ALL&benchmark=INVALID")
-	GetPortfolioAnalytics(db, badRouter)(context.Background(), badCtx)
+	GetPortfolioAnalytics(db, testRouter())(context.Background(), badCtx)
 	if badCtx.Response.StatusCode() != consts.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid benchmark, got %d", badCtx.Response.StatusCode())
 	}

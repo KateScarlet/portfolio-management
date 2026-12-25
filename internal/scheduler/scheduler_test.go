@@ -44,13 +44,16 @@ func setupTestDB(t *testing.T) *gorm.DB {
 	return schedulerTestSuite.DB(t)
 }
 
-func setupTestRouter(db *gorm.DB) *marketsource.Router {
-	return marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
+func setupTestRouter(t *testing.T, db *gorm.DB) *marketsource.Router {
+	t.Helper()
+	r := marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
+	t.Cleanup(r.Close)
+	return r
 }
 
 func TestPriceScheduler_StopIdempotent(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	s.Stop()
 	s.Stop()
 	if !s.stopped {
@@ -60,7 +63,7 @@ func TestPriceScheduler_StopIdempotent(t *testing.T) {
 
 func TestPriceScheduler_TriggerSyncForPortfolio(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	if !s.TriggerSyncForPortfolio(uuid.MustParse("00000000-0000-0000-0000-000000000001"), uuid.MustParse("00000000-0000-0000-0000-000000000010")) {
@@ -70,7 +73,7 @@ func TestPriceScheduler_TriggerSyncForPortfolio(t *testing.T) {
 
 func TestPriceScheduler_TriggerSyncRejectedAfterStop(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	s.Stop()
 
 	userID := uuid.New()
@@ -91,7 +94,7 @@ func TestPriceScheduler_TriggerSyncRejectedAfterStop(t *testing.T) {
 
 func TestPriceScheduler_ConcurrentTriggerSync_NoDuplicateStates(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	const goroutines = 100
@@ -122,7 +125,7 @@ func TestPriceScheduler_ConcurrentTriggerSync_NoDuplicateStates(t *testing.T) {
 
 func TestPriceScheduler_ConcurrentTriggerSyncForPortfolioSync_NoDuplicateStates(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	const goroutines = 50
@@ -149,7 +152,7 @@ func TestPriceScheduler_ConcurrentTriggerSyncForPortfolioSync_NoDuplicateStates(
 
 func TestPriceScheduler_ConcurrentDifferentPortfolios(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	const goroutines = 50
@@ -177,7 +180,7 @@ func TestPriceScheduler_ConcurrentDifferentPortfolios(t *testing.T) {
 
 func TestPriceScheduler_TriggerSyncForPortfolioSync_ReturnsFalseWhenBusy(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	userID := uuid.New()
@@ -199,7 +202,7 @@ func TestPriceScheduler_TriggerSyncForPortfolioSync_ReturnsFalseWhenBusy(t *test
 
 func TestPriceScheduler_StopPortfolioAndStopUser(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	s.Stop()
 
 	userA := uuid.New()
@@ -308,5 +311,69 @@ func TestPriceScheduler_SyncDeduplicatesTargetsAndBatchUpdates(t *testing.T) {
 	}
 	if !byID[h3.ID].Price.Equal(decimal.NewFromInt(400)) || !byID[h3.ID].Value.Equal(decimal.NewFromInt(2000)) {
 		t.Fatalf("unexpected h3 after batch update: price=%s value=%s", byID[h3.ID].Price, byID[h3.ID].Value)
+	}
+}
+
+func TestPriceScheduler_BackfillsRawSymbolNameOnly(t *testing.T) {
+	db := setupTestDB(t)
+	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{
+		"sina": &namedStubQuoteSource{
+			name: "sina",
+			quotes: map[string]*marketsource.Quote{
+				"US|QQQM.US": {Symbol: "QQQM.US", Name: "QQQM", Price: decimal.RequireFromString("280.38"), Currency: "USD"},
+				"US|AAPL.US": {Symbol: "AAPL.US", Name: "AAPL", Price: decimal.RequireFromString("230"), Currency: "USD"},
+			},
+		},
+		"yahoo": &namedStubQuoteSource{
+			name: "yahoo",
+			quotes: map[string]*marketsource.Quote{
+				"US|QQQM.US": {Symbol: "QQQM.US", Name: "Invesco NASDAQ 100 ETF", Price: decimal.RequireFromString("280.38"), Currency: "USD"},
+				"US|AAPL.US": {Symbol: "AAPL.US", Name: "Apple Inc.", Price: decimal.RequireFromString("230"), Currency: "USD"},
+			},
+		},
+	})
+	t.Cleanup(router.Close)
+
+	s := New(db, router)
+	t.Cleanup(s.Stop)
+
+	userID := uuid.New()
+	portfolioID := uuid.New()
+	accID := uuid.New()
+
+	rawHolding := models.Holding{
+		ID: uuid.New(), UserID: userID, PortfolioID: portfolioID, AccountID: accID,
+		AssetId: "stocks", Symbol: "QQQM.US", Name: "QQQM", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(4),
+	}
+	namedHolding := models.Holding{
+		ID: uuid.New(), UserID: userID, PortfolioID: portfolioID, AccountID: accID,
+		AssetId: "stocks", Symbol: "AAPL.US", Name: "苹果公司自定义名", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(2),
+	}
+	if err := db.Create(&rawHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&namedHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	status, ok := s.TriggerSyncForPortfolioSync(userID, portfolioID)
+	if !ok || status.LastSyncErr != "" {
+		t.Fatalf("price sync failed: ok=%v status=%+v", ok, status)
+	}
+
+	var gotRaw, gotNamed models.Holding
+	if err := db.First(&gotRaw, "id = ?", rawHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&gotNamed, "id = ?", namedHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotRaw.Name != "Invesco NASDAQ 100 ETF" || !gotRaw.Price.Equal(decimal.RequireFromString("280.38")) {
+		t.Fatalf("expected raw holding upgraded with name and price, got name=%q price=%s", gotRaw.Name, gotRaw.Price)
+	}
+	if gotNamed.Name != "苹果公司自定义名" || !gotNamed.Price.Equal(decimal.NewFromInt(230)) {
+		t.Fatalf("expected descriptive name preserved, got name=%q price=%s", gotNamed.Name, gotNamed.Price)
 	}
 }

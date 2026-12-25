@@ -80,16 +80,22 @@ func TestExchangeRate_CachesResult(t *testing.T) {
 }
 
 func TestFetchQuote_CacheExpires(t *testing.T) {
-	src := &mockSource{name: "eastmoney", markets: []string{"US"}}
-	r := newTestRouter(t, src)
-	r.cacheTTL = 10 * time.Millisecond
+	src := &mockSource{name: "eastmoney", markets: []string{"US", "EXCHANGE"}}
+	r := NewRouter(nil, map[string]MarketSource{"eastmoney": src, "sina": src})
+	t.Cleanup(r.Close)
+	r.cacheTTL = 5 * time.Millisecond
 
 	_, _ = r.FetchQuote(uuid.UUID{}, "AAPL", "US")
-	time.Sleep(15 * time.Millisecond)
+	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
+	time.Sleep(10 * time.Millisecond)
 	_, _ = r.FetchQuote(uuid.UUID{}, "AAPL", "US")
+	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
 
 	if src.quoteCalls.Load() != 2 {
-		t.Errorf("expected source called twice after expiry, got %d", src.quoteCalls.Load())
+		t.Errorf("expected quote source called twice after expiry, got %d", src.quoteCalls.Load())
+	}
+	if src.exchangeCalls.Load() != 2 {
+		t.Errorf("expected exchange source called twice after expiry, got %d", src.exchangeCalls.Load())
 	}
 }
 
@@ -234,20 +240,6 @@ func TestExchangeRate_DifferentPairsCachedSeparately(t *testing.T) {
 
 	if src.exchangeCalls.Load() != 2 {
 		t.Errorf("expected 2 calls for 2 distinct pairs, got %d", src.exchangeCalls.Load())
-	}
-}
-
-func TestExchangeRate_CacheExpires(t *testing.T) {
-	src := &mockSource{name: "sina", markets: []string{"EXCHANGE"}}
-	r := newTestRouter(t, src)
-	r.cacheTTL = 10 * time.Millisecond
-
-	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
-	time.Sleep(15 * time.Millisecond)
-	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
-
-	if src.exchangeCalls.Load() != 2 {
-		t.Errorf("expected source called twice after expiry, got %d", src.exchangeCalls.Load())
 	}
 }
 
@@ -419,39 +411,66 @@ func TestRouter_GetUserConfigReturnsDefaultsAndCloseIsIdempotent(t *testing.T) {
 	r.Close()
 }
 
-type slowSource struct {
+type barrierSource struct {
 	name          string
 	markets       []string
-	delay         time.Duration
+	quoteStarted  chan struct{}
+	quoteOnce     sync.Once
+	quoteRelease  <-chan struct{}
+	rateStarted   chan struct{}
+	rateOnce      sync.Once
+	rateRelease   <-chan struct{}
 	quoteCalls    atomic.Int32
 	exchangeCalls atomic.Int32
 }
 
-func (s *slowSource) Name() string               { return s.name }
-func (s *slowSource) SupportedMarkets() []string { return s.markets }
-func (s *slowSource) FetchQuote(symbol, market string) (*Quote, error) {
+func (s *barrierSource) Name() string               { return s.name }
+func (s *barrierSource) SupportedMarkets() []string { return s.markets }
+func (s *barrierSource) FetchQuote(symbol, market string) (*Quote, error) {
 	s.quoteCalls.Add(1)
-	time.Sleep(s.delay)
+	s.quoteOnce.Do(func() { close(s.quoteStarted) })
+	<-s.quoteRelease
 	return &Quote{Symbol: symbol, Price: decimal.NewFromInt(123), Currency: "USD"}, nil
 }
-func (s *slowSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
+func (s *barrierSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
 	s.exchangeCalls.Add(1)
-	time.Sleep(s.delay)
+	s.rateOnce.Do(func() { close(s.rateStarted) })
+	<-s.rateRelease
 	return decimal.RequireFromString("7.25"), nil
 }
 
 func TestRouter_SingleflightDeduplicatesConcurrentRequests(t *testing.T) {
-	src := &slowSource{name: "eastmoney", markets: []string{"US", "EXCHANGE"}, delay: 40 * time.Millisecond}
+	quoteRelease := make(chan struct{})
+	rateRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() {
+		releaseOnce.Do(func() {
+			close(quoteRelease)
+			close(rateRelease)
+		})
+	}
+	defer releaseAll()
+
+	src := &barrierSource{
+		name:         "eastmoney",
+		markets:      []string{"US", "EXCHANGE"},
+		quoteStarted: make(chan struct{}),
+		quoteRelease: quoteRelease,
+		rateStarted:  make(chan struct{}),
+		rateRelease:  rateRelease,
+	}
 	r := NewRouter(nil, map[string]MarketSource{"eastmoney": src, "sina": src})
 	t.Cleanup(r.Close)
 	userID := uuid.New()
 
 	const workers = 16
+	start := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(workers * 2)
 	for range workers {
 		go func() {
 			defer wg.Done()
+			<-start
 			q, err := r.FetchQuote(userID, "AAPL", "US")
 			if err != nil || !q.Price.Equal(decimal.NewFromInt(123)) {
 				t.Errorf("unexpected quote result: q=%v err=%v", q, err)
@@ -459,12 +478,19 @@ func TestRouter_SingleflightDeduplicatesConcurrentRequests(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
+			<-start
 			rate, err := r.ExchangeRate(userID, "USDCNY")
 			if err != nil || !rate.Equal(decimal.RequireFromString("7.25")) {
 				t.Errorf("unexpected rate result: rate=%s err=%v", rate, err)
 			}
 		}()
 	}
+	close(start)
+	<-src.quoteStarted
+	<-src.rateStarted
+	// Brief yield so sibling goroutines join the in-flight singleflight calls.
+	time.Sleep(5 * time.Millisecond)
+	releaseAll()
 	wg.Wait()
 
 	if got := src.quoteCalls.Load(); got != 1 {
@@ -545,4 +571,159 @@ func TestRouter_FetchHistory_CachesFallsBackAndClears(t *testing.T) {
 	if working.historyCalls.Load() != 2 {
 		t.Fatalf("expected working source to be called again after cache clear, got %d", working.historyCalls.Load())
 	}
+}
+
+type namedQuoteSource struct {
+	name    string
+	markets []string
+	quote   *Quote
+	err     error
+	calls   atomic.Int32
+}
+
+func (s *namedQuoteSource) Name() string               { return s.name }
+func (s *namedQuoteSource) SupportedMarkets() []string { return s.markets }
+func (s *namedQuoteSource) FetchQuote(symbol, market string) (*Quote, error) {
+	s.calls.Add(1)
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.quote == nil {
+		return nil, fmt.Errorf("no quote")
+	}
+	cp := *s.quote
+	return &cp, nil
+}
+func (s *namedQuoteSource) FetchExchangeRate(string) (decimal.Decimal, error) {
+	return decimal.Zero, ErrNotSupported
+}
+
+func TestRouter_ResolveDisplayName(t *testing.T) {
+	t.Run("falls back from eastmoney error and sina raw ticker to yahoo descriptive name", func(t *testing.T) {
+		eastmoneySrc := &namedQuoteSource{
+			name:    "eastmoney",
+			markets: []string{"US"},
+			err:     fmt.Errorf("eastmoney unavailable"),
+		}
+		sinaSrc := &namedQuoteSource{
+			name:    "sina",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "QQQM",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+		yahooSrc := &namedQuoteSource{
+			name:    "yahoo",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "Invesco NASDAQ 100 ETF",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+
+		r := NewRouter(nil, map[string]MarketSource{
+			"eastmoney": eastmoneySrc,
+			"sina":      sinaSrc,
+			"yahoo":     yahooSrc,
+		})
+		t.Cleanup(r.Close)
+
+		userID := uuid.New()
+		name, q := r.ResolveDisplayName(userID, "QQQM.US", "US")
+		if name != "Invesco NASDAQ 100 ETF" {
+			t.Fatalf("expected descriptive fallback name, got %q", name)
+		}
+		if q == nil || !q.Price.Equal(decimal.RequireFromString("280.38")) || q.Name != "Invesco NASDAQ 100 ETF" {
+			t.Fatalf("unexpected resolved quote: %+v", q)
+		}
+
+		// Subsequent FetchQuote should serve the cloned quote with the enriched name from cache.
+		cachedQ, err := r.FetchQuote(userID, "QQQM.US", "US")
+		if err != nil || cachedQ.Name != "Invesco NASDAQ 100 ETF" {
+			t.Fatalf("expected cached quote name enriched, got q=%+v err=%v", cachedQ, err)
+		}
+
+		// Calling ResolveDisplayName again uses cached enriched quote without hitting yahoo again.
+		yahooBefore := yahooSrc.calls.Load()
+		name2, _ := r.ResolveDisplayName(userID, "QQQM.US", "US")
+		if name2 != "Invesco NASDAQ 100 ETF" || yahooSrc.calls.Load() != yahooBefore {
+			t.Fatalf("expected cached display name hit, got name=%q calls %d->%d", name2, yahooBefore, yahooSrc.calls.Load())
+		}
+	})
+
+	t.Run("skips secondary sources when primary returns descriptive name", func(t *testing.T) {
+		eastmoneySrc := &namedQuoteSource{
+			name:    "eastmoney",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "纳斯达克100指数ETF-Invesco",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+		yahooSrc := &namedQuoteSource{
+			name:    "yahoo",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "Invesco NASDAQ 100 ETF",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+
+		r := NewRouter(nil, map[string]MarketSource{
+			"eastmoney": eastmoneySrc,
+			"yahoo":     yahooSrc,
+		})
+		t.Cleanup(r.Close)
+
+		name, _ := r.ResolveDisplayName(uuid.New(), "QQQM.US", "US")
+		if name != "纳斯达克100指数ETF-Invesco" {
+			t.Fatalf("expected primary descriptive name, got %q", name)
+		}
+		if yahooSrc.calls.Load() != 0 {
+			t.Fatalf("expected secondary source untouched, got %d calls", yahooSrc.calls.Load())
+		}
+	})
+
+	t.Run("falls back from sina-first raw ticker to yahoo", func(t *testing.T) {
+		sinaSrc := &namedQuoteSource{
+			name:    "sina",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "QQQM",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+		yahooSrc := &namedQuoteSource{
+			name:    "yahoo",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "Invesco NASDAQ 100 ETF",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+
+		r := NewRouter(nil, map[string]MarketSource{
+			"sina":  sinaSrc,
+			"yahoo": yahooSrc,
+		})
+		t.Cleanup(r.Close)
+
+		name, _ := r.ResolveDisplayName(uuid.New(), "QQQM.US", "US")
+		if name != "Invesco NASDAQ 100 ETF" {
+			t.Fatalf("expected yahoo fallback name when sina returns raw ticker, got %q", name)
+		}
+	})
 }

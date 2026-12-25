@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import * as api from "../api"
+import { mockMatchMedia } from "../test/domHelpers"
 import { Account, Dividend, MergedHolding } from "../types"
 import HoldingsManager from "./HoldingsManager"
 import { ToastContext } from "./toast-context"
@@ -13,23 +14,6 @@ vi.mock("../api", () => ({
   deleteLot: vi.fn(),
   deleteDividend: vi.fn(),
 }))
-
-function mockMatchMedia(matches: boolean) {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    configurable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  })
-}
 
 const ACCOUNTS: Account[] = [
   {
