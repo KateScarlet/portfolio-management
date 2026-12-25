@@ -100,6 +100,11 @@ export type AccountManagementType = "manual" | "api"
 export type AccountSyncMode = "snapshot" | "transactions"
 export type AccountSyncStatus = "idle" | "syncing" | "success" | "partial" | "error"
 
+export interface CredentialFieldOption {
+  value: string
+  label: string
+}
+
 export interface CredentialFieldSpec {
   key: string
   label: string
@@ -107,6 +112,8 @@ export interface CredentialFieldSpec {
   secret: boolean
   placeholder?: string
   defaultValue?: string
+  multiple?: boolean
+  options?: CredentialFieldOption[]
 }
 
 export interface AccountProvider {

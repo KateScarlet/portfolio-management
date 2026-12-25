@@ -13,14 +13,22 @@ import (
 // Credentials stores provider-specific key/value authentication fields.
 type Credentials map[string]string
 
+// CredentialFieldOption describes a selectable option for a credential field.
+type CredentialFieldOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
 // CredentialFieldSpec describes one input field required by a provider.
 type CredentialFieldSpec struct {
-	Key          string `json:"key"`
-	Label        string `json:"label"`
-	Required     bool   `json:"required"`
-	Secret       bool   `json:"secret"`
-	Placeholder  string `json:"placeholder,omitempty"`
-	DefaultValue string `json:"defaultValue,omitempty"`
+	Key          string                  `json:"key"`
+	Label        string                  `json:"label"`
+	Required     bool                    `json:"required"`
+	Secret       bool                    `json:"secret"`
+	Placeholder  string                  `json:"placeholder,omitempty"`
+	DefaultValue string                  `json:"defaultValue,omitempty"`
+	Multiple     bool                    `json:"multiple,omitempty"`
+	Options      []CredentialFieldOption `json:"options,omitempty"`
 }
 
 // ProviderMeta exposes non-sensitive provider metadata to the API and frontend.

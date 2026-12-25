@@ -109,7 +109,7 @@ func (c *Client) Meta() accountsync.ProviderMeta {
 		CredentialFields: []accountsync.CredentialFieldSpec{
 			{
 				Key:          "deviceName",
-				Label:        "设备名称（可选）",
+				Label:        "设备名称",
 				Required:     false,
 				Secret:       false,
 				Placeholder:  defaultDeviceName,

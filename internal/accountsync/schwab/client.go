@@ -100,7 +100,7 @@ func (c *Client) Meta() accountsync.ProviderMeta {
 			},
 			{
 				Key:         "accountNumber",
-				Label:       "账户号或尾号（可选）",
+				Label:       "账户号或尾号",
 				Required:    false,
 				Secret:      false,
 				Placeholder: "多账户时填写完整账号或后 4 位，留空默认首个账户",

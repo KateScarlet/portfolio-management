@@ -1,5 +1,5 @@
-import { KeyRound, LoaderCircle, PlugZap, Unlink } from "lucide-react"
-import type { AccountProvider, AccountSyncMode, Portfolio } from "../../types"
+import { Check, KeyRound, LoaderCircle, PlugZap, Unlink } from "lucide-react"
+import type { AccountProvider, AccountSyncMode, CredentialFieldSpec, Portfolio } from "../../types"
 import { cn } from "../../utils"
 import { BTN_SECONDARY, INPUT_CLASS, LABEL_CLASS } from "../ui/styles"
 import AccountOAuthSection from "./AccountOAuthSection"
@@ -69,6 +69,89 @@ export default function AccountSyncFields({
     selectedProviderMeta?.credentialFields ||
     (isCreate ? DEFAULT_CREATE_CREDENTIAL_FIELDS : DEFAULT_EDIT_CREDENTIAL_FIELDS)
   const labelSpacing = isCreate ? "mb-1.5" : "mb-1"
+
+  const renderMultiSelectTags = (field: CredentialFieldSpec) => {
+    const options = field.options || []
+    const raw = (credentials[field.key] || "").trim()
+    const hasAllDefault = field.defaultValue === "all"
+    const isAllSelected = hasAllDefault && (raw === "all" || (isCreate && raw === ""))
+    const selectedSet = new Set(
+      raw && raw !== "all"
+        ? raw
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : []
+    )
+
+    const handleSelectAll = () => {
+      if (isCreate) {
+        onCredentialChange(field.key, "all")
+      } else {
+        onCredentialChange(field.key, isAllSelected ? "" : "all")
+      }
+    }
+
+    const handleToggleOption = (val: string) => {
+      const next = new Set(isAllSelected ? [] : selectedSet)
+      if (next.has(val)) {
+        next.delete(val)
+      } else {
+        next.add(val)
+      }
+      if (next.size === 0) {
+        onCredentialChange(field.key, isCreate && hasAllDefault ? "all" : "")
+        return
+      }
+      if (hasAllDefault && next.size === options.length) {
+        onCredentialChange(field.key, "all")
+        return
+      }
+      const ordered = options.map((o) => o.value).filter((v) => next.has(v))
+      onCredentialChange(field.key, ordered.join(","))
+    }
+
+    return (
+      <div className="flex flex-wrap gap-2">
+        {hasAllDefault && (
+          <button
+            type="button"
+            onClick={handleSelectAll}
+            aria-pressed={isAllSelected}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+              isAllSelected
+                ? "border-indigo-500 bg-indigo-50 text-indigo-700"
+                : "border-[#E2E5EB] bg-white text-[#5A6275] hover:border-[#CBD5E1] hover:bg-[#F8F9FB]"
+            )}
+          >
+            {isAllSelected && <Check className="h-3.5 w-3.5" />}
+            全部
+          </button>
+        )}
+        {options.map((opt) => {
+          const active = !isAllSelected && selectedSet.has(opt.value)
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => handleToggleOption(opt.value)}
+              aria-pressed={active}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                active
+                  ? "border-indigo-500 bg-indigo-50 text-indigo-700"
+                  : "border-[#E2E5EB] bg-white text-[#5A6275] hover:border-[#CBD5E1] hover:bg-[#F8F9FB]"
+              )}
+            >
+              {active && <Check className="h-3.5 w-3.5" />}
+              {opt.label}
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
 
   return (
     <div
@@ -142,22 +225,32 @@ export default function AccountSyncFields({
 
         {isCreate ? (
           <>
-            {credentialFields.map((field) => (
-              <label key={field.key} className="block sm:col-span-2">
-                <span className={cn(LABEL_CLASS, "mb-1.5")}>
-                  {field.label}
-                  {!field.required && <span className="font-normal text-[#9AA2B1]">（可选）</span>}
-                </span>
-                <input
-                  type={field.secret ? "password" : "text"}
-                  value={credentials[field.key] || ""}
-                  onChange={(e) => onCredentialChange(field.key, e.target.value)}
-                  placeholder={field.placeholder}
-                  autoComplete="off"
-                  className={cn(INPUT_CLASS, "font-mono text-xs")}
-                />
-              </label>
-            ))}
+            {credentialFields.map((field) =>
+              field.multiple && field.options && field.options.length > 0 ? (
+                <div key={field.key} className="block sm:col-span-2">
+                  <span className={cn(LABEL_CLASS, "mb-1.5")}>
+                    {field.label}
+                    {!field.required && <span className="font-normal text-[#9AA2B1]">（可选）</span>}
+                  </span>
+                  {renderMultiSelectTags(field)}
+                </div>
+              ) : (
+                <label key={field.key} className="block sm:col-span-2">
+                  <span className={cn(LABEL_CLASS, "mb-1.5")}>
+                    {field.label}
+                    {!field.required && <span className="font-normal text-[#9AA2B1]">（可选）</span>}
+                  </span>
+                  <input
+                    type={field.secret ? "password" : "text"}
+                    value={credentials[field.key] || ""}
+                    onChange={(e) => onCredentialChange(field.key, e.target.value)}
+                    placeholder={field.placeholder}
+                    autoComplete="off"
+                    className={cn(INPUT_CLASS, "font-mono text-xs")}
+                  />
+                </label>
+              )
+            )}
 
             {(selectedProviderMeta?.supportedSyncModes?.length ?? 0) > 1 && (
               <label className="block">
@@ -227,22 +320,32 @@ export default function AccountSyncFields({
               />
             </label>
 
-            {credentialFields.map((field) => (
-              <label key={field.key} className="block sm:col-span-2">
-                <span className={cn(LABEL_CLASS, "mb-1")}>
-                  更新 {field.label}
-                  <span className="font-normal text-[#9AA2B1]">（留空保持不变）</span>
-                </span>
-                <input
-                  type={field.secret ? "password" : "text"}
-                  value={credentials[field.key] || ""}
-                  onChange={(e) => onCredentialChange(field.key, e.target.value)}
-                  placeholder="留空则不修改"
-                  autoComplete="off"
-                  className={cn(INPUT_CLASS, "font-mono text-xs")}
-                />
-              </label>
-            ))}
+            {credentialFields.map((field) =>
+              field.multiple && field.options && field.options.length > 0 ? (
+                <div key={field.key} className="block sm:col-span-2">
+                  <span className={cn(LABEL_CLASS, "mb-1.5")}>
+                    更新 {field.label}
+                    <span className="font-normal text-[#9AA2B1]">（未选保持不变）</span>
+                  </span>
+                  {renderMultiSelectTags(field)}
+                </div>
+              ) : (
+                <label key={field.key} className="block sm:col-span-2">
+                  <span className={cn(LABEL_CLASS, "mb-1")}>
+                    更新 {field.label}
+                    <span className="font-normal text-[#9AA2B1]">（留空保持不变）</span>
+                  </span>
+                  <input
+                    type={field.secret ? "password" : "text"}
+                    value={credentials[field.key] || ""}
+                    onChange={(e) => onCredentialChange(field.key, e.target.value)}
+                    placeholder="留空则不修改"
+                    autoComplete="off"
+                    className={cn(INPUT_CLASS, "font-mono text-xs")}
+                  />
+                </label>
+              )
+            )}
 
             <label className="flex items-center gap-2 text-xs text-[#374151] sm:col-span-2">
               <input
