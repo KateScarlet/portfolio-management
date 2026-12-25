@@ -616,3 +616,112 @@ func TestClient_Sync_ScopesAndWalletBalanceFields(t *testing.T) {
 		t.Fatalf("expected QQQM 4, got %s", allBySym["QQQM.US"].Shares)
 	}
 }
+
+func TestClient_Sync_TokenizedStocksNeverLeakIntoCryptoOrLoseBStocksDividends(t *testing.T) {
+	const testKey = "binance-test-key"
+	const testSecret = "binance-test-secret"
+	fixedNow := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	failTokenizedCatalog := false
+	bstocksCalls := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{
+				"balances": [
+					{"asset": "BTC", "free": "1.0", "locked": "0"},
+					{"asset": "EQ_AAPL", "free": "2.0", "locked": "0"}
+				]
+			}`))
+		case "/sapi/v1/asset/get-funding-asset":
+			_, _ = w.Write([]byte(`[
+				{"asset": "AAPLB", "free": "1.5", "locked": "0", "freeze": "0"},
+				{"asset": "USDT", "free": "100", "locked": "0", "freeze": "0"}
+			]`))
+		case "/sapi/v1/equity/market/tokenized-assets":
+			if failTokenizedCatalog {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte(`[
+				{"assetCode": "AAPLB", "assetName": "Apple Inc. Tokenized Stock", "underlyingEquitySymbol": "AAPL", "multiplier": "1", "multiplierValid": true}
+			]`))
+		case "/sapi/v1/equity/market/quote":
+			_, _ = w.Write([]byte(`{"symbol": "AAPL", "bidPrice": "200.00", "askPrice": "200.00"}`))
+		case "/api/v3/ticker/price":
+			_, _ = w.Write([]byte(`[
+				{"symbol": "BTCUSDT", "price": "90000"},
+				{"symbol": "AAPLBUSDT", "price": "200"}
+			]`))
+		case "/sapi/v1/equity/trade/history":
+			_, _ = w.Write([]byte(`{"total": 0, "page": 1, "size": 100, "rows": []}`))
+		case "/sapi/v1/equity/corp-action/history":
+			_, _ = w.Write([]byte(`{"items": []}`))
+		case "/sapi/v1/bstocks/corp-action/history":
+			bstocksCalls++
+			_, _ = w.Write([]byte(`{
+				"items": [
+					{"id": 7001, "assetCode": "AAPLB", "eventType": "CASH_DIVIDEND", "amount": "0.80", "dbModifyTime": 1797400000000}
+				]
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{
+		HTTPClient: srv.Client(),
+		NowFunc:    func() time.Time { return fixedNow },
+		baseURL:    srv.URL,
+	}
+
+	// 1. Crypto-only scope (us_stocks unchecked): AAPLB in Funding must NOT become AAPLB.CC.
+	cryptoOnlyPayload, err := client.Sync(context.Background(), models.AccountSyncModeSnapshot, accountsync.Credentials{
+		"apiKey":    testKey,
+		"apiSecret": testSecret,
+		"scopes":    "spot,funding",
+	}, "")
+	if err != nil {
+		t.Fatalf("crypto-only sync failed: %v", err)
+	}
+	for _, p := range cryptoOnlyPayload.Positions {
+		if p.Symbol == "AAPLB.CC" || p.Symbol == "AAPL.US" {
+			t.Fatalf("unexpected equity/tokenized position under crypto-only scope: %+v", p)
+		}
+	}
+	if len(cryptoOnlyPayload.Positions) != 2 {
+		t.Fatalf("expected only BTC.CC and USDT.CC, got %+v", cryptoOnlyPayload.Positions)
+	}
+
+	// 2. Tokenized catalog failure: AAPLB must NOT become AAPLB.CC, and BStocksCorpActionLastMs must NOT advance.
+	failTokenizedCatalog = true
+	bstocksCalls = 0
+	initialCursor := encodeSyncCursor(syncCursor{
+		EquityCorpActionLastMs:  1797100000000,
+		BStocksCorpActionLastMs: 1797100000000,
+	})
+	degradedPayload, err := client.Sync(context.Background(), models.AccountSyncModeTransactions, accountsync.Credentials{
+		"apiKey":    testKey,
+		"apiSecret": testSecret,
+	}, initialCursor)
+	if err != nil {
+		t.Fatalf("degraded sync failed: %v", err)
+	}
+	if !degradedPayload.PartialSnapshot {
+		t.Fatalf("expected PartialSnapshot=true when tokenized-assets catalog fails")
+	}
+	for _, p := range degradedPayload.Positions {
+		if p.Symbol == "AAPLB.CC" {
+			t.Fatalf("AAPLB must not leak into AAPLB.CC when tokenized catalog fails: %+v", degradedPayload.Positions)
+		}
+	}
+	if bstocksCalls != 0 {
+		t.Fatalf("expected bstocks corp-action endpoint to be skipped when tokenizedMap is nil, got %d calls", bstocksCalls)
+	}
+	cur := parseSyncCursor(degradedPayload.NextCursor)
+	if cur.BStocksCorpActionLastMs != 1797100000000 {
+		t.Fatalf("expected BStocksCorpActionLastMs preserved at 1797100000000, got %d", cur.BStocksCorpActionLastMs)
+	}
+}

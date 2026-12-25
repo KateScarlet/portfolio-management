@@ -830,6 +830,9 @@ func (c *Client) fetchCorpActionEndpointDividends(
 	tokenizedMap map[string]tokenizedAsset,
 	creds accountsync.Credentials,
 ) ([]accountsync.SyncedDividend, int64, error) {
+	if epKey == "bstocks" && tokenizedMap == nil {
+		return nil, sinceMs, fmt.Errorf("tokenized assets catalog unavailable")
+	}
 	now := c.now()
 	nowMs := now.UnixMilli()
 	var cutoffMs int64
@@ -1053,14 +1056,17 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		}
 	}
 
+	// Always fetch the tokenized-asset catalog whenever spot/funding balances may be classified
+	// into crypto or US stocks, so tokenized equities (e.g. AAPLB) never leak into .CC crypto
+	// holdings when us_stocks is unchecked or the catalog request fails.
 	var tokenizedMap map[string]tokenizedAsset
-	if scopes.usStocks {
+	if scopes.usStocks || scopes.includeCrypto() {
 		if m, err := c.fetchTokenizedAssets(ctx, creds); err == nil {
 			tokenizedMap = m
 		} else {
 			partialSnapshot = true
-			slog.Warn("binance tokenized assets catalog failed; skipping vanished-holding cleanup", "error", err)
-			warnings = append(warnings, fmt.Sprintf("代币化股票映射拉取失败，已跳过缺失持仓清零: %v", err))
+			slog.Warn("binance tokenized assets catalog failed; skipping crypto classification and vanished-holding cleanup", "error", err)
+			warnings = append(warnings, fmt.Sprintf("代币化股票映射拉取失败，已跳过加密货币归类及缺失持仓清零: %v", err))
 		}
 	}
 
@@ -1220,7 +1226,9 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		}
 
 		// 4. Spot & Funding crypto & stablecoins.
-		if !scopes.includeCrypto() {
+		// Skip crypto classification when tokenizedMap failed to load so tokenized stocks
+		// (e.g. AAPLB) cannot be misclassified as ghost .CC holdings (partialSnapshot preserves existing holdings).
+		if !scopes.includeCrypto() || tokenizedMap == nil {
 			continue
 		}
 		total := decimal.Zero
@@ -1307,7 +1315,10 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 			slog.Warn("binance equity corp-action dividend sync failed", "error", err)
 			warnings = append(warnings, fmt.Sprintf("美股公司行动分红拉取失败: %v", err))
 		}
-		if divs, nextMs, err := c.fetchCorpActionEndpointDividends(ctx, "bstocks", "/sapi/v1/bstocks/corp-action/history", cur.BStocksCorpActionLastMs, tokenizedMap, creds); err == nil {
+		if tokenizedMap == nil {
+			slog.Warn("binance bstocks corp-action dividend sync skipped because tokenized assets catalog is unavailable")
+			warnings = append(warnings, "代币化股票映射不可用，已跳过代币化美股分红同步并保留游标")
+		} else if divs, nextMs, err := c.fetchCorpActionEndpointDividends(ctx, "bstocks", "/sapi/v1/bstocks/corp-action/history", cur.BStocksCorpActionLastMs, tokenizedMap, creds); err == nil {
 			allDivs = append(allDivs, divs...)
 			if nextMs > cur.BStocksCorpActionLastMs {
 				cur.BStocksCorpActionLastMs = nextMs
