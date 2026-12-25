@@ -119,7 +119,10 @@ function CustomTooltip({
         <div className="flex items-center justify-between gap-4">
           <span className="font-sans text-[#767E8F]">当前回撤</span>
           <span
-            className={cn("font-medium", point.drawdown < 0 ? "text-red-600" : "text-[#4B5262]")}
+            className={cn(
+              "font-medium",
+              point.drawdown < 0 ? getProfitColor(false, colorScheme) : "text-[#4B5262]"
+            )}
           >
             {formatPercent(point.drawdown)}
           </span>
@@ -167,6 +170,7 @@ export default function PerformanceChart({
   const navGradId = `navGrad-${safeId}`
   const valGradId = `valGrad-${safeId}`
   const ddGradId = `ddGrad-${safeId}`
+  const drawdownColor = colorScheme === "red-up" ? "#059669" : "#EA580C"
 
   const data = useMemo<ChartDatum[]>(
     () =>
@@ -241,7 +245,11 @@ export default function PerformanceChart({
         {mode === "drawdown" && (
           <>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-0.5 w-3.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
+              <span
+                className="h-0.5 w-3.5 rounded-full"
+                style={{ backgroundColor: drawdownColor }}
+                aria-hidden="true"
+              />
               相对峰值回撤
             </span>
             {hasBenchmarkSeries && benchmark && (
@@ -269,8 +277,8 @@ export default function PerformanceChart({
                 <stop offset="100%" stopColor="#14161A" stopOpacity={0.01} />
               </linearGradient>
               <linearGradient id={ddGradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#DC2626" stopOpacity={0.04} />
-                <stop offset="100%" stopColor="#DC2626" stopOpacity={0.22} />
+                <stop offset="0%" stopColor={drawdownColor} stopOpacity={0.04} />
+                <stop offset="100%" stopColor={drawdownColor} stopOpacity={0.22} />
               </linearGradient>
             </defs>
 
@@ -404,12 +412,12 @@ export default function PerformanceChart({
                   dataKey="drawdownPct"
                   name="回撤"
                   baseValue={0}
-                  stroke="#DC2626"
+                  stroke={drawdownColor}
                   strokeWidth={1.75}
                   fill={`url(#${ddGradId})`}
                   animationDuration={300}
                   dot={false}
-                  activeDot={{ r: 4, fill: "#DC2626", stroke: "#fff", strokeWidth: 2 }}
+                  activeDot={{ r: 4, fill: drawdownColor, stroke: "#fff", strokeWidth: 2 }}
                 />
                 {hasBenchmarkSeries && benchmark && (
                   <Line

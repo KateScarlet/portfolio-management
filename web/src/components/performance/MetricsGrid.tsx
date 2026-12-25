@@ -119,7 +119,7 @@ export default function MetricsGrid({
         metrics.maxDrawdown === null
           ? "text-[#9AA2B1]"
           : metrics.maxDrawdown < 0
-            ? "text-red-600"
+            ? getProfitColor(false, colorScheme)
             : "text-[#14161A]",
       sub: drawdownSub,
     },
