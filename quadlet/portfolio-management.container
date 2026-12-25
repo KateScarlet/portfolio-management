@@ -4,6 +4,11 @@ Image=portfolio-management.build
 PublishPort=3000:3000
 Volume=portfolio-management-config:/app/config
 Volume=portfolio-management-data:/app/data
+HealthCmd=CMD /app/server --healthcheck
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=10s
 
 [Service]
 Restart=always

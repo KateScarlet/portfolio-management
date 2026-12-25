@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -30,6 +32,19 @@ import (
 )
 
 func main() {
+	healthCheck := flag.Bool("healthcheck", false, "run local HTTP health check and exit")
+	healthCheckURL := flag.String("healthcheck-url", defaultHealthCheckURL, "health check endpoint URL")
+	healthCheckTimeout := flag.Duration("healthcheck-timeout", defaultHealthCheckTimeout, "health check request timeout")
+	flag.Parse()
+
+	if *healthCheck {
+		if err := runHealthCheck(context.Background(), *healthCheckURL, *healthCheckTimeout); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "healthcheck failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	})))
@@ -53,6 +68,11 @@ func main() {
 	h.GET("/api/setup/status", handlers.SetupStatus())
 
 	if db.IsSetupMode() {
+		healthChecker := handlers.NewHealthChecker(nil, true)
+		h.OnShutdown = append(h.OnShutdown, func(context.Context) {
+			healthChecker.MarkShuttingDown()
+		})
+		handlers.RegisterHealthRoutes(h, healthChecker)
 		h.POST("/api/setup/complete", handlers.SetupComplete(h))
 		serveFrontend(h)
 		h.Spin()
@@ -74,6 +94,12 @@ func main() {
 			slog.Error("failed to close database", "error", err)
 		}
 	}()
+
+	healthChecker := handlers.NewHealthChecker(sqlDB, false)
+	h.OnShutdown = append(h.OnShutdown, func(context.Context) {
+		healthChecker.MarkShuttingDown()
+	})
+	handlers.RegisterHealthRoutes(h, healthChecker)
 
 	yahoo.Init()
 	eastmoney.Init()

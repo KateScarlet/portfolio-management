@@ -765,7 +765,6 @@ export default function App() {
               onAddHolding={handleAddHolding}
               onUpdateHolding={updateHolding}
               onRemoveHolding={handleRemoveHolding}
-              onSaveRecord={saveRecord}
               colorScheme={settings.colorScheme}
               displayCurrency={settings.displayCurrency}
               onRefreshAvailableFunds={handleRefreshAvailableFunds}

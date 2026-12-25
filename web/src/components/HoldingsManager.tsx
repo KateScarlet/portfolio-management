@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useMemo } from "react"
-import { BookmarkPlus, Plus, RefreshCw, Tag as TagIcon, X } from "lucide-react"
+import { Plus, RefreshCw, Tag as TagIcon } from "lucide-react"
 import type {
   Account,
   AssetId,
@@ -54,7 +54,6 @@ interface HoldingsManagerProps {
   onAddHolding: (holding: Omit<Holding, "id">) => Promise<void>
   onUpdateHolding: (id: string, updates: Partial<Holding>) => void | Promise<void>
   onRemoveHolding: (id: string) => void | Promise<void>
-  onSaveRecord: () => void | Promise<void>
   colorScheme: ColorScheme
   displayCurrency: string
   onRefreshAvailableFunds: () => Promise<void>
@@ -80,7 +79,6 @@ export default function HoldingsManager({
   onAddHolding,
   onUpdateHolding,
   onRemoveHolding,
-  onSaveRecord,
   colorScheme,
   displayCurrency,
   onRefreshAvailableFunds,
@@ -513,43 +511,17 @@ export default function HoldingsManager({
           </button>
           <button
             type="button"
-            onClick={async () => {
-              try {
-                await onSaveRecord()
-              } catch (e) {
-                showToast(e instanceof Error ? e.message : "保存记录失败", "error")
-              }
-            }}
+            onClick={() => setIsAdding(true)}
             className={cn(
-              BTN_SECONDARY,
-              "h-9 flex-1 whitespace-nowrap px-2.5 text-xs sm:h-8 sm:flex-none sm:px-3"
-            )}
-          >
-            <BookmarkPlus className="h-3.5 w-3.5" />
-            保存记录
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsAdding(!isAdding)}
-            className={cn(
-              isAdding ? BTN_SECONDARY : BTN_PRIMARY,
+              BTN_PRIMARY,
               "h-9 flex-1 whitespace-nowrap px-3 text-xs sm:h-8 sm:flex-none sm:px-3.5"
             )}
           >
-            {isAdding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {isAdding ? "取消" : "录入资产"}
+            <Plus className="h-3.5 w-3.5" />
+            录入资产
           </button>
         </div>
       </div>
-
-      {isAdding && (
-        <AddHoldingForm
-          onAddHolding={onAddHolding}
-          onClose={() => setIsAdding(false)}
-          accounts={accounts}
-          tags={tags}
-        />
-      )}
 
       {holdings.length > 0 && (
         <HoldingsToolbar
@@ -730,6 +702,15 @@ export default function HoldingsManager({
             />
           )
         })()}
+
+      {isAdding && (
+        <AddHoldingForm
+          onAddHolding={onAddHolding}
+          onClose={() => setIsAdding(false)}
+          accounts={accounts}
+          tags={tags}
+        />
+      )}
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react"
 import React from "react"
 import Decimal from "decimal.js"
-import { ChevronDown, ChevronRight, Cloud, LoaderCircle, Lock, Plus, X } from "lucide-react"
+import { ChevronDown, ChevronRight, Cloud, LoaderCircle, Lock, Plus } from "lucide-react"
 import {
   Account,
   ASSET_DEFINITIONS,
@@ -800,24 +800,14 @@ export default function AccountView({
           ) : (
             <button
               type="button"
-              onClick={() => setIsAdding(!isAdding)}
-              className={cn(isAdding ? BTN_SECONDARY : BTN_PRIMARY, "h-9 px-3.5 text-xs sm:h-8")}
+              onClick={() => setIsAdding(true)}
+              className={cn(BTN_PRIMARY, "h-9 px-3.5 text-xs sm:h-8")}
             >
-              {isAdding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-              {isAdding ? "取消" : "录入资产"}
+              <Plus className="h-3.5 w-3.5" />
+              录入资产
             </button>
           )}
         </div>
-
-        {isAdding && currentPortfolio && (
-          <AddHoldingForm
-            onAddHolding={handleAddHolding}
-            onClose={() => setIsAdding(false)}
-            accounts={accounts}
-            accountId={selectedAccount?.id}
-            tags={tags}
-          />
-        )}
 
         {holdings && holdings.length > 0 && (
           <HoldingsToolbar
@@ -993,6 +983,15 @@ export default function AccountView({
           }}
           onQuickCreateTag={onQuickCreateTag}
           onClose={() => setTaggingHolding(null)}
+        />
+      )}
+      {isAdding && currentPortfolio && (
+        <AddHoldingForm
+          onAddHolding={handleAddHolding}
+          onClose={() => setIsAdding(false)}
+          accounts={accounts}
+          accountId={selectedAccount?.id}
+          tags={tags}
         />
       )}
     </div>

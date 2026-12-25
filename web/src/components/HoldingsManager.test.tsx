@@ -155,7 +155,6 @@ describe("HoldingsManager responsive layouts", () => {
           onAddHolding={vi.fn()}
           onUpdateHolding={onUpdateHolding}
           onRemoveHolding={vi.fn()}
-          onSaveRecord={vi.fn()}
           colorScheme="green-up"
           displayCurrency="CNY"
           onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
@@ -212,7 +211,6 @@ describe("HoldingsManager responsive layouts", () => {
           onAddHolding={vi.fn()}
           onUpdateHolding={vi.fn()}
           onRemoveHolding={vi.fn()}
-          onSaveRecord={vi.fn()}
           colorScheme="green-up"
           displayCurrency="CNY"
           onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
@@ -265,7 +263,6 @@ describe("HoldingsManager responsive layouts", () => {
           onAddHolding={vi.fn()}
           onUpdateHolding={vi.fn()}
           onRemoveHolding={vi.fn()}
-          onSaveRecord={vi.fn()}
           colorScheme="green-up"
           displayCurrency="CNY"
           onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
@@ -321,7 +318,6 @@ describe("HoldingsManager responsive layouts", () => {
           onAddHolding={vi.fn()}
           onUpdateHolding={vi.fn()}
           onRemoveHolding={vi.fn()}
-          onSaveRecord={vi.fn()}
           colorScheme="green-up"
           displayCurrency="CNY"
           onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
@@ -405,7 +401,6 @@ describe("HoldingsManager responsive layouts", () => {
           onAddHolding={vi.fn()}
           onUpdateHolding={vi.fn()}
           onRemoveHolding={vi.fn()}
-          onSaveRecord={vi.fn()}
           colorScheme="green-up"
           displayCurrency="CNY"
           onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
@@ -430,5 +425,73 @@ describe("HoldingsManager responsive layouts", () => {
     fireEvent.click(screen.getByRole("button", { name: "应急现金" }))
     fireEvent.click(screen.getByRole("button", { name: "保存标签" }))
     await waitFor(() => expect(onSaveHoldingTags).toHaveBeenCalledWith(["h-api"], ["t-cash"]))
+  })
+
+  it("opens 录入资产 as a modal dialog, supports manual entry with initial tags, and closes cleanly", async () => {
+    mockMatchMedia(true)
+    const onAddHolding = vi.fn().mockResolvedValue(undefined)
+    const sampleTags = [
+      {
+        id: "t-us",
+        userId: "u-1",
+        name: "美股核心",
+        groupName: "地区",
+        color: "#4F46E5",
+        sortOrder: 0,
+        createdAt: "",
+      },
+    ]
+
+    render(
+      <ToastContext.Provider value={{ showToast }}>
+        <HoldingsManager
+          portfolioId="p-1"
+          holdings={SAMPLE_HOLDINGS}
+          setHoldings={vi.fn()}
+          total="9200"
+          onAddHolding={onAddHolding}
+          onUpdateHolding={vi.fn()}
+          onRemoveHolding={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+          onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
+          onSyncComplete={vi.fn()}
+          accounts={ACCOUNTS}
+          tags={sampleTags}
+        />
+      </ToastContext.Provider>
+    )
+
+    // Open modal and close via 取消
+    fireEvent.click(screen.getByRole("button", { name: "录入资产" }))
+    expect(screen.getByRole("dialog", { name: "录入资产" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "取消" }))
+    expect(screen.queryByRole("dialog", { name: "录入资产" })).not.toBeInTheDocument()
+
+    // Re-open, switch to 手动录入, fill name, select initial tag, and submit
+    fireEvent.click(screen.getByRole("button", { name: "录入资产" }))
+    expect(screen.getByRole("dialog", { name: "录入资产" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "手动录入" }))
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "实物黄金" } })
+    fireEvent.click(screen.getByRole("button", { name: /美股核心/ }))
+    fireEvent.click(screen.getByRole("button", { name: "确认录入" }))
+
+    await waitFor(() =>
+      expect(onAddHolding).toHaveBeenCalledWith({
+        assetId: "stocks",
+        symbol: "",
+        name: "实物黄金",
+        market: "",
+        currency: "CNY",
+        shares: "0",
+        price: "0",
+        value: "0",
+        accountId: "acc-1",
+        tagIds: ["t-us"],
+      })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "录入资产" })).not.toBeInTheDocument()
+    )
   })
 })

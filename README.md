@@ -78,3 +78,13 @@ oidc:
 | Telegram | 通过 Bot API 推送，支持文本和图文消息 |
 | Bark | iOS 推送通知，支持自建服务端 |
 
+## 健康检查
+
+服务提供无需鉴权的容器探针端点（均支持 `GET` / `HEAD`，返回 `Cache-Control: no-store`）：
+
+- `/healthz`：存活探针（Liveness），进程存活时返回 `200 OK`。
+- `/readyz`：就绪探针（Readiness）：
+  - 正常模式下会探测 PostgreSQL 连通性（2s 超时），正常返回 `200 OK`，异常或优雅停机期间返回 `503 Service Unavailable`。
+  - 首次启动的初始化向导模式下返回 `200 OK`，并标记 `mode: "setup"`、`checks.database: "unconfigured"`。
+
+由于运行镜像基于无 shell 的 `chainguard/static`，二进制内置了本地探针子命令 `./server --healthcheck`（可选参数 `--healthcheck-url`、`--healthcheck-timeout`），已在 `Dockerfile`、`docker-compose.yaml` 和 `quadlet/portfolio-management.container` 中配置。
