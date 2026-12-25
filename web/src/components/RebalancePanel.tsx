@@ -9,7 +9,7 @@ import {
   Copy,
   Sparkles,
 } from "lucide-react"
-import { AssetId, ColorScheme, CORE_DEFAULT_ASSETS, MergedHolding } from "../types"
+import { AssetId, ColorScheme, MergedHolding } from "../types"
 import AssetIcon from "./AssetIcon"
 import { ToastContext } from "./toast-context"
 import { cn, formatCurrencyByCode, formatShares, getProfitColor, toDecimal } from "../utils"
@@ -359,7 +359,6 @@ export default function RebalancePanel({
         {plan.items
           .filter(
             (item) =>
-              CORE_DEFAULT_ASSETS.has(item.id) ||
               item.targetPct > 0 ||
               toDecimal(item.currentValue).gt(0) ||
               item.action !== "keep" ||

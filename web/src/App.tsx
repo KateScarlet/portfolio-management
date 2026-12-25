@@ -683,6 +683,16 @@ export default function App() {
     }
   }
 
+  const targetPcts: Record<AssetId, number> = {
+    stocks: settings.targetStocks,
+    bonds: settings.targetBonds,
+    cash: settings.targetCash,
+    commodities: settings.targetCommodities,
+    crypto: settings.targetCrypto,
+    real_estate: settings.targetRealEstate,
+    other: settings.targetOther,
+  }
+
   const renderCard = (cardId: PortfolioCardId) => {
     switch (cardId) {
       case "dashboard":
@@ -700,6 +710,7 @@ export default function App() {
             currentPortfolioId={currentPortfolio.id}
             onRefreshFunds={handleRefreshAvailableFunds}
             displayCurrency={settings.displayCurrency}
+            targetPcts={targetPcts}
             activeAssetFilter={holdingsAssetFilter}
             onSelectAsset={(assetId) => {
               setHoldingsAssetFilter((prev) => (prev === assetId ? "all" : assetId))
@@ -724,15 +735,7 @@ export default function App() {
             total={total.toString()}
             driftThreshold={settings.driftThreshold}
             colorScheme={settings.colorScheme}
-            targetPcts={{
-              stocks: settings.targetStocks,
-              bonds: settings.targetBonds,
-              cash: settings.targetCash,
-              commodities: settings.targetCommodities,
-              crypto: settings.targetCrypto,
-              real_estate: settings.targetRealEstate,
-              other: settings.targetOther,
-            }}
+            targetPcts={targetPcts}
             displayCurrency={settings.displayCurrency}
             holdings={holdings}
             availableFundsTotal={totalFundsDisplay.toString()}

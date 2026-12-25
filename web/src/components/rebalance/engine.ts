@@ -1,12 +1,5 @@
 import Decimal from "decimal.js"
-import {
-  AssetId,
-  AssetInfo,
-  ASSET_DEFINITIONS,
-  ASSET_ORDER,
-  CORE_DEFAULT_ASSETS,
-  MergedHolding,
-} from "../../types"
+import { AssetId, AssetInfo, ASSET_DEFINITIONS, ASSET_ORDER, MergedHolding } from "../../types"
 import { formatCurrencyByCode, formatShares, toDecimal } from "../../utils"
 
 export type RebalanceMode = "standard" | "buy-only" | "sell-only"
@@ -499,8 +492,7 @@ export function formatRebalancePlanText(plan: RebalancePlan, displayCurrency: st
   const actionable = plan.items.filter(
     (item) =>
       item.action !== "keep" &&
-      (CORE_DEFAULT_ASSETS.has(item.id) ||
-        item.targetPct > 0 ||
+      (item.targetPct > 0 ||
         !toDecimal(item.currentValue).isZero() ||
         item.holdingSuggestions.length > 0)
   )

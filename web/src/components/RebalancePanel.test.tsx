@@ -225,6 +225,73 @@ describe("RebalancePanel", () => {
     )
     expect(screen.getByText("加密货币")).toBeInTheDocument()
     expect(screen.getByText("房地产/REITs")).toBeInTheDocument()
+    expect(screen.queryByText("商品")).not.toBeInTheDocument()
     expect(screen.queryByText("其他")).not.toBeInTheDocument()
+  })
+
+  it("hides zero-value untargeted legacy asset classes and shows them when held", () => {
+    const { rerender } = render(
+      <RebalancePanel
+        assets={{
+          stocks: "0",
+          bonds: "0",
+          cash: "0",
+          commodities: "0",
+          crypto: "0",
+          real_estate: "0",
+          other: "0",
+        }}
+        total="100"
+        driftThreshold={5}
+        colorScheme="green-up"
+        targetPcts={{
+          stocks: 25,
+          bonds: 25,
+          cash: 0,
+          commodities: 25,
+          crypto: 0,
+          real_estate: 25,
+          other: 0,
+        }}
+        displayCurrency="CNY"
+      />
+    )
+
+    expect(screen.getByText("股票")).toBeInTheDocument()
+    expect(screen.getByText("债券")).toBeInTheDocument()
+    expect(screen.getByText("商品")).toBeInTheDocument()
+    expect(screen.getByText("房地产/REITs")).toBeInTheDocument()
+    expect(screen.queryByText("现金")).not.toBeInTheDocument()
+    expect(screen.queryByText("加密货币")).not.toBeInTheDocument()
+    expect(screen.queryByText("其他")).not.toBeInTheDocument()
+
+    rerender(
+      <RebalancePanel
+        assets={{
+          stocks: "0",
+          bonds: "0",
+          cash: "1000",
+          commodities: "0",
+          crypto: "0",
+          real_estate: "0",
+          other: "0",
+        }}
+        total="1000"
+        driftThreshold={5}
+        colorScheme="green-up"
+        targetPcts={{
+          stocks: 25,
+          bonds: 25,
+          cash: 0,
+          commodities: 25,
+          crypto: 0,
+          real_estate: 25,
+          other: 0,
+        }}
+        displayCurrency="CNY"
+      />
+    )
+
+    expect(screen.getByText("现金")).toBeInTheDocument()
   })
 })

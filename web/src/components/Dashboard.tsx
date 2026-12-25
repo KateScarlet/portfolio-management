@@ -16,7 +16,6 @@ import {
   ASSET_ORDER,
   AvailableFund,
   ColorScheme,
-  CORE_DEFAULT_ASSETS,
   type Holding,
   Portfolio,
   type PortfolioTagTarget,
@@ -43,6 +42,7 @@ interface DashboardProps {
   currentPortfolioId: string
   onRefreshFunds: () => void
   displayCurrency: string
+  targetPcts?: Partial<Record<AssetId, number>>
   activeAssetFilter?: AssetId | "all"
   onSelectAsset?: (assetId: AssetId) => void
   holdings?: Holding[]
@@ -70,6 +70,7 @@ export default function Dashboard({
   currentPortfolioId,
   onRefreshFunds,
   displayCurrency,
+  targetPcts,
   activeAssetFilter = "all",
   onSelectAsset,
   holdings = [],
@@ -115,7 +116,10 @@ export default function Dashboard({
 
   const visibleAssets = ASSET_ORDER.filter(
     (id) =>
-      CORE_DEFAULT_ASSETS.has(id) || toDecimal(assets[id] || "0").gt(0) || activeAssetFilter === id
+      toDecimal(assets[id] || "0").gt(0) ||
+      (targetPcts?.[id] ?? 0) > 0 ||
+      activeAssetFilter === id ||
+      holdings.some((h) => h.assetId === id)
   )
 
   const totalD = toDecimal(total)
@@ -326,64 +330,66 @@ export default function Dashboard({
             )}
           </div>
 
-          <div className="mt-6 grid grid-cols-2 gap-2.5">
-            {visibleAssets.map((id) => {
-              const value = assets[id] || "0"
-              const percentage = toDecimal(totalAssets).gt(0)
-                ? toDecimal(value).div(totalAssets).toNumber()
-                : 0
-              const def = ASSET_DEFINITIONS[id]
-              const isSelected = activeAssetFilter === id
-              const isHovered = hoveredAsset === id
+          {visibleAssets.length > 0 && (
+            <div className="mt-6 grid grid-cols-2 gap-2.5">
+              {visibleAssets.map((id) => {
+                const value = assets[id] || "0"
+                const percentage = toDecimal(totalAssets).gt(0)
+                  ? toDecimal(value).div(totalAssets).toNumber()
+                  : 0
+                const def = ASSET_DEFINITIONS[id]
+                const isSelected = activeAssetFilter === id
+                const isHovered = hoveredAsset === id
 
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={onSelectAsset ? () => onSelectAsset(id) : undefined}
-                  onMouseEnter={() => setHoveredAsset(id)}
-                  onMouseLeave={() => setHoveredAsset(null)}
-                  aria-pressed={onSelectAsset ? isSelected : undefined}
-                  title={onSelectAsset ? `点击筛选${def.name}持仓` : undefined}
-                  className={cn(
-                    "w-full rounded-xl border px-3 py-2.5 text-left transition-all",
-                    isSelected
-                      ? "border-[#14161A] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
-                      : isHovered
-                        ? "border-[#CFD5DF] bg-white"
-                        : "border-[#EEF0F4] bg-[#FAFBFD] hover:border-[#DCE0E8] hover:bg-white",
-                    !onSelectAsset && "cursor-default"
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <div
-                      className={cn(
-                        "h-2 w-2 shrink-0 rounded-full",
-                        id === "cash" ? "border border-[#BFC6D2]" : ""
-                      )}
-                      style={{ backgroundColor: def.color }}
-                    />
-                    <span className="truncate text-xs text-[#5A6272]">{def.name}</span>
-                    <span className="ml-auto font-mono text-xs font-semibold text-[#14161A]">
-                      {formatPercent(percentage)}
-                    </span>
-                  </div>
-                  <p className="privacy-sensitive mt-1 truncate pl-4 font-mono text-[11px] text-[#767E8F]">
-                    {formatCurrencyByCode(value, displayCurrency)}
-                  </p>
-                  <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#EEF0F4]">
-                    <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${Math.min(100, Math.max(0, percentage * 100))}%`,
-                        backgroundColor: def.color === "#E9ECEF" ? "#BFC6D2" : def.color,
-                      }}
-                    />
-                  </div>
-                </button>
-              )
-            })}
-          </div>
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={onSelectAsset ? () => onSelectAsset(id) : undefined}
+                    onMouseEnter={() => setHoveredAsset(id)}
+                    onMouseLeave={() => setHoveredAsset(null)}
+                    aria-pressed={onSelectAsset ? isSelected : undefined}
+                    title={onSelectAsset ? `点击筛选${def.name}持仓` : undefined}
+                    className={cn(
+                      "w-full rounded-xl border px-3 py-2.5 text-left transition-all",
+                      isSelected
+                        ? "border-[#14161A] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                        : isHovered
+                          ? "border-[#CFD5DF] bg-white"
+                          : "border-[#EEF0F4] bg-[#FAFBFD] hover:border-[#DCE0E8] hover:bg-white",
+                      !onSelectAsset && "cursor-default"
+                    )}
+                  >
+                    <div className="flex items-center gap-2">
+                      <div
+                        className={cn(
+                          "h-2 w-2 shrink-0 rounded-full",
+                          id === "cash" ? "border border-[#BFC6D2]" : ""
+                        )}
+                        style={{ backgroundColor: def.color }}
+                      />
+                      <span className="truncate text-xs text-[#5A6272]">{def.name}</span>
+                      <span className="ml-auto font-mono text-xs font-semibold text-[#14161A]">
+                        {formatPercent(percentage)}
+                      </span>
+                    </div>
+                    <p className="privacy-sensitive mt-1 truncate pl-4 font-mono text-[11px] text-[#767E8F]">
+                      {formatCurrencyByCode(value, displayCurrency)}
+                    </p>
+                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#EEF0F4]">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, percentage * 100))}%`,
+                          backgroundColor: def.color === "#E9ECEF" ? "#BFC6D2" : def.color,
+                        }}
+                      />
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </>
       )}
 
