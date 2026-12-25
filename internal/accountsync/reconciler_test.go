@@ -997,3 +997,163 @@ func TestReconcile_SyncedMarketsAndSafeNameMergingAndRecovery(t *testing.T) {
 		t.Fatalf("expected phantom sell removed and 4 shares restored, got shares=%s lots=%+v", qqqm.Shares, lots)
 	}
 }
+
+func TestReconcile_DividendReinvestTradeSourceAndSelfHeal(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	buyDate := time.Date(2026, 12, 19, 6, 30, 0, 0, time.UTC)
+	reinvDate := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+
+	// 1. Fresh sync with buy (1000 @ 2 = 2000) + dividend_reinvest (50 @ 2 = 100) + reinvest dividend event.
+	res, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId:  models.AssetStocks,
+				Symbol:   "001811.CNOF",
+				Name:     "中欧明睿新常态混合A",
+				Market:   "FUND",
+				Currency: "CNY",
+				Shares:   decimal.NewFromInt(1050),
+				Price:    decimal.NewFromInt(2),
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "thsfund:order:ORD-1",
+				AssetId:    models.AssetStocks,
+				Symbol:     "001811.CNOF",
+				Name:       "中欧明睿新常态混合A",
+				Market:     "FUND",
+				Currency:   "CNY",
+				Type:       "buy",
+				Date:       buyDate,
+				Shares:     decimal.NewFromInt(1000),
+				Price:      decimal.NewFromInt(2),
+			},
+			{
+				ExternalID: "thsfund:reinvest:ORD-REINV-1",
+				AssetId:    models.AssetStocks,
+				Symbol:     "001811.CNOF",
+				Name:       "中欧明睿新常态混合A",
+				Market:     "FUND",
+				Currency:   "CNY",
+				Type:       "buy",
+				Source:     "dividend_reinvest",
+				Date:       reinvDate,
+				Shares:     decimal.NewFromInt(50),
+				Price:      decimal.NewFromInt(2),
+			},
+		},
+		Dividends: []SyncedDividend{
+			{
+				ExternalID:        "thsfund:div:reinvest:ORD-REINV-1",
+				Symbol:            "001811.CNOF",
+				Market:            "FUND",
+				PaymentDate:       reinvDate,
+				GrossAmount:       decimal.NewFromInt(100),
+				TaxAmount:         decimal.Zero,
+				Currency:          "CNY",
+				Type:              "reinvest",
+				ReinvestmentPrice: decimal.NewFromInt(2),
+				ReinvestedShares:  decimal.NewFromInt(50),
+				Note:              "同花顺爱基金红利再投资",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	if res.TradesAdded != 2 || res.DividendsAdded != 1 {
+		t.Fatalf("unexpected reconcile counts: %+v", res)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "001811.CNOF").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Shares.Equal(decimal.NewFromInt(1050)) {
+		t.Fatalf("expected Shares=1050, got %s", h.Shares)
+	}
+	if !h.Cost.Equal(decimal.NewFromInt(2000)) {
+		t.Fatalf("expected Cost=2000 (reinvest must not inflate principal), got %s", h.Cost)
+	}
+	if !h.TotalDividends.Equal(decimal.NewFromInt(100)) {
+		t.Fatalf("expected TotalDividends=100, got %s", h.TotalDividends)
+	}
+
+	lots, err := models.LoadLots(db, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundReinvestLot bool
+	for _, l := range lots {
+		if l.ExternalID == "thsfund:reinvest:ORD-REINV-1" {
+			foundReinvestLot = true
+			if l.Source != "dividend_reinvest" {
+				t.Fatalf("expected reinvest lot Source=dividend_reinvest, got %q", l.Source)
+			}
+		}
+	}
+	if !foundReinvestLot {
+		t.Fatalf("reinvest lot not found in %+v", lots)
+	}
+
+	var divs []models.Dividend
+	if err := db.Where("holding_id = ?", h.ID).Find(&divs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(divs) != 1 || divs[0].Type != "reinvest" || !divs[0].NetAmount.Equal(decimal.NewFromInt(100)) || !divs[0].ReinvestedShares.Equal(decimal.NewFromInt(50)) {
+		t.Fatalf("unexpected dividend_events rows: %+v", divs)
+	}
+
+	// 2. Self-heal: simulate a legacy lot previously stored with Source="api_sync" and confirm re-sync upgrades it.
+	if err := db.Model(&models.HoldingLot{}).
+		Where("holding_id = ? AND external_id = ?", h.ID, "thsfund:reinvest:ORD-REINV-1").
+		Update("source", apiSyncLotSource).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId:  models.AssetStocks,
+				Symbol:   "001811.CNOF",
+				Name:     "中欧明睿新常态混合A",
+				Market:   "FUND",
+				Currency: "CNY",
+				Shares:   decimal.NewFromInt(1050),
+				Price:    decimal.NewFromInt(2),
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "thsfund:reinvest:ORD-REINV-1",
+				AssetId:    models.AssetStocks,
+				Symbol:     "001811.CNOF",
+				Name:       "中欧明睿新常态混合A",
+				Market:     "FUND",
+				Currency:   "CNY",
+				Type:       "buy",
+				Source:     "dividend_reinvest",
+				Date:       reinvDate,
+				Shares:     decimal.NewFromInt(50),
+				Price:      decimal.NewFromInt(2),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("self-heal reconcile failed: %v", err)
+	}
+	if err := db.First(&h, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Cost.Equal(decimal.NewFromInt(2000)) {
+		t.Fatalf("expected Cost=2000 after self-heal, got %s", h.Cost)
+	}
+	lots, err = models.LoadLots(db, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lots {
+		if l.ExternalID == "thsfund:reinvest:ORD-REINV-1" && l.Source != "dividend_reinvest" {
+			t.Fatalf("expected legacy lot upgraded to dividend_reinvest, got %q", l.Source)
+		}
+	}
+}

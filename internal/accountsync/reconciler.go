@@ -27,8 +27,9 @@ type ReconcileResult struct {
 }
 
 const (
-	apiSyncLotSource         = "api_sync"
-	apiCostOverrideLotSource = "api_cost_override"
+	apiSyncLotSource          = "api_sync"
+	apiCostOverrideLotSource  = "api_cost_override"
+	dividendReinvestLotSource = "dividend_reinvest"
 )
 
 func isManagedSnapshotSource(src string) bool {
@@ -265,14 +266,28 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 			if err != nil {
 				return err
 			}
-			existingExt := make(map[string]bool, len(lots))
+			existingByExt := make(map[string]models.HoldingLot, len(lots))
 			for _, l := range lots {
 				if l.ExternalID != "" {
-					existingExt[l.ExternalID] = true
+					existingByExt[l.ExternalID] = l
 				}
 			}
 			for _, tr := range trades {
-				if existingExt[tr.ExternalID] {
+				lotSource := apiSyncLotSource
+				if tr.Type == "buy" && strings.EqualFold(strings.TrimSpace(tr.Source), dividendReinvestLotSource) {
+					lotSource = dividendReinvestLotSource
+				}
+				if prev, exists := existingByExt[tr.ExternalID]; exists {
+					if prev.Source == apiSyncLotSource && lotSource == dividendReinvestLotSource {
+						if err := tx.Model(&models.HoldingLot{}).
+							Where("id = ?", prev.ID).
+							Update("source", lotSource).Error; err != nil {
+							return fmt.Errorf("upgrade synced trade lot source %s: %w", tr.ExternalID, err)
+						}
+						prev.Source = lotSource
+						existingByExt[tr.ExternalID] = prev
+						dirtyKeys[key] = true
+					}
 					continue
 				}
 				lotDate := tr.Date
@@ -294,13 +309,13 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 					Cost:       gross,
 					ValueAdded: gross,
 					Fee:        fee,
-					Source:     apiSyncLotSource,
+					Source:     lotSource,
 					ExternalID: tr.ExternalID,
 				}
 				if err := models.CreateLot(tx, &lot); err != nil {
 					return fmt.Errorf("create synced trade lot %s: %w", tr.ExternalID, err)
 				}
-				existingExt[tr.ExternalID] = true
+				existingByExt[tr.ExternalID] = lot
 				res.TradesAdded++
 				dirtyKeys[key] = true
 			}
@@ -712,6 +727,10 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 				if runes := []rune(note); len(runes) > 500 {
 					note = string(runes[:500])
 				}
+				reinvestedShares := decimal.Zero
+				if divType == "reinvest" && div.ReinvestedShares.IsPositive() {
+					reinvestedShares = div.ReinvestedShares
+				}
 				row := models.Dividend{
 					ID:                uuid.New(),
 					UserID:            cfg.UserID,
@@ -725,6 +744,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 					PaymentDate:       payDate,
 					SharesAtPayment:   computeSharesAtDate(lots, payDate, h.Shares),
 					ReinvestmentPrice: div.ReinvestmentPrice,
+					ReinvestedShares:  reinvestedShares,
 					Note:              note,
 					ExternalID:        div.ExternalID,
 					FundTxID:          uuid.Nil(),

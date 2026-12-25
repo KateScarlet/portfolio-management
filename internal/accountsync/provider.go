@@ -64,6 +64,7 @@ type SyncedTrade struct {
 	Market     string
 	Currency   string
 	Type       string // "buy" or "sell"
+	Source     string // Optional lot source (e.g. "dividend_reinvest"); defaults to "api_sync"
 	Date       time.Time
 	Shares     decimal.Decimal
 	Price      decimal.Decimal
@@ -81,6 +82,7 @@ type SyncedDividend struct {
 	Currency          string
 	Type              string // "cash" or "reinvest"
 	ReinvestmentPrice decimal.Decimal
+	ReinvestedShares  decimal.Decimal
 	Note              string
 }
 

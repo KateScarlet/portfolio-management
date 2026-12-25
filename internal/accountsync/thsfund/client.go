@@ -849,28 +849,47 @@ func (c *Client) fetchOrders(
 					if !vol.IsPositive() {
 						continue
 					}
-					extID := "thsfund:reinvest:" + serialNo
-					if _, dup := seenTradeExtIDs[extID]; dup {
-						continue
-					}
-					seenTradeExtIDs[extID] = struct{}{}
 					price := decimal.Zero
 					if amt.IsPositive() {
 						price = amt.Div(vol)
 					}
-					trades = append(trades, accountsync.SyncedTrade{
-						ExternalID: extID,
-						AssetId:    assetID,
-						Symbol:     symbol,
-						Name:       fundName,
-						Market:     "FUND",
-						Currency:   "CNY",
-						Type:       "buy",
-						Date:       txDate,
-						Shares:     vol,
-						Price:      price,
-						Fee:        decimal.Zero,
-					})
+					tradeExtID := "thsfund:reinvest:" + serialNo
+					if _, dup := seenTradeExtIDs[tradeExtID]; !dup {
+						seenTradeExtIDs[tradeExtID] = struct{}{}
+						trades = append(trades, accountsync.SyncedTrade{
+							ExternalID: tradeExtID,
+							AssetId:    assetID,
+							Symbol:     symbol,
+							Name:       fundName,
+							Market:     "FUND",
+							Currency:   "CNY",
+							Type:       "buy",
+							Source:     "dividend_reinvest",
+							Date:       txDate,
+							Shares:     vol,
+							Price:      price,
+							Fee:        decimal.Zero,
+						})
+					}
+					if amt.IsPositive() {
+						divExtID := "thsfund:div:reinvest:" + serialNo
+						if _, dup := seenDividendExtIDs[divExtID]; !dup {
+							seenDividendExtIDs[divExtID] = struct{}{}
+							dividends = append(dividends, accountsync.SyncedDividend{
+								ExternalID:        divExtID,
+								Symbol:            symbol,
+								Market:            "FUND",
+								PaymentDate:       txDate,
+								GrossAmount:       amt,
+								TaxAmount:         decimal.Zero,
+								Currency:          "CNY",
+								Type:              "reinvest",
+								ReinvestmentPrice: price,
+								ReinvestedShares:  vol,
+								Note:              "同花顺爱基金红利再投资",
+							})
+						}
+					}
 				}
 			}
 		}

@@ -307,6 +307,18 @@ func TestSyncSnapshotAndTransactions(t *testing.T) {
 							"acceptTime":        "2026-12-21 09:00:00",
 						},
 						{
+							"appSheetSerialNo":  "ORD-REINV-1",
+							"fundCode":          "001811",
+							"fundName":          "中欧明睿新常态混合A",
+							"confirmFlag":       2,
+							"firstBusinessType": "dividend",
+							"subBusinessType":   "dividend_reinvestment",
+							"ndConfirmedvol":    "50",
+							"ndConfirmedamount": "100",
+							"confirmDate":       "20261222",
+							"acceptTime":        "2026-12-22 09:00:00",
+						},
+						{
 							"appSheetSerialNo":  "ORD-3",
 							"fundCode":          "001811",
 							"fundName":          "中欧明睿新常态混合A",
@@ -374,11 +386,23 @@ func TestSyncSnapshotAndTransactions(t *testing.T) {
 		t.Fatalf("unexpected bond fund position: %+v", bondPos)
 	}
 
-	if len(payload.Trades) != 1 || payload.Trades[0].ExternalID != "thsfund:order:ORD-1" || payload.Trades[0].Symbol != "001811.CNOF" {
-		t.Fatalf("unexpected trades: %+v", payload.Trades)
+	if len(payload.Trades) != 2 {
+		t.Fatalf("expected 2 trades (buy + dividend_reinvest), got %d: %+v", len(payload.Trades), payload.Trades)
 	}
-	if len(payload.Dividends) != 1 || payload.Dividends[0].ExternalID != "thsfund:div:ORD-2" || !payload.Dividends[0].GrossAmount.Equal(decimal.RequireFromString("88.50")) {
-		t.Fatalf("unexpected dividends: %+v", payload.Dividends)
+	if payload.Trades[0].ExternalID != "thsfund:order:ORD-1" || payload.Trades[0].Symbol != "001811.CNOF" || payload.Trades[0].Source != "" {
+		t.Fatalf("unexpected buy trade: %+v", payload.Trades[0])
+	}
+	if payload.Trades[1].ExternalID != "thsfund:reinvest:ORD-REINV-1" || payload.Trades[1].Source != "dividend_reinvest" || !payload.Trades[1].Shares.Equal(decimal.NewFromInt(50)) || !payload.Trades[1].Price.Equal(decimal.NewFromInt(2)) {
+		t.Fatalf("unexpected reinvest trade: %+v", payload.Trades[1])
+	}
+	if len(payload.Dividends) != 2 {
+		t.Fatalf("expected 2 dividends (cash + reinvest), got %d: %+v", len(payload.Dividends), payload.Dividends)
+	}
+	if payload.Dividends[0].ExternalID != "thsfund:div:ORD-2" || payload.Dividends[0].Type != "cash" || !payload.Dividends[0].GrossAmount.Equal(decimal.RequireFromString("88.50")) {
+		t.Fatalf("unexpected cash dividend: %+v", payload.Dividends[0])
+	}
+	if payload.Dividends[1].ExternalID != "thsfund:div:reinvest:ORD-REINV-1" || payload.Dividends[1].Type != "reinvest" || !payload.Dividends[1].GrossAmount.Equal(decimal.NewFromInt(100)) || !payload.Dividends[1].ReinvestmentPrice.Equal(decimal.NewFromInt(2)) || !payload.Dividends[1].ReinvestedShares.Equal(decimal.NewFromInt(50)) {
+		t.Fatalf("unexpected reinvest dividend: %+v", payload.Dividends[1])
 	}
 	if !strings.Contains(payload.NextCursor, "20261223") {
 		t.Fatalf("expected cursor to advance to 20261223, got %q", payload.NextCursor)
