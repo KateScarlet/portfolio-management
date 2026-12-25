@@ -961,3 +961,123 @@ func TestUpdateAccount_TargetPortfolioConflictReturns409(t *testing.T) {
 		t.Fatalf("expected ETH holding to move to portfolioB, got %s", movedETH.PortfolioID)
 	}
 }
+
+type stubOAuthProvider struct {
+	id string
+}
+
+func (s stubOAuthProvider) ID() string { return s.id }
+func (s stubOAuthProvider) Meta() accountsync.ProviderMeta {
+	return accountsync.ProviderMeta{
+		ID:          s.id,
+		DisplayName: "Stub OAuth",
+		CredentialFields: []accountsync.CredentialFieldSpec{
+			{Key: "refreshToken", Label: "Refresh Token", Required: true, Secret: true},
+		},
+	}
+}
+func (s stubOAuthProvider) Validate(_ context.Context, creds accountsync.Credentials) (accountsync.Credentials, error) {
+	return creds, nil
+}
+func (s stubOAuthProvider) Sync(_ context.Context, _ string, _ accountsync.Credentials, _ string) (*accountsync.SyncPayload, error) {
+	return &accountsync.SyncPayload{}, nil
+}
+func (s stubOAuthProvider) BuildAuthURL(_ accountsync.Credentials) (string, error) {
+	return "https://example.test/oauth", nil
+}
+func (s stubOAuthProvider) ExchangeCode(_ context.Context, creds accountsync.Credentials, code string) (accountsync.Credentials, error) {
+	updated := make(accountsync.Credentials, len(creds)+1)
+	for k, v := range creds {
+		updated[k] = v
+	}
+	updated["refreshToken"] = "new-token-" + code
+	return updated, nil
+}
+
+func TestExchangeProviderOAuthCode_ResetsErrorStatusToIdle(t *testing.T) {
+	db := setupTestDB(t)
+	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := accountsync.NewRegistry(stubOAuthProvider{id: "stub-oauth"})
+	sched := scheduler.NewAccountSyncScheduler(db, reg, cipher, nil)
+	defer sched.Stop()
+
+	portfolio := models.Portfolio{ID: uuid.New(), UserID: testUserID, Name: "主组合", IsDefault: true}
+	apiAcc := models.Account{ID: uuid.New(), UserID: testUserID, Name: "OAuth Account", ManagementType: models.AccountManagementAPI}
+	if err := db.Create(&portfolio).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+	enc, err := cipher.EncryptCredentials(accountsync.Credentials{"refreshToken": "expired-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := models.AccountSyncConfig{
+		AccountID:            apiAcc.ID,
+		UserID:               testUserID,
+		Provider:             "stub-oauth",
+		TargetPortfolioID:    portfolio.ID,
+		EncryptedCredentials: enc,
+		SyncMode:             models.AccountSyncModeSnapshot,
+		Enabled:              true,
+		Status:               models.AccountSyncStatusError,
+		LastError:            "token expired",
+	}
+	if err := db.Create(&cfg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	reqCtx := newResourceCtx("POST", "/api/account-sync/oauth/exchange", map[string]any{
+		"provider":    "stub-oauth",
+		"accountId":   apiAcc.ID.String(),
+		"callbackUrl": "code-123",
+	})
+	ExchangeProviderOAuthCode(db, sched)(context.Background(), reqCtx)
+	if reqCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", reqCtx.Response.StatusCode(), reqCtx.Response.Body())
+	}
+
+	var resp struct {
+		Success    bool                      `json:"success"`
+		SyncConfig models.AccountSyncSummary `json:"syncConfig"`
+	}
+	if err := json.Unmarshal(reqCtx.Response.Body(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Success || resp.SyncConfig.Status != models.AccountSyncStatusIdle || resp.SyncConfig.LastError != "" {
+		t.Fatalf("expected idle status and empty lastError in response, got %+v", resp.SyncConfig)
+	}
+
+	var saved models.AccountSyncConfig
+	if err := db.First(&saved, "account_id = ?", apiAcc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Status != models.AccountSyncStatusIdle || saved.LastError != "" {
+		t.Fatalf("expected DB status=idle and lastError='', got status=%q lastError=%q", saved.Status, saved.LastError)
+	}
+
+	// Non-error status (e.g. success) should be preserved across re-authorization.
+	if err := db.Model(&models.AccountSyncConfig{}).Where("account_id = ?", apiAcc.ID).
+		Update("status", models.AccountSyncStatusSuccess).Error; err != nil {
+		t.Fatal(err)
+	}
+	reqCtx2 := newResourceCtx("POST", "/api/account-sync/oauth/exchange", map[string]any{
+		"provider":    "stub-oauth",
+		"accountId":   apiAcc.ID.String(),
+		"callbackUrl": "code-456",
+	})
+	ExchangeProviderOAuthCode(db, sched)(context.Background(), reqCtx2)
+	if reqCtx2.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200 on second exchange, got %d: %s", reqCtx2.Response.StatusCode(), reqCtx2.Response.Body())
+	}
+	if err := db.First(&saved, "account_id = ?", apiAcc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Status != models.AccountSyncStatusSuccess {
+		t.Fatalf("expected success status preserved, got %q", saved.Status)
+	}
+}

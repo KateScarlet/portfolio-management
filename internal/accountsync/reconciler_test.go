@@ -489,3 +489,189 @@ func TestReconcile_PreservesHiddenFlag(t *testing.T) {
 		t.Fatalf("expected hidden holding to still sync shares/value, got shares=%s value=%s", after.Shares, after.Value)
 	}
 }
+
+func TestReconcile_ClearVanishedWithNegativeSharesFromSellOnlyTrades(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	sellDate := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+
+	// Case 1: Vanished holding with only a sell trade (buy occurred before lookback window).
+	// Step 4 temporarily leaves h.Shares = -10; Step 5 must balance it back to 0 instead of skipping.
+	sellOnlyPayload := &SyncPayload{
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "meta-sell-1",
+				Symbol:     "META",
+				Market:     "US",
+				Currency:   "USD",
+				Type:       "sell",
+				Date:       sellDate,
+				Shares:     decimal.NewFromInt(10),
+				Price:      decimal.NewFromInt(500),
+				Fee:        decimal.NewFromInt(1),
+			},
+		},
+	}
+
+	res1, err := Reconcile(context.Background(), db, cfg, sellOnlyPayload)
+	if err != nil {
+		t.Fatalf("reconcile sell-only vanished holding failed: %v", err)
+	}
+	if res1.Cleared != 1 || res1.TradesAdded != 1 {
+		t.Fatalf("expected cleared=1 tradesAdded=1, got %+v", res1)
+	}
+
+	var meta models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "META.US").First(&meta).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !meta.Shares.IsZero() || !meta.Value.IsZero() {
+		t.Fatalf("expected META shares=0 value=0 after balancing, got shares=%s value=%s", meta.Shares, meta.Value)
+	}
+
+	metaLots, err := models.LoadLots(db, meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metaLots) != 2 {
+		t.Fatalf("expected 2 lots (1 balancing buy + 1 tracked sell), got %d", len(metaLots))
+	}
+	var hasBalBuy, hasTrackedSell bool
+	for _, l := range metaLots {
+		if l.ExternalID == "" && l.Type == "buy" && l.Shares.Equal(decimal.NewFromInt(10)) && l.Date.Before(sellDate) {
+			hasBalBuy = true
+		}
+		if l.ExternalID == "meta-sell-1" && l.Type == "sell" && l.Shares.Equal(decimal.NewFromInt(10)) {
+			hasTrackedSell = true
+		}
+	}
+	if !hasBalBuy || !hasTrackedSell {
+		t.Fatalf("unexpected lots after balancing sell-only vanished holding: %+v", metaLots)
+	}
+
+	// Re-running with the same payload must be idempotent (0 cleared, 0 trades added).
+	res2, err := Reconcile(context.Background(), db, cfg, sellOnlyPayload)
+	if err != nil {
+		t.Fatalf("idempotent re-reconcile failed: %v", err)
+	}
+	if res2.Cleared != 0 || res2.TradesAdded != 0 {
+		t.Fatalf("expected cleared=0 tradesAdded=0 on re-run, got %+v", res2)
+	}
+
+	// Case 2: Existing snapshot holding (3 shares) receives a larger sell trade (5 shares) and vanishes.
+	_, err = Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				Symbol:    "AMD",
+				Name:      "AMD",
+				Market:    "US",
+				Currency:  "USD",
+				Shares:    decimal.NewFromInt(3),
+				Price:     decimal.NewFromInt(150),
+				CostPrice: decimal.NewFromInt(120),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("seed AMD snapshot failed: %v", err)
+	}
+
+	res3, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "amd-sell-1",
+				Symbol:     "AMD",
+				Market:     "US",
+				Currency:   "USD",
+				Type:       "sell",
+				Date:       sellDate,
+				Shares:     decimal.NewFromInt(5),
+				Price:      decimal.NewFromInt(160),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("reconcile oversold vanished snapshot failed: %v", err)
+	}
+	if res3.Cleared != 1 {
+		t.Fatalf("expected cleared=1 for oversold vanished AMD, got %+v", res3)
+	}
+
+	var amd models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "AMD.US").First(&amd).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !amd.Shares.IsZero() || !amd.Value.IsZero() {
+		t.Fatalf("expected AMD shares=0 value=0, got shares=%s value=%s", amd.Shares, amd.Value)
+	}
+}
+
+func TestReconcile_ReinvestDividendDoesNotReduceCost(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	buyDate := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	payDate := time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC)
+
+	// Sync 1: 20 shares @ 450 (cost=9000), plus 45 net cash dividend and 100 net reinvest dividend.
+	_, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{Symbol: "VOO", Name: "Vanguard S&P 500", Market: "US", Currency: "USD", Shares: decimal.NewFromInt(20), Price: decimal.NewFromInt(500), CostPrice: decimal.NewFromInt(450)},
+		},
+		Trades: []SyncedTrade{
+			{ExternalID: "voo-buy-reinv-1", Symbol: "VOO", Market: "US", Currency: "USD", Type: "buy", Date: buyDate, Shares: decimal.NewFromInt(20), Price: decimal.NewFromInt(450)},
+		},
+		Dividends: []SyncedDividend{
+			{
+				ExternalID:  "div-cash-1",
+				Symbol:      "VOO",
+				Market:      "US",
+				PaymentDate: payDate,
+				GrossAmount: decimal.NewFromInt(50),
+				TaxAmount:   decimal.NewFromInt(5),
+				Currency:    "USD",
+				Type:        "cash",
+			},
+			{
+				ExternalID:        "div-reinvest-1",
+				Symbol:            "VOO",
+				Market:            "US",
+				PaymentDate:       payDate,
+				GrossAmount:       decimal.NewFromInt(100),
+				TaxAmount:         decimal.Zero,
+				Currency:          "USD",
+				Type:              "reinvest",
+				ReinvestmentPrice: decimal.NewFromInt(500),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("first reconcile failed: %v", err)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "VOO.US").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.TotalDividends.Equal(decimal.NewFromInt(145)) {
+		t.Fatalf("expected TotalDividends=145, got %s", h.TotalDividends)
+	}
+	// Only the 45 cash dividend should reduce cost (9000 - 45 = 8955); reinvest 100 must NOT be deducted.
+	if !h.Cost.Equal(decimal.NewFromInt(8955)) {
+		t.Fatalf("expected Cost=8955 after cash+reinvest dividends, got %s", h.Cost)
+	}
+
+	// Sync 2: Subsequent position-only sync (price update, no dividends in payload) must keep Cost=8955.
+	_, err = Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{Symbol: "VOO", Name: "Vanguard S&P 500", Market: "US", Currency: "USD", Shares: decimal.NewFromInt(20), Price: decimal.NewFromInt(520), CostPrice: decimal.NewFromInt(450)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("second reconcile failed: %v", err)
+	}
+
+	if err := db.First(&h, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Cost.Equal(decimal.NewFromInt(8955)) {
+		t.Fatalf("expected Cost=8955 preserved on subsequent sync, got %s", h.Cost)
+	}
+}

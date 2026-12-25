@@ -600,7 +600,11 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 						return err
 					}
 				}
-				models.RecalcFromLots(&holding, loadedLots)
+				cashDivs, err := models.LoadCashDividendsByHoldingIDs(tx, []uuid.UUID{holding.ID})
+				if err != nil {
+					return err
+				}
+				models.RecalcFromLotsWithCashDividends(&holding, loadedLots, cashDivs[holding.ID])
 				if err := tx.Model(&holding).Updates(map[string]any{
 					"shares":     holding.Shares,
 					"value":      holding.Value,

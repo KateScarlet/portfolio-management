@@ -164,6 +164,23 @@ func TestHolding_RecalcFromLots_DividendCashAndReinvestment(t *testing.T) {
 	}
 }
 
+func TestHolding_RecalcFromLotsWithCashDividends_DoesNotDeductReinvestWithoutLot(t *testing.T) {
+	h := &Holding{
+		Symbol:         "VTI",
+		Price:          decimal.NewFromInt(100),
+		TotalDividends: decimal.NewFromInt(150), // 50 cash + 100 synced reinvest (no dividend_reinvest lot)
+	}
+	lots := []HoldingLot{
+		{Type: "buy", Source: "api_sync", Shares: decimal.NewFromInt(10), Cost: decimal.NewFromInt(1000), Fee: decimal.NewFromInt(5)},
+	}
+
+	RecalcFromLotsWithCashDividends(h, lots, decimal.NewFromInt(50))
+
+	if !h.Cost.Equal(decimal.NewFromInt(955)) {
+		t.Fatalf("expected net investment=955 (only cash dividend 50 deducted), got %s", h.Cost)
+	}
+}
+
 func TestAssetMapColumn_ScanAndValue(t *testing.T) {
 	var assets AssetMapColumn
 	if err := assets.Scan(nil); err != nil || len(assets) != 0 {

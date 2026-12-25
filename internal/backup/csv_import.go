@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -139,7 +140,8 @@ type parsedHoldingOp struct {
 }
 
 // ImportHoldingsCSV parses, validates, previews (when dryRun), and atomically imports holdings CSV rows
-// into a portfolio without deducting available funds.
+// into a portfolio without deducting available funds, while recording per-currency transfer_in principal
+// transactions for the imported net investment (cost + fee).
 func ImportHoldingsCSV(
 	ctx context.Context,
 	db *gorm.DB,
@@ -467,6 +469,7 @@ func ImportHoldingsCSV(
 			hCopy := meta.holding
 			workingHoldings[k] = &hCopy
 		}
+		principalByCurrency := make(map[string]decimal.Decimal)
 
 		for _, op := range ops {
 			accID := op.accountID
@@ -554,6 +557,38 @@ func ImportHoldingsCSV(
 					}
 				}
 				workingHoldings[op.holdingKey] = &h
+			}
+
+			if !isRegisterOnly {
+				netInvested := op.cost.Add(op.fee)
+				if netInvested.IsPositive() {
+					principalByCurrency[op.row.Currency] = principalByCurrency[op.row.Currency].Add(netInvested)
+				}
+			}
+		}
+
+		if len(principalByCurrency) > 0 {
+			currencies := make([]string, 0, len(principalByCurrency))
+			for cur := range principalByCurrency {
+				currencies = append(currencies, cur)
+			}
+			slices.Sort(currencies)
+			for _, cur := range currencies {
+				amt := principalByCurrency[cur]
+				if !amt.IsPositive() {
+					continue
+				}
+				if err := tx.Create(&models.FundTransaction{
+					ID:          uuid.New(),
+					UserID:      userID,
+					PortfolioID: portfolioID,
+					Type:        "transfer_in",
+					Amount:      amt,
+					Currency:    cur,
+					Note:        "CSV 导入持仓补记本金",
+				}).Error; err != nil {
+					return err
+				}
 			}
 		}
 

@@ -522,6 +522,23 @@ func TestImportHoldingsCSV_DryRunMergeAutoCreateAndAtomicRollback(t *testing.T) 
 		t.Errorf("expected available funds unchanged at 5000, got %s", fund.Amount)
 	}
 
+	// Verify per-currency transfer_in principal transactions were recorded for imported net investment (cost + fee):
+	// CNY: 2100 + 5 + 800000 + 50000 = 852105; USD: 10*85 + 2 + 0.1*80000 = 8852.
+	var importTxs []models.FundTransaction
+	if err := gormDB.Where("portfolio_id = ? AND type = ? AND note = ?", pfID, "transfer_in", "CSV 导入持仓补记本金").
+		Order("currency ASC").Find(&importTxs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(importTxs) != 2 {
+		t.Fatalf("expected 2 CSV principal transfer_in transactions (CNY, USD), got %d: %+v", len(importTxs), importTxs)
+	}
+	if importTxs[0].Currency != "CNY" || !importTxs[0].Amount.Equal(decimal.NewFromInt(852105)) {
+		t.Errorf("expected CNY transfer_in 852105, got %s %s", importTxs[0].Currency, importTxs[0].Amount)
+	}
+	if importTxs[1].Currency != "USD" || !importTxs[1].Amount.Equal(decimal.NewFromInt(8852)) {
+		t.Errorf("expected USD transfer_in 8852, got %s %s", importTxs[1].Currency, importTxs[1].Amount)
+	}
+
 	// Verify HoldingsCSVTemplate parses cleanly in dry-run.
 	tplRes, err := ImportHoldingsCSV(ctx, gormDB, userID, pfID, string(HoldingsCSVTemplate()), true, true)
 	if err != nil {

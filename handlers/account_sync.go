@@ -240,18 +240,25 @@ func ExchangeProviderOAuthCode(db *gorm.DB, sched *scheduler.AccountSyncSchedule
 				return
 			}
 			hint := accountsync.MaskCredentialHint(updatedCreds, oauthProvider.Meta().CredentialFields)
+			updates := map[string]any{
+				"encrypted_credentials": encrypted,
+				"credentials_hint":      hint,
+				"last_error":            "",
+			}
+			if savedCfg.Status == models.AccountSyncStatusError {
+				updates["status"] = models.AccountSyncStatusIdle
+			}
 			if err := db.WithContext(ctx).Model(&models.AccountSyncConfig{}).
 				Where("account_id = ? AND user_id = ?", savedCfg.AccountID, user.UserID).
-				Updates(map[string]any{
-					"encrypted_credentials": encrypted,
-					"credentials_hint":      hint,
-					"last_error":            "",
-				}).Error; err != nil {
+				Updates(updates).Error; err != nil {
 				writeInternalError(c, err)
 				return
 			}
 			savedCfg.CredentialsHint = hint
 			savedCfg.LastError = ""
+			if savedCfg.Status == models.AccountSyncStatusError {
+				savedCfg.Status = models.AccountSyncStatusIdle
+			}
 			c.JSON(consts.StatusOK, map[string]any{
 				"success":    true,
 				"message":    "OAuth 授权已更新并保存",

@@ -128,8 +128,14 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 		}
 
 		byKey := make(map[string]*models.Holding, len(existing))
+		existingIDs := make([]uuid.UUID, 0, len(existing))
 		for i := range existing {
 			byKey[holdingKey(existing[i].Symbol, existing[i].Name, existing[i].AssetId)] = &existing[i]
+			existingIDs = append(existingIDs, existing[i].ID)
+		}
+		cashDividendsByHoldingID, err := models.LoadCashDividendsByHoldingIDs(tx, existingIDs)
+		if err != nil {
+			return err
 		}
 
 		ensureHolding := func(symbol, name, market, assetID, currency string, price decimal.Decimal, date time.Time, overwriteName bool) (*models.Holding, string, bool, error) {
@@ -455,7 +461,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 				lots = allLots
 			}
 
-			models.RecalcFromLots(h, lots)
+			models.RecalcFromLotsWithCashDividends(h, lots, cashDividendsByHoldingID[h.ID])
 			if err := tx.Save(h).Error; err != nil {
 				return err
 			}
@@ -483,7 +489,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 					return err
 				}
 			}
-			models.RecalcFromLots(h, lots)
+			models.RecalcFromLotsWithCashDividends(h, lots, cashDividendsByHoldingID[h.ID])
 			if err := tx.Save(h).Error; err != nil {
 				return err
 			}
@@ -500,7 +506,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 		// upstream sub-endpoint failures cannot wipe out existing holdings.
 		if !payload.PartialSnapshot {
 			for key, h := range byKey {
-				if _, inPos := posByKey[key]; inPos || !h.Shares.IsPositive() {
+				if _, inPos := posByKey[key]; inPos || h.Shares.IsZero() {
 					continue
 				}
 				lots, err := models.LoadLots(tx, h.ID)
@@ -520,7 +526,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 					if err := models.ReplaceLots(tx, h.ID, []models.HoldingLot{}); err != nil {
 						return err
 					}
-					models.RecalcFromLots(h, nil)
+					models.RecalcFromLotsWithCashDividends(h, nil, cashDividendsByHoldingID[h.ID])
 					if err := tx.Save(h).Error; err != nil {
 						return err
 					}
@@ -592,7 +598,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 						return err
 					}
 				}
-				models.RecalcFromLots(h, allLots)
+				models.RecalcFromLotsWithCashDividends(h, allLots, cashDividendsByHoldingID[h.ID])
 				if err := tx.Save(h).Error; err != nil {
 					return err
 				}
@@ -637,11 +643,15 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 			}
 			existingExt := make(map[string]bool, len(existingDivs))
 			totalDividends := decimal.Zero
+			cashDividends := decimal.Zero
 			for _, d := range existingDivs {
 				if d.ExternalID != "" {
 					existingExt[d.ExternalID] = true
 				}
 				totalDividends = totalDividends.Add(d.NetAmount)
+				if d.Type == "cash" {
+					cashDividends = cashDividends.Add(d.NetAmount)
+				}
 			}
 
 			addedForHolding := false
@@ -691,13 +701,17 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 				}
 				existingExt[div.ExternalID] = true
 				totalDividends = totalDividends.Add(net)
+				if divType == "cash" {
+					cashDividends = cashDividends.Add(net)
+				}
 				res.DividendsAdded++
 				addedForHolding = true
 			}
 
+			cashDividendsByHoldingID[h.ID] = cashDividends
 			if addedForHolding || !h.TotalDividends.Equal(totalDividends) {
 				h.TotalDividends = totalDividends
-				models.RecalcFromLots(h, lots)
+				models.RecalcFromLotsWithCashDividends(h, lots, cashDividends)
 				if err := tx.Save(h).Error; err != nil {
 					return err
 				}

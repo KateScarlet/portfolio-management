@@ -288,6 +288,19 @@ type WebAuthnSession struct {
 //   - Lot Cost remains the acquisition-cost basis used to calculate realized
 //     gains when selling; it is deliberately separate from Holding.Cost.
 func RecalcFromLots(h *Holding, lots []HoldingLot) {
+	recalcFromLots(h, lots, nil)
+}
+
+// RecalcFromLotsWithCashDividends recalculates holding fields from its lots using
+// an explicit cash-dividend total rather than inferring cash dividends from
+// h.TotalDividends minus dividend_reinvest lots. Use this when reinvested dividends
+// are stored in the dividends table without synthetic dividend_reinvest lots (such
+// as API-synced accounts).
+func RecalcFromLotsWithCashDividends(h *Holding, lots []HoldingLot, cashDividends decimal.Decimal) {
+	recalcFromLots(h, lots, &cashDividends)
+}
+
+func recalcFromLots(h *Holding, lots []HoldingLot, explicitCashDividends *decimal.Decimal) {
 	var totalBuyShares, totalSellShares decimal.Decimal
 	var netInvestment, reinvestedDividends decimal.Decimal
 	var totalBuyValue, totalSellValue decimal.Decimal
@@ -307,7 +320,12 @@ func RecalcFromLots(h *Holding, lots []HoldingLot) {
 			}
 		}
 	}
-	cashDividends := h.TotalDividends.Sub(reinvestedDividends)
+	var cashDividends decimal.Decimal
+	if explicitCashDividends != nil {
+		cashDividends = *explicitCashDividends
+	} else {
+		cashDividends = h.TotalDividends.Sub(reinvestedDividends)
+	}
 	if cashDividends.IsPositive() {
 		netInvestment = netInvestment.Sub(cashDividends)
 	}

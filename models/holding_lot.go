@@ -3,6 +3,7 @@ package models
 import (
 	"uuid"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -70,4 +71,28 @@ func ReplaceLots(db *gorm.DB, holdingID uuid.UUID, newLots []HoldingLot) error {
 		}
 		return nil
 	})
+}
+
+// LoadCashDividendsByHoldingIDs returns the summed net_amount of cash dividends grouped by holding ID.
+func LoadCashDividendsByHoldingIDs(db *gorm.DB, holdingIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+	result := make(map[uuid.UUID]decimal.Decimal, len(holdingIDs))
+	if len(holdingIDs) == 0 {
+		return result, nil
+	}
+	type row struct {
+		HoldingID uuid.UUID       `gorm:"column:holding_id"`
+		Total     decimal.Decimal `gorm:"column:total"`
+	}
+	var rows []row
+	if err := db.Model(&Dividend{}).
+		Select("holding_id, COALESCE(SUM(net_amount), 0) AS total").
+		Where("holding_id IN ? AND type = ?", holdingIDs, "cash").
+		Group("holding_id").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		result[r.HoldingID] = r.Total
+	}
+	return result, nil
 }
