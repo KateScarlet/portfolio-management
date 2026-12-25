@@ -47,7 +47,7 @@ type PortfolioSummaryItem struct {
 type SummaryResponse struct {
 	Total         decimal.Decimal               `json:"total"`
 	Principal     decimal.Decimal               `json:"principal"`
-	HoldingsTotal decimal.Decimal               `json:"holdingsTotal,omitempty"`
+	HoldingsTotal decimal.Decimal               `json:"holdingsTotal"`
 	Assets        models.AssetMapColumn         `json:"assets"`
 	Portfolios    []PortfolioSummaryItem        `json:"portfolios"`
 	Tags          []TagSummaryItem              `json:"tags,omitempty"`

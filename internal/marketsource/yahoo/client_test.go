@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-func f64Ptr(v float64) *float64 { return &v }
+//go:fix inline
+func f64Ptr(v float64) *float64 { return new(v) }
 
 func TestResolveHistorySymbol(t *testing.T) {
 	cases := []struct {
@@ -54,10 +55,10 @@ func TestParseHistoryResponse(t *testing.T) {
 	})
 	resp.Chart.Result[0].Indicators.Quote = []struct {
 		Close []*float64 `json:"close"`
-	}{{Close: []*float64{f64Ptr(100), f64Ptr(90), f64Ptr(95), f64Ptr(96)}}}
+	}{{Close: []*float64{new(float64(100)), new(float64(90)), new(float64(95)), new(float64(96))}}}
 	resp.Chart.Result[0].Indicators.AdjClose = []struct {
 		AdjClose []*float64 `json:"adjclose"`
-	}{{AdjClose: []*float64{f64Ptr(101), nil, f64Ptr(0), f64Ptr(97.5)}}}
+	}{{AdjClose: []*float64{new(float64(101)), nil, new(float64(0)), new(97.5)}}}
 
 	points, err := parseHistoryResponse(&resp)
 	if err != nil {
@@ -75,7 +76,7 @@ func TestParseHistoryResponse(t *testing.T) {
 
 	// Fallback to Quote close when adjclose is missing or mismatched length
 	resp.Chart.Result[0].Indicators.AdjClose = nil
-	resp.Chart.Result[0].Indicators.Quote[0].Close = []*float64{f64Ptr(math.NaN()), f64Ptr(90), f64Ptr(95), f64Ptr(98)}
+	resp.Chart.Result[0].Indicators.Quote[0].Close = []*float64{new(math.NaN()), new(float64(90)), new(float64(95)), new(float64(98))}
 	pts, err := parseHistoryResponse(&resp)
 	if err != nil {
 		t.Fatalf("unexpected fallback error: %v", err)

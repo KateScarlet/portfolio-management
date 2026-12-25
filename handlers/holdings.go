@@ -149,21 +149,19 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				mh, exists := merged[key]
 				if !exists {
 					mh = &MergedHolding{
-						Holding: models.Holding{
-							ID:          h.ID,
-							UserID:      h.UserID,
-							PortfolioID: h.PortfolioID,
-							AccountID:   h.AccountID,
-							AssetId:     h.AssetId,
-							Symbol:      h.Symbol,
-							Name:        h.Name,
-							Market:      h.Market,
-							Currency:    h.Currency,
-							Price:       h.Price,
-							Date:        h.Date,
-							Hidden:      h.Hidden,
-						},
-						Accounts: make([]MergedHoldingAccount, 0),
+						ID:          h.ID,
+						UserID:      h.UserID,
+						PortfolioID: h.PortfolioID,
+						AccountID:   h.AccountID,
+						AssetId:     h.AssetId,
+						Symbol:      h.Symbol,
+						Name:        h.Name,
+						Market:      h.Market,
+						Currency:    h.Currency,
+						Price:       h.Price,
+						Date:        h.Date,
+						Hidden:      h.Hidden,
+						Accounts:    make([]MergedHoldingAccount, 0),
 					}
 					merged[key] = mh
 					mergedTagSets[key] = make(map[uuid.UUID]models.Tag)

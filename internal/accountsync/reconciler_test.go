@@ -203,7 +203,7 @@ func TestReconcile_HybridTradesIdempotencyAndBalancingLots(t *testing.T) {
 		Trades: []SyncedTrade{
 			{ExternalID: "tr-1", Symbol: "MSFT", Market: "US", Currency: "USD", Type: "buy", Date: t1, Shares: decimal.NewFromInt(12), Price: decimal.NewFromInt(360), Fee: decimal.NewFromInt(1)},
 			{ExternalID: "tr-2", Symbol: "MSFT", Market: "US", Currency: "USD", Type: "sell", Date: t2, Shares: decimal.NewFromInt(2), Price: decimal.NewFromInt(390), Fee: decimal.Zero},
-			{ExternalID: "", Symbol: "MSFT", Market: "US", Type: "buy", Date: t2, Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(390)},      // ignored: empty external ID
+			{ExternalID: "", Symbol: "MSFT", Market: "US", Type: "buy", Date: t2, Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(390)},       // ignored: empty external ID
 			{ExternalID: "tr-bad", Symbol: "MSFT", Market: "US", Type: "split", Date: t2, Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(1)}, // ignored: unsupported type
 		},
 	}

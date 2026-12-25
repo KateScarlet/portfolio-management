@@ -71,8 +71,7 @@ func RestoreBackup(db *gorm.DB, router *marketsource.Router, s *scheduler.PriceS
 
 		res, err := backup.RestoreUserBackup(ctx, db, user.UserID, req.Backup, req.Mode, req.DryRun)
 		if err != nil {
-			var ve *backup.ValidationError
-			if errors.As(err, &ve) {
+			if ve, ok := errors.AsType[*backup.ValidationError](err); ok {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": ve.Message})
 				return
 			}
@@ -118,8 +117,7 @@ func ExportPortfolioCSV(db *gorm.DB) app.HandlerFunc {
 
 		filename, data, err := backup.ExportPortfolioCSV(ctx, db, user.UserID, portfolioID, kind)
 		if err != nil {
-			var ve *backup.ValidationError
-			if errors.As(err, &ve) {
+			if ve, ok := errors.AsType[*backup.ValidationError](err); ok {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": ve.Message})
 				return
 			}
@@ -173,8 +171,7 @@ func ImportHoldingsCSV(db *gorm.DB) app.HandlerFunc {
 
 		res, err := backup.ImportHoldingsCSV(ctx, db, user.UserID, portfolioID, req.CSV, req.DryRun, autoCreate)
 		if err != nil {
-			var ve *backup.ValidationError
-			if errors.As(err, &ve) {
+			if ve, ok := errors.AsType[*backup.ValidationError](err); ok {
 				if res != nil {
 					c.JSON(consts.StatusBadRequest, map[string]any{
 						"error":  ve.Message,

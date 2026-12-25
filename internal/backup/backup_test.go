@@ -469,8 +469,7 @@ func TestImportHoldingsCSV_DryRunMergeAutoCreateAndAtomicRollback(t *testing.T) 
 	if _, err := ImportHoldingsCSV(ctx, gormDB, userID, pfID, csvContent, false, false); err == nil {
 		t.Fatal("expected error committing invalid CSV")
 	} else {
-		var ve *ValidationError
-		if !errors.As(err, &ve) {
+		if _, ok := errors.AsType[*ValidationError](err); !ok {
 			t.Fatalf("expected ValidationError, got %T: %v", err, err)
 		}
 	}

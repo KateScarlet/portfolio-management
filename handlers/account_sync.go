@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"uuid"
 
@@ -118,9 +119,7 @@ func resolveOAuthProviderAndCreds(
 		if err != nil {
 			return nil, nil, nil, &httpError{status: consts.StatusInternalServerError, msg: "解密已保存凭证失败"}
 		}
-		for k, v := range decrypted {
-			mergedCreds[k] = v
-		}
+		maps.Copy(mergedCreds, decrypted)
 	}
 
 	for k, v := range inputCreds {

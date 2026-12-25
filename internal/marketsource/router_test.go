@@ -493,11 +493,11 @@ func (m *mockHistoricalSource) FetchHistory(symbol, market string, start, end ti
 func TestRouter_FetchHistory_CachesFallsBackAndClears(t *testing.T) {
 	nonHist := &mockSource{name: "sina", markets: []string{"US"}}
 	failing := &mockHistoricalSource{
-		mockSource: mockSource{name: "eastmoney", markets: []string{"US"}},
-		err:        fmt.Errorf("eastmoney history down"),
+		name: "eastmoney", markets: []string{"US"},
+		err: fmt.Errorf("eastmoney history down"),
 	}
 	working := &mockHistoricalSource{
-		mockSource: mockSource{name: "yahoo", markets: []string{"US"}},
+		name: "yahoo", markets: []string{"US"},
 		points: []HistoricalPoint{
 			{Date: "2026-01-01", Close: decimal.NewFromInt(100)},
 			{Date: "2026-01-02", Close: decimal.NewFromInt(102)},

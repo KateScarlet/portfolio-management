@@ -2,8 +2,10 @@ package binance
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -389,5 +391,106 @@ func TestClient_Sync_PartialFailureMarksPartialSnapshotAndPreservesCursor(t *tes
 	}
 	if cur.BStocksCorpActionLastMs != 1797100000000 {
 		t.Fatalf("expected BStocksCorpActionLastMs to stay unchanged on failure, got %d", cur.BStocksCorpActionLastMs)
+	}
+}
+
+func TestClient_Sync_BackfillsLegacyCursorBeyond90Days(t *testing.T) {
+	const testKey = "binance-test-key"
+	const testSecret = "binance-test-secret"
+	fixedNow := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
+	julyBuyTime := time.Date(2026, 7, 15, 14, 30, 0, 0, time.UTC)
+	julyBuyMs := julyBuyTime.UnixMilli()
+
+	tradeHistoryCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{"balances": [{"asset": "EQ_QQQM", "free": "4", "locked": "0"}]}`))
+		case "/sapi/v1/asset/get-funding-asset":
+			_, _ = w.Write([]byte(`[]`))
+		case "/sapi/v1/equity/market/tokenized-assets":
+			_, _ = w.Write([]byte(`[]`))
+		case "/sapi/v1/equity/market/quote":
+			_, _ = w.Write([]byte(`{"symbol": "QQQM", "bidPrice": "279.86", "askPrice": "279.87"}`))
+		case "/api/v3/ticker/price":
+			_, _ = w.Write([]byte(`[]`))
+		case "/sapi/v1/equity/trade/history":
+			tradeHistoryCalls++
+			startMs, _ := strconv.ParseInt(r.URL.Query().Get("startTime"), 10, 64)
+			endMs, _ := strconv.ParseInt(r.URL.Query().Get("endTime"), 10, 64)
+			if startMs <= julyBuyMs && julyBuyMs <= endMs {
+				_, _ = w.Write([]byte(fmt.Sprintf(`{
+					"total": 1,
+					"page": 1,
+					"size": 100,
+					"rows": [{
+						"executionId": "exec-qqqm-july",
+						"orderId": "ord-qqqm-1",
+						"symbol": "QQQM",
+						"quote": "USDC",
+						"side": "BUY",
+						"orderType": "LIMIT",
+						"price": "240.00",
+						"qty": "4",
+						"total": "960.00",
+						"executionAt": %d,
+						"updatedAt": %d
+					}]
+				}`, julyBuyMs, julyBuyMs)))
+				return
+			}
+			_, _ = w.Write([]byte(`{"total": 0, "page": 1, "size": 100, "rows": []}`))
+		case "/sapi/v1/equity/order/history":
+			_, _ = w.Write([]byte(`{"total": 1, "page": 1, "size": 100, "rows": [{"orderId": "ord-qqqm-1", "filledQty": "4", "fee": "0.40"}]}`))
+		case "/sapi/v1/equity/corp-action/history", "/sapi/v1/bstocks/corp-action/history":
+			_, _ = w.Write([]byte(`{"items": []}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	now := fixedNow
+	client := &Client{
+		HTTPClient: srv.Client(),
+		NowFunc:    func() time.Time { return now },
+		baseURL:    srv.URL,
+	}
+	creds := accountsync.Credentials{
+		"apiKey":    testKey,
+		"apiSecret": testSecret,
+		"scopes":    "us_stocks",
+	}
+
+	// Legacy cursor recorded only EquityTradeLastMs (no EquityTradeEarliestMs).
+	legacyCursor := encodeSyncCursor(syncCursor{
+		EquityTradeLastMs: fixedNow.Add(-time.Hour).UnixMilli(),
+	})
+
+	payload, err := client.Sync(context.Background(), models.AccountSyncModeTransactions, creds, legacyCursor)
+	if err != nil {
+		t.Fatalf("backfill sync failed: %v", err)
+	}
+	if len(payload.Trades) != 1 {
+		t.Fatalf("expected 1 backfilled QQQM trade from July 15, got %d: %+v", len(payload.Trades), payload.Trades)
+	}
+	tr := payload.Trades[0]
+	if tr.Symbol != "QQQM.US" || !tr.Price.Equal(decimal.RequireFromString("240")) || !tr.Shares.Equal(decimal.RequireFromString("4")) || !tr.Fee.Equal(decimal.RequireFromString("0.4")) {
+		t.Fatalf("unexpected backfilled trade: %+v", tr)
+	}
+	cur := parseSyncCursor(payload.NextCursor)
+	expectedEarliest := fixedNow.Add(-defaultEquityTradeLookback).UnixMilli()
+	if cur.EquityTradeEarliestMs != expectedEarliest {
+		t.Fatalf("expected EquityTradeEarliestMs=%d, got %d", expectedEarliest, cur.EquityTradeEarliestMs)
+	}
+
+	// Next sync 1 hour later must only scan the incremental window (1 request), not re-backfill 365 days.
+	tradeHistoryCalls = 0
+	now = fixedNow.Add(time.Hour)
+	if _, err := client.Sync(context.Background(), models.AccountSyncModeTransactions, creds, payload.NextCursor); err != nil {
+		t.Fatalf("incremental sync failed: %v", err)
+	}
+	if tradeHistoryCalls != 1 {
+		t.Fatalf("expected exactly 1 incremental trade history request after backfill, got %d", tradeHistoryCalls)
 	}
 }

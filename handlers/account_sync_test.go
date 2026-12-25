@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json/v2"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -987,9 +988,7 @@ func (s stubOAuthProvider) BuildAuthURL(_ accountsync.Credentials) (string, erro
 }
 func (s stubOAuthProvider) ExchangeCode(_ context.Context, creds accountsync.Credentials, code string) (accountsync.Credentials, error) {
 	updated := make(accountsync.Credentials, len(creds)+1)
-	for k, v := range creds {
-		updated[k] = v
-	}
+	maps.Copy(updated, creds)
 	updated["refreshToken"] = "new-token-" + code
 	return updated, nil
 }

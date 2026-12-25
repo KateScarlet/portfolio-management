@@ -28,7 +28,7 @@ const (
 	ProviderID     = "binance"
 	defaultBaseURL = "https://api.binance.com"
 
-	defaultEquityTradeLookback = 90 * 24 * time.Hour
+	defaultEquityTradeLookback = 365 * 24 * time.Hour
 	equityHistoryChunkWindow   = 30 * 24 * time.Hour
 	equityTradeOverlapWindow   = 5 * time.Minute
 	corpActionOverlapWindow    = 24 * time.Hour
@@ -151,6 +151,7 @@ func parseSyncScopes(raw string) syncScopes {
 
 type syncCursor struct {
 	EquityTradeLastMs       int64 `json:"equityTradeLastMs,omitempty"`
+	EquityTradeEarliestMs   int64 `json:"equityTradeEarliestMs,omitempty"`
 	EquityCorpActionLastMs  int64 `json:"equityCorpActionLastMs,omitempty"`
 	BStocksCorpActionLastMs int64 `json:"bstocksCorpActionLastMs,omitempty"`
 	// Legacy shared cursor kept only for backward-compatible reads.
@@ -175,7 +176,7 @@ func parseSyncCursor(raw string) syncCursor {
 
 func encodeSyncCursor(cur syncCursor) string {
 	cur.CorpActionLastMs = 0
-	if cur.EquityTradeLastMs == 0 && cur.EquityCorpActionLastMs == 0 && cur.BStocksCorpActionLastMs == 0 {
+	if cur.EquityTradeLastMs == 0 && cur.EquityTradeEarliestMs == 0 && cur.EquityCorpActionLastMs == 0 && cur.BStocksCorpActionLastMs == 0 {
 		return ""
 	}
 	b, err := json.Marshal(cur)
@@ -544,18 +545,51 @@ func (c *Client) fetchEquityOrderFees(ctx context.Context, startMs, endMs int64,
 	return out
 }
 
+type timeRangeMs struct {
+	start int64
+	end   int64
+}
+
 // fetchEquityTrades queries GET /sapi/v1/equity/trade/history in 30-day windows
 // and allocates order-level commission fees proportionally across fills.
-func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs int64, creds accountsync.Credentials) ([]accountsync.SyncedTrade, int64, error) {
+// When an existing cursor has not yet scanned back to defaultEquityTradeLookback
+// (e.g. legacy 90-day cursors), it automatically backfills the missing history once.
+func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs, earliestMs int64, creds accountsync.Credentials) ([]accountsync.SyncedTrade, int64, int64, error) {
 	nowMs := c.now().UnixMilli()
-	var startMs int64
-	if sinceMs > 0 {
-		startMs = max(sinceMs-equityTradeOverlapWindow.Milliseconds(), 0)
-	} else {
-		startMs = nowMs - defaultEquityTradeLookback.Milliseconds()
+	lookbackStartMs := max(nowMs-defaultEquityTradeLookback.Milliseconds(), 0)
+
+	var ranges []timeRangeMs
+	nextEarliestMs := earliestMs
+	switch {
+	case sinceMs <= 0 || earliestMs <= 0:
+		// First sync or legacy cursor without earliest-scan marker: scan full lookback window.
+		if lookbackStartMs < nowMs {
+			ranges = append(ranges, timeRangeMs{start: lookbackStartMs, end: nowMs})
+		}
+		nextEarliestMs = lookbackStartMs
+	default:
+		incStart := max(sinceMs-equityTradeOverlapWindow.Milliseconds(), 0)
+		if earliestMs > lookbackStartMs {
+			backfillEnd := min(earliestMs, nowMs)
+			if incStart < backfillEnd {
+				// Backfill and incremental windows overlap; merge into one contiguous scan.
+				ranges = append(ranges, timeRangeMs{start: lookbackStartMs, end: nowMs})
+			} else {
+				if lookbackStartMs < backfillEnd {
+					ranges = append(ranges, timeRangeMs{start: lookbackStartMs, end: backfillEnd})
+				}
+				if incStart < nowMs {
+					ranges = append(ranges, timeRangeMs{start: incStart, end: nowMs})
+				}
+			}
+			nextEarliestMs = lookbackStartMs
+		} else if incStart < nowMs {
+			ranges = append(ranges, timeRangeMs{start: incStart, end: nowMs})
+		}
 	}
-	if startMs >= nowMs {
-		return nil, sinceMs, nil
+
+	if len(ranges) == 0 {
+		return nil, sinceMs, earliestMs, nil
 	}
 
 	const pageSize = 100
@@ -564,91 +598,93 @@ func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs int64, creds acc
 	var trades []accountsync.SyncedTrade
 	maxExecMs := sinceMs
 
-	for winStart := startMs; winStart < nowMs; winStart += chunkMs {
-		winEnd := min(winStart+chunkMs, nowMs)
+	for _, r := range ranges {
+		for winStart := r.start; winStart < r.end; winStart += chunkMs {
+			winEnd := min(winStart+chunkMs, r.end)
 
-		var windowRows []equityTradeRow
-		for page := 1; page <= maxHistoryPagesPerChunk; page++ {
-			params := url.Values{}
-			params.Set("startTime", strconv.FormatInt(winStart, 10))
-			params.Set("endTime", strconv.FormatInt(winEnd, 10))
-			params.Set("current", strconv.Itoa(page))
-			params.Set("size", strconv.Itoa(pageSize))
+			var windowRows []equityTradeRow
+			for page := 1; page <= maxHistoryPagesPerChunk; page++ {
+				params := url.Values{}
+				params.Set("startTime", strconv.FormatInt(winStart, 10))
+				params.Set("endTime", strconv.FormatInt(winEnd, 10))
+				params.Set("current", strconv.Itoa(page))
+				params.Set("size", strconv.Itoa(pageSize))
 
-			body, _, err := c.doSignedRequest(ctx, http.MethodGet, "/sapi/v1/equity/trade/history", params, creds)
-			if err != nil {
-				return trades, maxExecMs, err
-			}
-			if len(bytes.TrimSpace(body)) == 0 {
-				break
-			}
-			var resp equityTradeHistoryResponse
-			if err := json.Unmarshal(body, &resp); err != nil {
-				return trades, maxExecMs, fmt.Errorf("decode equity trade history: %w", err)
-			}
-			windowRows = append(windowRows, resp.Rows...)
-			if len(resp.Rows) < pageSize || int64(page*pageSize) >= resp.Total {
-				break
-			}
-		}
-
-		if len(windowRows) == 0 {
-			continue
-		}
-
-		// Best-effort fetch of order-level fees for this window (removed from trade rows by Binance).
-		orderFees := c.fetchEquityOrderFees(ctx, winStart, winEnd, creds)
-
-		for _, row := range windowRows {
-			execID := strings.TrimSpace(row.ExecutionID)
-			if execID == "" || seenExec[execID] {
-				continue
-			}
-			seenExec[execID] = true
-
-			ticker := strings.ToUpper(strings.TrimSpace(row.Symbol))
-			qty := parsePositiveDecimal(row.Qty)
-			price := parsePositiveDecimal(row.Price)
-			if ticker == "" || !qty.IsPositive() || !price.IsPositive() {
-				continue
-			}
-
-			var side string
-			switch strings.ToUpper(strings.TrimSpace(row.Side)) {
-			case "BUY":
-				side = "buy"
-			case "SELL":
-				side = "sell"
-			default:
-				continue
-			}
-
-			fee := decimal.Zero
-			if info, ok := orderFees[row.OrderID]; ok && info.filledQty.IsPositive() {
-				fee = info.fee.Mul(qty).Div(info.filledQty)
-			}
-
-			execTime := c.now()
-			if row.ExecutionAt > 0 {
-				execTime = time.UnixMilli(row.ExecutionAt)
-				if row.ExecutionAt > maxExecMs {
-					maxExecMs = row.ExecutionAt
+				body, _, err := c.doSignedRequest(ctx, http.MethodGet, "/sapi/v1/equity/trade/history", params, creds)
+				if err != nil {
+					return trades, maxExecMs, earliestMs, err
+				}
+				if len(bytes.TrimSpace(body)) == 0 {
+					break
+				}
+				var resp equityTradeHistoryResponse
+				if err := json.Unmarshal(body, &resp); err != nil {
+					return trades, maxExecMs, earliestMs, fmt.Errorf("decode equity trade history: %w", err)
+				}
+				windowRows = append(windowRows, resp.Rows...)
+				if len(resp.Rows) < pageSize || int64(page*pageSize) >= resp.Total {
+					break
 				}
 			}
 
-			trades = append(trades, accountsync.SyncedTrade{
-				ExternalID: "binance:eq_trade:" + execID,
-				AssetId:    models.AssetStocks,
-				Symbol:     marketsource.NormalizeSymbol(ticker, "US"),
-				Name:       ticker,
-				Market:     "US",
-				Currency:   "USD",
-				Type:       side,
-				Date:       execTime,
-				Shares:     qty,
-				Price:      price,
-				Fee:        fee,
-			})
+			if len(windowRows) == 0 {
+				continue
+			}
+
+			// Best-effort fetch of order-level fees for this window (removed from trade rows by Binance).
+			orderFees := c.fetchEquityOrderFees(ctx, winStart, winEnd, creds)
+
+			for _, row := range windowRows {
+				execID := strings.TrimSpace(row.ExecutionID)
+				if execID == "" || seenExec[execID] {
+					continue
+				}
+				seenExec[execID] = true
+
+				ticker := strings.ToUpper(strings.TrimSpace(row.Symbol))
+				qty := parsePositiveDecimal(row.Qty)
+				price := parsePositiveDecimal(row.Price)
+				if ticker == "" || !qty.IsPositive() || !price.IsPositive() {
+					continue
+				}
+
+				var side string
+				switch strings.ToUpper(strings.TrimSpace(row.Side)) {
+				case "BUY":
+					side = "buy"
+				case "SELL":
+					side = "sell"
+				default:
+					continue
+				}
+
+				fee := decimal.Zero
+				if info, ok := orderFees[row.OrderID]; ok && info.filledQty.IsPositive() {
+					fee = info.fee.Mul(qty).Div(info.filledQty)
+				}
+
+				execTime := c.now()
+				if row.ExecutionAt > 0 {
+					execTime = time.UnixMilli(row.ExecutionAt)
+					if row.ExecutionAt > maxExecMs {
+						maxExecMs = row.ExecutionAt
+					}
+				}
+
+				trades = append(trades, accountsync.SyncedTrade{
+					ExternalID: "binance:eq_trade:" + execID,
+					AssetId:    models.AssetStocks,
+					Symbol:     marketsource.NormalizeSymbol(ticker, "US"),
+					Name:       ticker,
+					Market:     "US",
+					Currency:   "USD",
+					Type:       side,
+					Date:       execTime,
+					Shares:     qty,
+					Price:      price,
+					Fee:        fee,
+				})
+			}
 		}
 	}
 
@@ -662,7 +698,7 @@ func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs int64, creds acc
 	// Advance cursor to at least the end of the scanned window (nowMs) so subsequent
 	// syncs without new fills do not re-scan months of empty 30-day windows.
 	nextCursorMs := max(maxExecMs, nowMs)
-	return trades, nextCursorMs, nil
+	return trades, nextCursorMs, nextEarliestMs, nil
 }
 
 func (c *Client) fetchCorpActionPages(ctx context.Context, path string, cutoffMs int64, creds accountsync.Credentials) ([]corpActionItem, error) {
@@ -1151,10 +1187,13 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 	// 5. In transactions mode, also sync US Equity trade fills & corporate action dividends.
 	if mode == models.AccountSyncModeTransactions && scopes.usStocks {
 		cur := parseSyncCursor(cursor)
-		if trades, nextTradeMs, err := c.fetchEquityTrades(ctx, cur.EquityTradeLastMs, creds); err == nil {
+		if trades, nextTradeMs, nextEarliestMs, err := c.fetchEquityTrades(ctx, cur.EquityTradeLastMs, cur.EquityTradeEarliestMs, creds); err == nil {
 			payload.Trades = trades
 			if nextTradeMs > cur.EquityTradeLastMs {
 				cur.EquityTradeLastMs = nextTradeMs
+			}
+			if nextEarliestMs > 0 && (cur.EquityTradeEarliestMs == 0 || nextEarliestMs < cur.EquityTradeEarliestMs) {
+				cur.EquityTradeEarliestMs = nextEarliestMs
 			}
 		} else {
 			slog.Warn("binance us equity trade history sync failed", "error", err)

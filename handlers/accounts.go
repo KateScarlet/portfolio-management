@@ -415,6 +415,10 @@ func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 					if !slices.Contains(meta.SupportedSyncModes, mode) {
 						return &httpError{status: consts.StatusBadRequest, msg: "该平台不支持同步模式: " + mode}
 					}
+					if mode != cfg.SyncMode {
+						cfgUpdates["cursor"] = ""
+						cfg.Cursor = ""
+					}
 					cfgUpdates["sync_mode"] = mode
 					cfg.SyncMode = mode
 				}
@@ -435,10 +439,15 @@ func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 					if err != nil {
 						merged = accountsync.Credentials{}
 					}
+					prevScopes := strings.TrimSpace(merged["scopes"])
 					for k, v := range body.SyncConfig.Credentials {
 						if trimmed := strings.TrimSpace(v); trimmed != "" {
 							merged[k] = trimmed
 						}
+					}
+					if strings.TrimSpace(merged["scopes"]) != prevScopes {
+						cfgUpdates["cursor"] = ""
+						cfg.Cursor = ""
 					}
 					if err := accountsync.ValidateRequiredCredentials(meta, merged); err != nil {
 						return &httpError{status: consts.StatusBadRequest, msg: err.Error()}

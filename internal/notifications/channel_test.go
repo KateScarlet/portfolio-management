@@ -231,12 +231,10 @@ func TestClientCache_HitRotateErrorDeleteAndConcurrency(t *testing.T) {
 	// Concurrent reads/writes are race-free.
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _ = cache.GetOrCreate("k-concurrent", "c1", func() (string, error) { return "ok", nil })
 			cache.Delete("k-concurrent")
-		}()
+		})
 	}
 	wg.Wait()
 }
