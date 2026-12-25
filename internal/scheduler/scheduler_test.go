@@ -313,3 +313,67 @@ func TestPriceScheduler_SyncDeduplicatesTargetsAndBatchUpdates(t *testing.T) {
 		t.Fatalf("unexpected h3 after batch update: price=%s value=%s", byID[h3.ID].Price, byID[h3.ID].Value)
 	}
 }
+
+func TestPriceScheduler_BackfillsRawSymbolNameOnly(t *testing.T) {
+	db := setupTestDB(t)
+	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{
+		"sina": &namedStubQuoteSource{
+			name: "sina",
+			quotes: map[string]*marketsource.Quote{
+				"US|QQQM.US": {Symbol: "QQQM.US", Name: "QQQM", Price: decimal.RequireFromString("280.38"), Currency: "USD"},
+				"US|AAPL.US": {Symbol: "AAPL.US", Name: "AAPL", Price: decimal.RequireFromString("230"), Currency: "USD"},
+			},
+		},
+		"yahoo": &namedStubQuoteSource{
+			name: "yahoo",
+			quotes: map[string]*marketsource.Quote{
+				"US|QQQM.US": {Symbol: "QQQM.US", Name: "Invesco NASDAQ 100 ETF", Price: decimal.RequireFromString("280.38"), Currency: "USD"},
+				"US|AAPL.US": {Symbol: "AAPL.US", Name: "Apple Inc.", Price: decimal.RequireFromString("230"), Currency: "USD"},
+			},
+		},
+	})
+	t.Cleanup(router.Close)
+
+	s := New(db, router)
+	t.Cleanup(s.Stop)
+
+	userID := uuid.New()
+	portfolioID := uuid.New()
+	accID := uuid.New()
+
+	rawHolding := models.Holding{
+		ID: uuid.New(), UserID: userID, PortfolioID: portfolioID, AccountID: accID,
+		AssetId: "stocks", Symbol: "QQQM.US", Name: "QQQM", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(4),
+	}
+	namedHolding := models.Holding{
+		ID: uuid.New(), UserID: userID, PortfolioID: portfolioID, AccountID: accID,
+		AssetId: "stocks", Symbol: "AAPL.US", Name: "苹果公司自定义名", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(2),
+	}
+	if err := db.Create(&rawHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&namedHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	status, ok := s.TriggerSyncForPortfolioSync(userID, portfolioID)
+	if !ok || status.LastSyncErr != "" {
+		t.Fatalf("price sync failed: ok=%v status=%+v", ok, status)
+	}
+
+	var gotRaw, gotNamed models.Holding
+	if err := db.First(&gotRaw, "id = ?", rawHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&gotNamed, "id = ?", namedHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotRaw.Name != "Invesco NASDAQ 100 ETF" || !gotRaw.Price.Equal(decimal.RequireFromString("280.38")) {
+		t.Fatalf("expected raw holding upgraded with name and price, got name=%q price=%s", gotRaw.Name, gotRaw.Price)
+	}
+	if gotNamed.Name != "苹果公司自定义名" || !gotNamed.Price.Equal(decimal.NewFromInt(230)) {
+		t.Fatalf("expected descriptive name preserved, got name=%q price=%s", gotNamed.Name, gotNamed.Price)
+	}
+}

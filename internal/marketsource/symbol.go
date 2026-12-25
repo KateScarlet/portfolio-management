@@ -327,3 +327,45 @@ func ExtractBaseSymbol(symbol string) string {
 	}
 	return symbol
 }
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// IsRawSymbolName reports whether name is empty or merely echoes symbol/base ticker
+// (including HK leading-zero equivalents such as "00700" for "0700.HK").
+func IsRawSymbolName(name, symbol string) bool {
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		return true
+	}
+	trimmedSym := strings.TrimSpace(symbol)
+	if trimmedSym == "" {
+		return false
+	}
+	if strings.EqualFold(trimmedName, trimmedSym) {
+		return true
+	}
+	baseSym := strings.TrimSpace(ExtractBaseSymbol(trimmedSym))
+	if baseSym == "" {
+		return false
+	}
+	if strings.EqualFold(trimmedName, baseSym) {
+		return true
+	}
+	symSuffix := strings.TrimPrefix(trimmedSym, baseSym)
+	nameBase := strings.TrimSpace(ExtractBaseSymbol(trimmedName))
+	nameSuffix := strings.TrimPrefix(trimmedName, nameBase)
+	if (nameSuffix == "" || strings.EqualFold(nameSuffix, symSuffix)) && isASCIIDigits(nameBase) && isASCIIDigits(baseSym) {
+		return strings.TrimLeft(nameBase, "0") == strings.TrimLeft(baseSym, "0")
+	}
+	return false
+}

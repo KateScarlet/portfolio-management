@@ -6,6 +6,7 @@ import AccountManager from "./AccountManager"
 
 vi.mock("../api", () => ({
   fetchAccountProviders: vi.fn(),
+  fetchAccountHoldings: vi.fn(),
   createAccount: vi.fn(),
   updateAccount: vi.fn(),
   deleteAccount: vi.fn(),
@@ -34,6 +35,7 @@ describe("AccountManager", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(api.fetchAccountProviders).mockResolvedValue([])
+    vi.mocked(api.fetchAccountHoldings).mockResolvedValue([])
   })
 
   it("explains and protects the default account", async () => {
@@ -101,5 +103,100 @@ describe("AccountManager", () => {
 
     await waitFor(() => expect(api.deleteAccount).toHaveBeenCalledWith("account-broker"))
     expect(onRefresh).toHaveBeenCalledTimes(2)
+  })
+
+  it("pre-selects saved scopes in AccountEditForm and only sends credentials when changed", async () => {
+    const onRefresh = vi.fn().mockResolvedValue(undefined)
+    const apiAccount: Account = {
+      id: "account-binance",
+      userId: "user-1",
+      name: "Binance",
+      broker: "Binance",
+      managementType: "api",
+      isDefault: false,
+      createdAt: "2026-03-01T00:00:00Z",
+      syncConfig: {
+        provider: "binance",
+        targetPortfolioId: "p1",
+        credentialsHint: "abcd****5678",
+        syncMode: "transactions",
+        syncIntervalMinutes: 60,
+        enabled: true,
+        status: "success",
+        optionValues: { scopes: "us_stocks" },
+      },
+    }
+    vi.mocked(api.fetchAccountProviders).mockResolvedValue([
+      {
+        id: "binance",
+        displayName: "Binance（币安）",
+        supportedSyncModes: ["transactions", "snapshot"],
+        defaultSyncMode: "transactions",
+        credentialFields: [
+          { key: "apiKey", label: "API Key", required: true, secret: false },
+          { key: "apiSecret", label: "API Secret", required: true, secret: true },
+          {
+            key: "scopes",
+            label: "同步范围",
+            required: false,
+            secret: false,
+            defaultValue: "all",
+            multiple: true,
+            options: [
+              { value: "spot", label: "现货账户" },
+              { value: "funding", label: "资金账户" },
+              { value: "us_stocks", label: "美股 / 代币化美股" },
+            ],
+          },
+        ],
+      },
+    ])
+    vi.mocked(api.updateAccount).mockResolvedValue(apiAccount)
+
+    render(<AccountManager accounts={[apiAccount]} onClose={vi.fn()} onRefresh={onRefresh} />)
+    await waitFor(() => expect(api.fetchAccountProviders).toHaveBeenCalledOnce())
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 Binance" }))
+
+    expect(screen.getByText("（已显示当前范围）")).toBeInTheDocument()
+    const stockBtn = screen.getByRole("button", { name: "美股 / 代币化美股" })
+    const allBtn = screen.getByRole("button", { name: "全部" })
+    expect(stockBtn).toHaveAttribute("aria-pressed", "true")
+    expect(allBtn).toHaveAttribute("aria-pressed", "false")
+
+    // Saving without changing scopes must not send credentials.
+    fireEvent.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() =>
+      expect(api.updateAccount).toHaveBeenLastCalledWith("account-binance", {
+        name: "Binance",
+        broker: "Binance",
+        description: "",
+        syncConfig: {
+          targetPortfolioId: "p1",
+          syncMode: "transactions",
+          syncIntervalMinutes: 60,
+          enabled: true,
+        },
+      })
+    )
+
+    // Re-open, change scopes to "all", and verify credentials.scopes is sent.
+    fireEvent.click(screen.getByRole("button", { name: "编辑 Binance" }))
+    fireEvent.click(screen.getByRole("button", { name: "全部" }))
+    fireEvent.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() =>
+      expect(api.updateAccount).toHaveBeenLastCalledWith("account-binance", {
+        name: "Binance",
+        broker: "Binance",
+        description: "",
+        syncConfig: {
+          targetPortfolioId: "p1",
+          syncMode: "transactions",
+          syncIntervalMinutes: 60,
+          enabled: true,
+          credentials: { scopes: "all" },
+        },
+      })
+    )
   })
 })

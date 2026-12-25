@@ -747,3 +747,113 @@ func TestExchangeProviderOAuthCode_ResetsErrorStatusToIdle(t *testing.T) {
 		t.Fatalf("expected success status preserved, got %q", saved.Status)
 	}
 }
+
+func TestAPIAccount_OptionValuesAndScopesCursorNormalization(t *testing.T) {
+	db := setupTestDB(t)
+	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := accountsync.NewRegistry(binance.New())
+	sched := scheduler.NewAccountSyncScheduler(db, reg, cipher, nil)
+	defer sched.Stop()
+
+	portfolio := models.Portfolio{ID: uuid.New(), UserID: testUserID, Name: "主组合", IsDefault: true}
+	apiAcc := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Binance Opts", ManagementType: models.AccountManagementAPI}
+	if err := db.Create(&portfolio).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+	enc, err := cipher.EncryptCredentials(accountsync.Credentials{
+		"apiKey":    "super-key-12345678",
+		"apiSecret": "super-secret-value",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := models.AccountSyncConfig{
+		AccountID:            apiAcc.ID,
+		UserID:               testUserID,
+		Provider:             "binance",
+		TargetPortfolioID:    portfolio.ID,
+		EncryptedCredentials: enc,
+		CredentialsHint:      "supe****5678",
+		SyncMode:             models.AccountSyncModeTransactions,
+		Cursor:               `{"equityTradeLastMs":1790000000000}`,
+		Enabled:              true,
+		Status:               models.AccountSyncStatusSuccess,
+	}
+	if err := db.Create(&cfg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// ListAccounts with scheduler exposes default "all" for scopes, never apiKey/apiSecret.
+	listCtx := newResourceCtx("GET", "/api/accounts", nil)
+	ListAccounts(db, sched)(context.Background(), listCtx)
+	if listCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", listCtx.Response.StatusCode(), listCtx.Response.Body())
+	}
+	var listed []AccountResponse
+	if err := json.Unmarshal(listCtx.Response.Body(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].SyncConfig == nil {
+		t.Fatalf("unexpected list response: %+v", listed)
+	}
+	opts := listed[0].SyncConfig.OptionValues
+	if opts["scopes"] != "all" {
+		t.Fatalf("expected default scopes='all', got %+v", opts)
+	}
+	if _, hasKey := opts["apiKey"]; hasKey {
+		t.Fatalf("apiKey must never be exposed in OptionValues")
+	}
+	if _, hasSecret := opts["apiSecret"]; hasSecret {
+		t.Fatalf("apiSecret must never be exposed in OptionValues")
+	}
+
+	// Updating scopes from "" to "all" is equivalent and must preserve cursor.
+	updEqCtx := newResourceCtx("PATCH", "/api/accounts/"+apiAcc.ID.String(), map[string]any{
+		"syncConfig": map[string]any{
+			"credentials": map[string]string{"scopes": "all"},
+		},
+	})
+	updEqCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	UpdateAccount(db, sched)(context.Background(), updEqCtx)
+	if updEqCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200 on equivalent scopes update, got %d: %s", updEqCtx.Response.StatusCode(), updEqCtx.Response.Body())
+	}
+	var saved models.AccountSyncConfig
+	if err := db.First(&saved, "account_id = ?", apiAcc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Cursor == "" {
+		t.Fatalf("expected cursor preserved when changing scopes '' -> 'all'")
+	}
+
+	// Updating scopes from "all" to "us_stocks" must reset cursor and return updated optionValues.
+	updChgCtx := newResourceCtx("PATCH", "/api/accounts/"+apiAcc.ID.String(), map[string]any{
+		"syncConfig": map[string]any{
+			"credentials": map[string]string{"scopes": "us_stocks"},
+		},
+	})
+	updChgCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	UpdateAccount(db, sched)(context.Background(), updChgCtx)
+	if updChgCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200 on scopes change, got %d: %s", updChgCtx.Response.StatusCode(), updChgCtx.Response.Body())
+	}
+	var updatedResp AccountResponse
+	if err := json.Unmarshal(updChgCtx.Response.Body(), &updatedResp); err != nil {
+		t.Fatal(err)
+	}
+	if updatedResp.SyncConfig == nil || updatedResp.SyncConfig.OptionValues["scopes"] != "us_stocks" {
+		t.Fatalf("expected updated response optionValues.scopes='us_stocks', got %+v", updatedResp.SyncConfig)
+	}
+	if err := db.First(&saved, "account_id = ?", apiAcc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Cursor != "" {
+		t.Fatalf("expected cursor reset when changing scopes 'all' -> 'us_stocks', got %q", saved.Cursor)
+	}
+}

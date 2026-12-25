@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -26,10 +27,12 @@ type Router struct {
 	sources         map[string]MarketSource
 	defaults        map[string][]string
 	quoteCache      *ttlcache.Cache[string, *Quote]
+	nameCache       *ttlcache.Cache[string, string]
 	rateCache       *ttlcache.Cache[string, decimal.Decimal]
 	historyCache    *ttlcache.Cache[string, []HistoricalPoint]
 	userCache       *ttlcache.Cache[string, *userConfigEntry]
 	quoteFlight     singleflight.Group
+	nameFlight      singleflight.Group
 	rateFlight      singleflight.Group
 	historyFlight   singleflight.Group
 	cacheTTL        time.Duration
@@ -54,10 +57,12 @@ func NewRouter(db *gorm.DB, sources map[string]MarketSource) *Router {
 		historyCacheTTL: 6 * time.Hour,
 	}
 	r.quoteCache = ttlcache.New[string, *Quote]()
+	r.nameCache = ttlcache.New[string, string]()
 	r.rateCache = ttlcache.New[string, decimal.Decimal]()
 	r.historyCache = ttlcache.New[string, []HistoricalPoint]()
 	r.userCache = ttlcache.New[string, *userConfigEntry]()
 	go r.quoteCache.Start()
+	go r.nameCache.Start()
 	go r.rateCache.Start()
 	go r.historyCache.Start()
 	go r.userCache.Start()
@@ -114,6 +119,97 @@ func (r *Router) FetchQuote(userID uuid.UUID, symbol, market string) (*Quote, er
 		return nil, err
 	}
 	return val.(*Quote), nil
+}
+
+type resolvedDisplayName struct {
+	name  string
+	quote *Quote
+}
+
+// ResolveDisplayName returns a human-readable asset name (never a bare ticker) by
+// consulting FetchQuote first and falling back across the market's remaining sources
+// whenever the winning quote echoes the raw symbol (e.g. Sina returning "QQQM").
+func (r *Router) ResolveDisplayName(userID uuid.UUID, symbol, market string) (string, *Quote) {
+	symbol = strings.TrimSpace(symbol)
+	market = strings.ToUpper(strings.TrimSpace(market))
+	if symbol == "" || market == "" || market == "CRYPTO" {
+		return "", nil
+	}
+
+	q, err := r.FetchQuote(userID, symbol, market)
+	if err == nil && q != nil && !IsRawSymbolName(q.Name, symbol) {
+		return strings.TrimSpace(q.Name), q
+	}
+
+	cacheKey := userID.String() + ":" + symbol + ":" + market
+	if item := r.nameCache.Get(cacheKey); item != nil {
+		return item.Value(), q
+	}
+
+	val, _, _ := r.nameFlight.Do(cacheKey, func() (any, error) {
+		if item := r.nameCache.Get(cacheKey); item != nil {
+			return resolvedDisplayName{name: item.Value(), quote: q}, nil
+		}
+
+		seen := make(map[string]bool)
+		candidates := make([]string, 0, len(r.sources))
+		appendCandidate := func(name string) {
+			if name == "" || seen[name] {
+				return
+			}
+			if _, ok := r.sources[name]; !ok {
+				return
+			}
+			seen[name] = true
+			candidates = append(candidates, name)
+		}
+		for _, name := range r.resolveSources(userID, market) {
+			appendCandidate(name)
+		}
+		for _, name := range r.defaults[market] {
+			appendCandidate(name)
+		}
+		var extras []string
+		for name, src := range r.sources {
+			if seen[name] {
+				continue
+			}
+			if slices.Contains(src.SupportedMarkets(), market) {
+				extras = append(extras, name)
+			}
+		}
+		slices.Sort(extras)
+		for _, name := range extras {
+			appendCandidate(name)
+		}
+
+		bestQuote := q
+		for _, name := range candidates {
+			src := r.sources[name]
+			q2, fetchErr := src.FetchQuote(symbol, market)
+			if fetchErr != nil || q2 == nil {
+				continue
+			}
+			if bestQuote == nil && q2.Price.IsPositive() {
+				bestQuote = q2
+			}
+			candName := strings.TrimSpace(q2.Name)
+			if candName == "" || IsRawSymbolName(candName, symbol) {
+				continue
+			}
+			r.nameCache.Set(cacheKey, candName, r.historyCacheTTL)
+			if bestQuote != nil && IsRawSymbolName(bestQuote.Name, symbol) {
+				qCopy := *bestQuote
+				qCopy.Name = candName
+				r.quoteCache.Set(cacheKey, &qCopy, r.cacheTTL)
+				return resolvedDisplayName{name: candName, quote: &qCopy}, nil
+			}
+			return resolvedDisplayName{name: candName, quote: q2}, nil
+		}
+		return resolvedDisplayName{name: "", quote: bestQuote}, nil
+	})
+	res := val.(resolvedDisplayName)
+	return res.name, res.quote
 }
 
 func (r *Router) ExchangeRate(userID uuid.UUID, pair string) (decimal.Decimal, error) {
@@ -226,6 +322,7 @@ func (r *Router) FetchHistory(userID uuid.UUID, symbol, market string, start, en
 
 func (r *Router) ClearAllCaches() {
 	r.quoteCache.DeleteAll()
+	r.nameCache.DeleteAll()
 	r.rateCache.DeleteAll()
 	r.historyCache.DeleteAll()
 	r.userCache.DeleteAll()
@@ -234,6 +331,7 @@ func (r *Router) ClearAllCaches() {
 // Close stops background expiration goroutines for all router caches.
 func (r *Router) Close() {
 	r.quoteCache.Stop()
+	r.nameCache.Stop()
 	r.rateCache.Stop()
 	r.historyCache.Stop()
 	r.userCache.Stop()
@@ -246,6 +344,11 @@ func (r *Router) ClearUserCaches(userID uuid.UUID) {
 	for _, k := range r.quoteCache.Keys() {
 		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
 			r.quoteCache.Delete(k)
+		}
+	}
+	for _, k := range r.nameCache.Keys() {
+		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
+			r.nameCache.Delete(k)
 		}
 	}
 	for _, k := range r.rateCache.Keys() {

@@ -572,3 +572,158 @@ func TestRouter_FetchHistory_CachesFallsBackAndClears(t *testing.T) {
 		t.Fatalf("expected working source to be called again after cache clear, got %d", working.historyCalls.Load())
 	}
 }
+
+type namedQuoteSource struct {
+	name    string
+	markets []string
+	quote   *Quote
+	err     error
+	calls   atomic.Int32
+}
+
+func (s *namedQuoteSource) Name() string               { return s.name }
+func (s *namedQuoteSource) SupportedMarkets() []string { return s.markets }
+func (s *namedQuoteSource) FetchQuote(symbol, market string) (*Quote, error) {
+	s.calls.Add(1)
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.quote == nil {
+		return nil, fmt.Errorf("no quote")
+	}
+	cp := *s.quote
+	return &cp, nil
+}
+func (s *namedQuoteSource) FetchExchangeRate(string) (decimal.Decimal, error) {
+	return decimal.Zero, ErrNotSupported
+}
+
+func TestRouter_ResolveDisplayName(t *testing.T) {
+	t.Run("falls back from eastmoney error and sina raw ticker to yahoo descriptive name", func(t *testing.T) {
+		eastmoneySrc := &namedQuoteSource{
+			name:    "eastmoney",
+			markets: []string{"US"},
+			err:     fmt.Errorf("eastmoney unavailable"),
+		}
+		sinaSrc := &namedQuoteSource{
+			name:    "sina",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "QQQM",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+		yahooSrc := &namedQuoteSource{
+			name:    "yahoo",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "Invesco NASDAQ 100 ETF",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+
+		r := NewRouter(nil, map[string]MarketSource{
+			"eastmoney": eastmoneySrc,
+			"sina":      sinaSrc,
+			"yahoo":     yahooSrc,
+		})
+		t.Cleanup(r.Close)
+
+		userID := uuid.New()
+		name, q := r.ResolveDisplayName(userID, "QQQM.US", "US")
+		if name != "Invesco NASDAQ 100 ETF" {
+			t.Fatalf("expected descriptive fallback name, got %q", name)
+		}
+		if q == nil || !q.Price.Equal(decimal.RequireFromString("280.38")) || q.Name != "Invesco NASDAQ 100 ETF" {
+			t.Fatalf("unexpected resolved quote: %+v", q)
+		}
+
+		// Subsequent FetchQuote should serve the cloned quote with the enriched name from cache.
+		cachedQ, err := r.FetchQuote(userID, "QQQM.US", "US")
+		if err != nil || cachedQ.Name != "Invesco NASDAQ 100 ETF" {
+			t.Fatalf("expected cached quote name enriched, got q=%+v err=%v", cachedQ, err)
+		}
+
+		// Calling ResolveDisplayName again uses cached enriched quote without hitting yahoo again.
+		yahooBefore := yahooSrc.calls.Load()
+		name2, _ := r.ResolveDisplayName(userID, "QQQM.US", "US")
+		if name2 != "Invesco NASDAQ 100 ETF" || yahooSrc.calls.Load() != yahooBefore {
+			t.Fatalf("expected cached display name hit, got name=%q calls %d->%d", name2, yahooBefore, yahooSrc.calls.Load())
+		}
+	})
+
+	t.Run("skips secondary sources when primary returns descriptive name", func(t *testing.T) {
+		eastmoneySrc := &namedQuoteSource{
+			name:    "eastmoney",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "纳斯达克100指数ETF-Invesco",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+		yahooSrc := &namedQuoteSource{
+			name:    "yahoo",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "Invesco NASDAQ 100 ETF",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+
+		r := NewRouter(nil, map[string]MarketSource{
+			"eastmoney": eastmoneySrc,
+			"yahoo":     yahooSrc,
+		})
+		t.Cleanup(r.Close)
+
+		name, _ := r.ResolveDisplayName(uuid.New(), "QQQM.US", "US")
+		if name != "纳斯达克100指数ETF-Invesco" {
+			t.Fatalf("expected primary descriptive name, got %q", name)
+		}
+		if yahooSrc.calls.Load() != 0 {
+			t.Fatalf("expected secondary source untouched, got %d calls", yahooSrc.calls.Load())
+		}
+	})
+
+	t.Run("falls back from sina-first raw ticker to yahoo", func(t *testing.T) {
+		sinaSrc := &namedQuoteSource{
+			name:    "sina",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "QQQM",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+		yahooSrc := &namedQuoteSource{
+			name:    "yahoo",
+			markets: []string{"US"},
+			quote: &Quote{
+				Symbol:   "QQQM.US",
+				Name:     "Invesco NASDAQ 100 ETF",
+				Price:    decimal.RequireFromString("280.38"),
+				Currency: "USD",
+			},
+		}
+
+		r := NewRouter(nil, map[string]MarketSource{
+			"sina":  sinaSrc,
+			"yahoo": yahooSrc,
+		})
+		t.Cleanup(r.Close)
+
+		name, _ := r.ResolveDisplayName(uuid.New(), "QQQM.US", "US")
+		if name != "Invesco NASDAQ 100 ETF" {
+			t.Fatalf("expected yahoo fallback name when sina returns raw ticker, got %q", name)
+		}
+	})
+}

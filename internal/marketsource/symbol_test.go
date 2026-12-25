@@ -160,3 +160,33 @@ func TestExtractBaseSymbol(t *testing.T) {
 		})
 	}
 }
+
+func TestIsRawSymbolName(t *testing.T) {
+	tests := []struct {
+		name   string
+		symbol string
+		want   bool
+	}{
+		{"", "QQQM.US", true},
+		{"   ", "QQQM.US", true},
+		{"QQQM.US", "QQQM.US", true},
+		{"qqqm.us", "QQQM.US", true},
+		{"QQQM", "QQQM.US", true},
+		{"qqqm", "QQQM.US", true},
+		{"00700", "0700.HK", true},
+		{"0700", "0700.HK", true},
+		{"00700.HK", "0700.HK", true},
+		{"Invesco NASDAQ 100 ETF", "QQQM.US", false},
+		{"纳指100ETF-Invesco", "QQQM.US", false},
+		{"腾讯控股", "0700.HK", false},
+		{"Cash Wallet", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name+"|"+tt.symbol, func(t *testing.T) {
+			if got := IsRawSymbolName(tt.name, tt.symbol); got != tt.want {
+				t.Errorf("IsRawSymbolName(%q, %q) = %v, want %v", tt.name, tt.symbol, got, tt.want)
+			}
+		})
+	}
+}

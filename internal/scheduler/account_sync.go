@@ -325,7 +325,8 @@ func (s *AccountSyncScheduler) SyncNow(ctx context.Context, userID, accountID uu
 	if err != nil {
 		return nil, s.recordFailure(ctx, userID, cfg, err)
 	}
-	s.enrichPayloadMetadata(userID, payload)
+	nameCache := s.enrichPayloadMetadata(userID, payload)
+	existingNameUpdates := s.resolveExistingRawHoldingNames(ctx, userID, accountID, nameCache)
 
 	var encryptedCreds []byte
 	var credHint string
@@ -374,6 +375,35 @@ func (s *AccountSyncScheduler) SyncNow(ctx context.Context, userID, accountID uu
 		res, recErr = accountsync.ReconcileTx(tx, cfg, payload)
 		if recErr != nil {
 			return recErr
+		}
+
+		if len(existingNameUpdates) > 0 {
+			ids := make([]uuid.UUID, 0, len(existingNameUpdates))
+			for id := range existingNameUpdates {
+				ids = append(ids, id)
+			}
+			var dbHoldings []models.Holding
+			if loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND account_id = ? AND id IN ?", userID, accountID, ids).
+				Find(&dbHoldings).Error; loadErr != nil {
+				return loadErr
+			}
+			for _, h := range dbHoldings {
+				needName, _ := splitDisplayNameForEnrichment(h.Name, h.Symbol)
+				if !needName {
+					continue
+				}
+				newName := existingNameUpdates[h.ID]
+				if newName == "" || newName == h.Name {
+					continue
+				}
+				if updErr := tx.Model(&models.Holding{}).
+					Where("id = ?", h.ID).
+					Update("name", newName).Error; updErr != nil {
+					return updErr
+				}
+				res.Updated++
+			}
 		}
 
 		syncStatus = models.AccountSyncStatusSuccess
@@ -485,15 +515,7 @@ func splitDisplayNameForEnrichment(name, symbol string) (needsEnrich bool, suffi
 			return true, suffix
 		}
 	}
-	trimmedSym := strings.TrimSpace(symbol)
-	if trimmedSym == "" {
-		return false, ""
-	}
-	if strings.EqualFold(trimmedName, trimmedSym) {
-		return true, suffix
-	}
-	baseSym := strings.TrimSpace(marketsource.ExtractBaseSymbol(trimmedSym))
-	if baseSym != "" && strings.EqualFold(trimmedName, baseSym) {
+	if marketsource.IsRawSymbolName(trimmedName, symbol) {
 		return true, suffix
 	}
 	return false, ""
@@ -501,16 +523,18 @@ func splitDisplayNameForEnrichment(name, symbol string) (needsEnrich bool, suffi
 
 // enrichPayloadMetadata resolves human-readable asset names (and missing live prices,
 // e.g. HK equities on Binance) via the market quote router whenever a broker API only
-// supplies raw ticker symbols like "QQQM".
-func (s *AccountSyncScheduler) enrichPayloadMetadata(userID uuid.UUID, payload *accountsync.SyncPayload) {
+// supplies raw ticker symbols like "QQQM". Returns a per-sync cache of resolved names
+// keyed by "MARKET|NORMALIZED_SYMBOL" for reuse when backfilling existing DB holdings.
+func (s *AccountSyncScheduler) enrichPayloadMetadata(userID uuid.UUID, payload *accountsync.SyncPayload) map[string]string {
+	nameCache := make(map[string]string)
 	if s == nil || s.router == nil || payload == nil {
-		return
+		return nameCache
 	}
 
-	type cacheEntry struct {
+	type quoteCacheEntry struct {
 		quote *marketsource.Quote
 	}
-	fetched := make(map[string]cacheEntry)
+	fetchedQuotes := make(map[string]quoteCacheEntry)
 	lookupQuote := func(symbol, market string) *marketsource.Quote {
 		sym := strings.TrimSpace(symbol)
 		mkt := strings.ToUpper(strings.TrimSpace(market))
@@ -519,17 +543,35 @@ func (s *AccountSyncScheduler) enrichPayloadMetadata(userID uuid.UUID, payload *
 		}
 		normSym := marketsource.NormalizeSymbol(sym, mkt)
 		key := mkt + "|" + normSym
-		if cached, ok := fetched[key]; ok {
+		if cached, ok := fetchedQuotes[key]; ok {
 			return cached.quote
 		}
 		q, err := s.router.FetchQuote(userID, normSym, mkt)
 		if err != nil {
 			slog.Debug("account sync metadata lookup skipped", "symbol", normSym, "market", mkt, "error", err)
-			fetched[key] = cacheEntry{}
+			fetchedQuotes[key] = quoteCacheEntry{}
 			return nil
 		}
-		fetched[key] = cacheEntry{quote: q}
+		fetchedQuotes[key] = quoteCacheEntry{quote: q}
 		return q
+	}
+	lookupNameAndQuote := func(symbol, market string) (string, *marketsource.Quote) {
+		sym := strings.TrimSpace(symbol)
+		mkt := strings.ToUpper(strings.TrimSpace(market))
+		if sym == "" || mkt == "" || mkt == "CRYPTO" {
+			return "", nil
+		}
+		normSym := marketsource.NormalizeSymbol(sym, mkt)
+		key := mkt + "|" + normSym
+		if cachedName, ok := nameCache[key]; ok {
+			return cachedName, fetchedQuotes[key].quote
+		}
+		resolvedName, q := s.router.ResolveDisplayName(userID, normSym, mkt)
+		nameCache[key] = resolvedName
+		if q != nil {
+			fetchedQuotes[key] = quoteCacheEntry{quote: q}
+		}
+		return resolvedName, q
 	}
 
 	for i := range payload.Positions {
@@ -539,16 +581,21 @@ func (s *AccountSyncScheduler) enrichPayloadMetadata(userID uuid.UUID, payload *
 		if !needName && !needPrice {
 			continue
 		}
-		q := lookupQuote(pos.Symbol, pos.Market)
-		if q == nil {
+		if needName {
+			resolvedName, q := lookupNameAndQuote(pos.Symbol, pos.Market)
+			if resolvedName != "" {
+				pos.Name = resolvedName + suffix
+			}
+			if needPrice {
+				if q != nil && q.Price.IsPositive() {
+					pos.Price = q.Price
+				} else if fallback := lookupQuote(pos.Symbol, pos.Market); fallback != nil && fallback.Price.IsPositive() {
+					pos.Price = fallback.Price
+				}
+			}
 			continue
 		}
-		if needName {
-			if qName := strings.TrimSpace(q.Name); qName != "" {
-				pos.Name = qName + suffix
-			}
-		}
-		if needPrice && q.Price.IsPositive() {
+		if q := lookupQuote(pos.Symbol, pos.Market); q != nil && q.Price.IsPositive() {
 			pos.Price = q.Price
 		}
 	}
@@ -559,12 +606,60 @@ func (s *AccountSyncScheduler) enrichPayloadMetadata(userID uuid.UUID, payload *
 		if !needName {
 			continue
 		}
-		q := lookupQuote(tr.Symbol, tr.Market)
-		if q == nil {
-			continue
-		}
-		if qName := strings.TrimSpace(q.Name); qName != "" {
-			tr.Name = qName + suffix
+		resolvedName, _ := lookupNameAndQuote(tr.Symbol, tr.Market)
+		if resolvedName != "" {
+			tr.Name = resolvedName + suffix
 		}
 	}
+	return nameCache
+}
+
+// resolveExistingRawHoldingNames finds non-crypto holdings on the account that still carry
+// raw ticker names (including holdings absent from the current payload) and resolves
+// descriptive display names outside the DB commit transaction.
+func (s *AccountSyncScheduler) resolveExistingRawHoldingNames(
+	ctx context.Context,
+	userID uuid.UUID,
+	accountID uuid.UUID,
+	nameCache map[string]string,
+) map[uuid.UUID]string {
+	if s == nil || s.router == nil || s.db == nil {
+		return nil
+	}
+	var holdings []models.Holding
+	if err := s.db.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND symbol != ''", userID, accountID).
+		Find(&holdings).Error; err != nil {
+		slog.Debug("account sync existing holding name lookup skipped", "accountId", accountID, "error", err)
+		return nil
+	}
+	if nameCache == nil {
+		nameCache = make(map[string]string)
+	}
+	var updates map[uuid.UUID]string
+	for _, h := range holdings {
+		mkt := strings.ToUpper(strings.TrimSpace(h.Market))
+		if mkt == "" || mkt == "CRYPTO" {
+			continue
+		}
+		needName, suffix := splitDisplayNameForEnrichment(h.Name, h.Symbol)
+		if !needName {
+			continue
+		}
+		normSym := marketsource.NormalizeSymbol(h.Symbol, mkt)
+		key := mkt + "|" + normSym
+		resolved, cached := nameCache[key]
+		if !cached {
+			resolved, _ = s.router.ResolveDisplayName(userID, normSym, mkt)
+			nameCache[key] = resolved
+		}
+		if resolved == "" {
+			continue
+		}
+		if updates == nil {
+			updates = make(map[uuid.UUID]string)
+		}
+		updates[h.ID] = resolved + suffix
+	}
+	return updates
 }

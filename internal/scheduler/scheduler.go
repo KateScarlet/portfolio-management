@@ -316,6 +316,7 @@ type syncResult struct {
 type holdingPriceUpdate struct {
 	holding *models.Holding
 	price   decimal.Decimal
+	name    string
 }
 
 const (
@@ -424,11 +425,30 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 			failed += len(r.holdings)
 			continue
 		}
+		resolvedName := ""
+		lookedUpName := false
 		for _, h := range r.holdings {
-			pendingUpdates = append(pendingUpdates, holdingPriceUpdate{
+			u := holdingPriceUpdate{
 				holding: h,
 				price:   r.result.Price,
-			})
+			}
+			mkt := strings.ToUpper(strings.TrimSpace(h.Market))
+			if mkt != "" && mkt != "CRYPTO" {
+				if needName, suffix := splitDisplayNameForEnrichment(h.Name, h.Symbol); needName {
+					if !lookedUpName {
+						lookedUpName = true
+						if qName := strings.TrimSpace(r.result.Name); qName != "" && !marketsource.IsRawSymbolName(qName, r.key.Symbol) {
+							resolvedName = qName
+						} else {
+							resolvedName, _ = s.router.ResolveDisplayName(userID, r.key.Symbol, r.key.Market)
+						}
+					}
+					if resolvedName != "" {
+						u.name = resolvedName + suffix
+					}
+				}
+			}
+			pendingUpdates = append(pendingUpdates, u)
 		}
 	}
 
@@ -605,18 +625,18 @@ func (s *PriceScheduler) batchUpdateHoldingPrices(portfolioID uuid.UUID, updates
 		return nil
 	}
 	var b strings.Builder
-	b.WriteString("UPDATE holdings AS h SET price = v.price, value = h.shares * v.price FROM (VALUES ")
-	args := make([]any, 0, len(updates)*2+1)
+	b.WriteString("UPDATE holdings AS h SET price = v.price, value = h.shares * v.price, name = CASE WHEN v.name <> '' THEN v.name ELSE h.name END FROM (VALUES ")
+	args := make([]any, 0, len(updates)*3+1)
 	for i, u := range updates {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		b.WriteString("(CAST(? AS uuid), CAST(? AS numeric))")
+		b.WriteString("(CAST(? AS uuid), CAST(? AS numeric), CAST(? AS text))")
 		// Pass UUID as string so GORM's Exec/VALUES placeholder expansion
 		// does not treat uuid.UUID ([16]byte) as a 16-element array.
-		args = append(args, u.holding.ID.String(), u.price)
+		args = append(args, u.holding.ID.String(), u.price, u.name)
 	}
-	b.WriteString(") AS v(id, price) WHERE h.id = v.id AND h.portfolio_id = ?")
+	b.WriteString(") AS v(id, price, name) WHERE h.id = v.id AND h.portfolio_id = ?")
 	args = append(args, portfolioID)
 	return s.db.Exec(b.String(), args...).Error
 }

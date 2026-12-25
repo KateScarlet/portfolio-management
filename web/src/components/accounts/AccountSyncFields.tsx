@@ -14,6 +14,7 @@ interface AccountSyncFieldsProps {
   portfolios: Portfolio[]
   targetPortfolioId: string
   credentials: Record<string, string>
+  optionValues?: Record<string, string>
   syncMode: AccountSyncMode
   syncInterval: string
   syncEnabled: boolean
@@ -44,6 +45,7 @@ export default function AccountSyncFields({
   portfolios,
   targetPortfolioId,
   credentials,
+  optionValues,
   syncMode,
   syncInterval,
   syncEnabled,
@@ -72,6 +74,7 @@ export default function AccountSyncFields({
 
   const renderMultiSelectTags = (field: CredentialFieldSpec) => {
     const options = field.options || []
+    const hasLoadedOption = !isCreate && Boolean(optionValues?.[field.key]?.trim())
     const raw = (credentials[field.key] || "").trim()
     const hasAllDefault = field.defaultValue === "all"
     const isAllSelected = hasAllDefault && (raw === "all" || (isCreate && raw === ""))
@@ -85,7 +88,7 @@ export default function AccountSyncFields({
     )
 
     const handleSelectAll = () => {
-      if (isCreate) {
+      if (isCreate || hasLoadedOption) {
         onCredentialChange(field.key, "all")
       } else {
         onCredentialChange(field.key, isAllSelected ? "" : "all")
@@ -100,7 +103,7 @@ export default function AccountSyncFields({
         next.add(val)
       }
       if (next.size === 0) {
-        onCredentialChange(field.key, isCreate && hasAllDefault ? "all" : "")
+        onCredentialChange(field.key, (isCreate || hasLoadedOption) && hasAllDefault ? "all" : "")
         return
       }
       if (hasAllDefault && next.size === options.length) {
@@ -324,8 +327,12 @@ export default function AccountSyncFields({
               field.multiple && field.options && field.options.length > 0 ? (
                 <div key={field.key} className="block sm:col-span-2">
                   <span className={cn(LABEL_CLASS, "mb-1.5")}>
-                    更新 {field.label}
-                    <span className="font-normal text-[#9AA2B1]">（未选保持不变）</span>
+                    {optionValues?.[field.key]?.trim() ? field.label : `更新 ${field.label}`}
+                    <span className="font-normal text-[#9AA2B1]">
+                      {optionValues?.[field.key]?.trim()
+                        ? "（已显示当前范围）"
+                        : "（未选保持不变）"}
+                    </span>
                   </span>
                   {renderMultiSelectTags(field)}
                 </div>

@@ -285,12 +285,12 @@ export default function AccountView({
     const value = toDecimal(h.value)
     const cost = toDecimal(h.cost)
     const profit = value.minus(cost)
-    const returnRate = cost.isPositive() ? profit.div(cost) : new Decimal(0)
+    const returnRate = cost.gt(0) ? profit.div(cost) : new Decimal(0)
     const profitColor = profit.isZero()
       ? "text-[#767E8F]"
-      : getProfitColor(profit.isPositive(), colorScheme)
+      : getProfitColor(profit.gt(0), colorScheme)
     const hasCost = Boolean(h.cost && !cost.isZero())
-    const hasDividends = toDecimal(h.totalDividends || "0").isPositive()
+    const hasDividends = toDecimal(h.totalDividends || "0").gt(0)
     const hasActivity =
       (h.lots && h.lots.length > 0) || !value.isZero() || !cost.isZero() || hasDividends
 
@@ -371,7 +371,7 @@ export default function AccountView({
             </td>
           )}
           <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
-            {toDecimal(h.shares).isPositive() ? (
+            {toDecimal(h.shares).gt(0) ? (
               <div>
                 <p>
                   {formatPrice(toDecimal(h.value).div(h.shares).toString(), h.currency || "CNY")}
@@ -404,12 +404,12 @@ export default function AccountView({
           <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
             <div>
               <p className={cn("privacy-sensitive font-medium", profitColor)}>
-                {profit.isPositive() ? "+" : ""}
+                {profit.gt(0) ? "+" : ""}
                 {formatCurrencyByCode(profit.toString(), h.currency || "CNY")}
               </p>
-              {cost.isPositive() ? (
+              {cost.gt(0) ? (
                 <p className={cn("text-[11px]", profitColor)}>
-                  {profit.isPositive() ? "+" : ""}
+                  {profit.gt(0) ? "+" : ""}
                   {formatPercent(returnRate.toNumber())}
                 </p>
               ) : hasActivity ? (
@@ -559,12 +559,12 @@ export default function AccountView({
     const value = toDecimal(h.value)
     const cost = toDecimal(h.cost)
     const profit = value.minus(cost)
-    const returnRate = cost.isPositive() ? profit.div(cost) : new Decimal(0)
+    const returnRate = cost.gt(0) ? profit.div(cost) : new Decimal(0)
     const profitColor = profit.isZero()
       ? "text-[#767E8F]"
-      : getProfitColor(profit.isPositive(), colorScheme)
+      : getProfitColor(profit.gt(0), colorScheme)
     const hasCost = Boolean(h.cost && !cost.isZero())
-    const hasDividends = toDecimal(h.totalDividends || "0").isPositive()
+    const hasDividends = toDecimal(h.totalDividends || "0").gt(0)
     const hasActivity =
       (h.lots && h.lots.length > 0) || !value.isZero() || !cost.isZero() || hasDividends
 
@@ -626,12 +626,12 @@ export default function AccountView({
               {formatCurrencyByCode(h.value, currency)}
             </p>
             <p className={cn("privacy-sensitive mt-0.5 text-xs font-medium", profitColor)}>
-              {profit.isPositive() ? "+" : ""}
+              {profit.gt(0) ? "+" : ""}
               {formatCurrencyByCode(profit.toString(), currency)}
             </p>
-            {cost.isPositive() ? (
+            {cost.gt(0) ? (
               <p className={cn("text-[11px]", profitColor)}>
-                {profit.isPositive() ? "+" : ""}
+                {profit.gt(0) ? "+" : ""}
                 {formatPercent(returnRate.toNumber())}
               </p>
             ) : hasActivity ? (
@@ -655,7 +655,7 @@ export default function AccountView({
         <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-xl bg-[#FAFBFD] px-3 py-2 text-xs">
           <div className="min-w-0">
             <p className="text-[11px] text-[#767E8F]">净值 & 份额</p>
-            {toDecimal(h.shares).isPositive() ? (
+            {toDecimal(h.shares).gt(0) ? (
               <p className="mt-0.5 truncate font-mono text-[#4B5262]">
                 {formatPrice(toDecimal(h.value).div(h.shares).toString(), currency)}{" "}
                 <span className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</span>
@@ -779,7 +779,7 @@ export default function AccountView({
                       {formatShares(lot.shares)} 股 · 单价{" "}
                       {lot.costPrice ? formatPrice(lot.costPrice, currency) : "-"}
                     </span>
-                    {lot.fee && toDecimal(lot.fee).isPositive() && (
+                    {lot.fee && toDecimal(lot.fee).gt(0) && (
                       <span>
                         手续费{" "}
                         <span className="privacy-sensitive">
@@ -922,7 +922,7 @@ export default function AccountView({
                       <p className="privacy-sensitive font-medium">
                         {formatCurrencyByCode(h.value, h.currency || "CNY")}
                       </p>
-                      {toDecimal(h.shares).isPositive() && (
+                      {toDecimal(h.shares).gt(0) && (
                         <p className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</p>
                       )}
                     </div>

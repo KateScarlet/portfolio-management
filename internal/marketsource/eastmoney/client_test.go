@@ -213,3 +213,31 @@ func TestParseKlineLines(t *testing.T) {
 		t.Fatalf("unexpected point[1]: %+v", points[1])
 	}
 }
+
+func TestParseEastmoneyPrice(t *testing.T) {
+	// Numeric f43 takes precedence over f60.
+	p, err := parseEastmoneyPrice(jsontext.Value(`28150`), jsontext.Value(`28038`), 2)
+	if err != nil || p.String() != "281.5" {
+		t.Fatalf("expected f43 price 281.5, got %s err=%v", p, err)
+	}
+
+	// Dash f43 falls back to f60 (previous close on holidays / pre-market).
+	p, err = parseEastmoneyPrice(jsontext.Value(`"-"`), jsontext.Value(`28038`), 2)
+	if err != nil || p.String() != "280.38" {
+		t.Fatalf("expected f60 fallback 280.38, got %s err=%v", p, err)
+	}
+
+	// Zero f43 falls back to positive f60.
+	p, err = parseEastmoneyPrice(jsontext.Value(`0`), jsontext.Value(`28038`), 2)
+	if err != nil || p.String() != "280.38" {
+		t.Fatalf("expected f60 fallback 280.38 for zero f43, got %s err=%v", p, err)
+	}
+
+	// Both invalid/non-positive returns error.
+	if _, err := parseEastmoneyPrice(jsontext.Value(`"-"`), jsontext.Value(`"-"`), 2); err == nil {
+		t.Fatal("expected error when both f43 and f60 are invalid")
+	}
+	if _, err := parseEastmoneyPrice(jsontext.Value(`0`), jsontext.Value(`0`), 2); err == nil {
+		t.Fatal("expected error when both f43 and f60 are zero")
+	}
+}

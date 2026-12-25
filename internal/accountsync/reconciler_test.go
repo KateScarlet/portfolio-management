@@ -825,3 +825,175 @@ func TestReconcile_PreservesOpeningCostAndBalancingSellDate(t *testing.T) {
 		t.Fatalf("expected remaining MSFT.US cost basis 300, got %s", gotBasis)
 	}
 }
+
+func TestReconcile_SyncedMarketsAndSafeNameMergingAndRecovery(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	buyDate := time.Date(2026, 7, 15, 14, 30, 0, 0, time.UTC)
+
+	// Seed QQQM.US with raw name "QQQM" and a tracked buy lot (4 shares @ 295.20, fee 0.59).
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId:  models.AssetStocks,
+				Symbol:   "QQQM.US",
+				Name:     "QQQM",
+				Market:   "US",
+				Currency: "USD",
+				Shares:   decimal.NewFromInt(4),
+				Price:    decimal.RequireFromString("280.38"),
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "binance:eq_trade:qqqm-july",
+				AssetId:    models.AssetStocks,
+				Symbol:     "QQQM.US",
+				Name:       "QQQM",
+				Market:     "US",
+				Currency:   "USD",
+				Type:       "buy",
+				Date:       buyDate,
+				Shares:     decimal.NewFromInt(4),
+				Price:      decimal.RequireFromString("295.20"),
+				Fee:        decimal.RequireFromString("0.59"),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("initial reconcile failed: %v", err)
+	}
+
+	// 1. CRYPTO-only sync must NOT zero out QQQM.US or fabricate a balancing sell lot.
+	resCrypto, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		SyncedMarkets: []string{"CRYPTO"},
+		Positions: []SyncedPosition{
+			{
+				AssetId:  models.AssetCrypto,
+				Symbol:   "BTC.CC",
+				Name:     "BTC",
+				Market:   "CRYPTO",
+				Currency: "USD",
+				Shares:   decimal.NewFromInt(1),
+				Price:    decimal.NewFromInt(90000),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("crypto-only reconcile failed: %v", err)
+	}
+	if resCrypto.Cleared != 0 {
+		t.Fatalf("expected 0 cleared holdings on CRYPTO-only sync, got %+v", resCrypto)
+	}
+
+	var qqqm models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "QQQM.US").First(&qqqm).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !qqqm.Shares.Equal(decimal.NewFromInt(4)) {
+		t.Fatalf("expected QQQM shares preserved at 4, got %s", qqqm.Shares)
+	}
+
+	// 2. Trade update with descriptive name upgrades raw "QQQM" -> "Invesco NASDAQ 100 ETF".
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		SyncedMarkets: []string{"US", "HK"},
+		Positions: []SyncedPosition{
+			{
+				AssetId:  models.AssetStocks,
+				Symbol:   "QQQM.US",
+				Name:     "QQQM",
+				Market:   "US",
+				Currency: "USD",
+				Shares:   decimal.NewFromInt(4),
+				Price:    decimal.RequireFromString("280.38"),
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "binance:eq_trade:qqqm-july",
+				AssetId:    models.AssetStocks,
+				Symbol:     "QQQM.US",
+				Name:       "Invesco NASDAQ 100 ETF",
+				Market:     "US",
+				Currency:   "USD",
+				Type:       "buy",
+				Date:       buyDate,
+				Shares:     decimal.NewFromInt(4),
+				Price:      decimal.RequireFromString("295.20"),
+				Fee:        decimal.RequireFromString("0.59"),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("descriptive trade reconcile failed: %v", err)
+	}
+	if err := db.First(&qqqm, "id = ?", qqqm.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if qqqm.Name != "Invesco NASDAQ 100 ETF" {
+		t.Fatalf("expected raw QQQM upgraded to descriptive name, got %q", qqqm.Name)
+	}
+
+	// 3. Subsequent live position with raw ticker "QQQM" must NOT clobber descriptive name.
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId:  models.AssetStocks,
+				Symbol:   "QQQM.US",
+				Name:     "QQQM",
+				Market:   "US",
+				Currency: "USD",
+				Shares:   decimal.NewFromInt(4),
+				Price:    decimal.RequireFromString("280.38"),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("raw live position reconcile failed: %v", err)
+	}
+	if err := db.First(&qqqm, "id = ?", qqqm.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if qqqm.Name != "Invesco NASDAQ 100 ETF" {
+		t.Fatalf("expected descriptive name preserved against raw ticker, got %q", qqqm.Name)
+	}
+
+	// 4. Recovery: simulate an existing phantom synthetic sell lot (ExternalID == ""),
+	// then confirm returning QQQM.US in Positions removes it and restores 4 shares.
+	phantomSell := models.HoldingLot{
+		ID:         uuid.New(),
+		HoldingID:  qqqm.ID,
+		Type:       "sell",
+		Date:       time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC),
+		Shares:     decimal.NewFromInt(4),
+		CostPrice:  decimal.RequireFromString("280.38"),
+		Cost:       decimal.RequireFromString("1180.80"),
+		ValueAdded: decimal.RequireFromString("1121.52"),
+		Fee:        decimal.Zero,
+		Source:     apiSyncLotSource,
+	}
+	if err := models.CreateLot(db, &phantomSell); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId:  models.AssetStocks,
+				Symbol:   "QQQM.US",
+				Name:     "QQQM",
+				Market:   "US",
+				Currency: "USD",
+				Shares:   decimal.NewFromInt(4),
+				Price:    decimal.RequireFromString("280.38"),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("recovery reconcile failed: %v", err)
+	}
+	if err := db.First(&qqqm, "id = ?", qqqm.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	lots, err := models.LoadLots(db, qqqm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lots) != 1 || lots[0].Type != "buy" || !qqqm.Shares.Equal(decimal.NewFromInt(4)) {
+		t.Fatalf("expected phantom sell removed and 4 shares restored, got shares=%s lots=%+v", qqqm.Shares, lots)
+	}
+}

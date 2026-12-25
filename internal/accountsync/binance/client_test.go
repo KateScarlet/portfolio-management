@@ -494,3 +494,125 @@ func TestClient_Sync_BackfillsLegacyCursorBeyond90Days(t *testing.T) {
 		t.Fatalf("expected exactly 1 incremental trade history request after backfill, got %d", tradeHistoryCalls)
 	}
 }
+
+func TestClient_Sync_ScopesAndWalletBalanceFields(t *testing.T) {
+	const testKey = "binance-test-key"
+	const testSecret = "binance-test-secret"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{
+				"balances": [
+					{"asset": "BTC", "free": "1.0", "locked": "0.5"},
+					{"asset": "EQ_QQQM", "free": "0", "locked": "0"}
+				]
+			}`))
+		case "/sapi/v3/asset/getUserAsset":
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			_, _ = w.Write([]byte(`[
+				{"asset": "BTC", "free": "1.0", "locked": "0.5", "freeze": "0.25", "withdrawing": "0", "ipoable": "0"},
+				{"asset": "EQ_QQQM", "free": "0", "locked": "0", "freeze": "4", "withdrawing": "0", "ipoable": "0"}
+			]`))
+		case "/sapi/v1/asset/get-funding-asset":
+			_, _ = w.Write([]byte(`[
+				{"asset": "USDT", "free": "100", "locked": "0", "freeze": "20", "withdrawing": "30"},
+				{"asset": "BTC", "free": "0.25", "locked": "0", "freeze": "0", "withdrawing": "0"}
+			]`))
+		case "/sapi/v1/equity/market/tokenized-assets":
+			_, _ = w.Write([]byte(`[]`))
+		case "/sapi/v1/equity/market/quote":
+			_, _ = w.Write([]byte(`{"symbol": "QQQM", "bidPrice": "280.00", "askPrice": "280.00"}`))
+		case "/api/v3/ticker/price":
+			_, _ = w.Write([]byte(`[{"symbol": "BTCUSDT", "price": "90000"}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{HTTPClient: srv.Client(), baseURL: srv.URL}
+	baseCreds := accountsync.Credentials{
+		"apiKey":    testKey,
+		"apiSecret": testSecret,
+	}
+
+	// 1. scopes = "funding": must sync Funding wallet crypto/stablecoins (incl. withdrawing) and guard US/HK via SyncedMarkets=["CRYPTO"].
+	fundingCreds := accountsync.Credentials{
+		"apiKey": testKey, "apiSecret": testSecret, "scopes": "funding",
+	}
+	fundingPayload, err := client.Sync(context.Background(), models.AccountSyncModeSnapshot, fundingCreds, "")
+	if err != nil {
+		t.Fatalf("funding sync failed: %v", err)
+	}
+	if len(fundingPayload.SyncedMarkets) != 1 || fundingPayload.SyncedMarkets[0] != "CRYPTO" {
+		t.Fatalf("expected SyncedMarkets=[CRYPTO] for funding scope, got %v", fundingPayload.SyncedMarkets)
+	}
+	fundingBySym := map[string]accountsync.SyncedPosition{}
+	for _, p := range fundingPayload.Positions {
+		fundingBySym[p.Symbol] = p
+	}
+	if !fundingBySym["USDT.CC"].Shares.Equal(decimal.NewFromInt(150)) {
+		t.Fatalf("expected USDT 150 (100+20+30 withdrawing), got %s", fundingBySym["USDT.CC"].Shares)
+	}
+	if !fundingBySym["BTC.CC"].Shares.Equal(decimal.RequireFromString("0.25")) {
+		t.Fatalf("expected Funding BTC 0.25 only, got %s", fundingBySym["BTC.CC"].Shares)
+	}
+	if _, hasQQQM := fundingBySym["QQQM.US"]; hasQQQM {
+		t.Fatalf("did not expect QQQM.US under funding-only scope")
+	}
+
+	// 2. scopes = "spot": excludes EQ_*, uses getUserAsset max without double-counting BTC free+locked, sets SyncedMarkets=["CRYPTO"].
+	spotCreds := accountsync.Credentials{
+		"apiKey": testKey, "apiSecret": testSecret, "scopes": "spot",
+	}
+	spotPayload, err := client.Sync(context.Background(), models.AccountSyncModeSnapshot, spotCreds, "")
+	if err != nil {
+		t.Fatalf("spot sync failed: %v", err)
+	}
+	if len(spotPayload.SyncedMarkets) != 1 || spotPayload.SyncedMarkets[0] != "CRYPTO" {
+		t.Fatalf("expected SyncedMarkets=[CRYPTO] for spot scope, got %v", spotPayload.SyncedMarkets)
+	}
+	if len(spotPayload.Positions) != 1 || spotPayload.Positions[0].Symbol != "BTC.CC" ||
+		!spotPayload.Positions[0].Shares.Equal(decimal.RequireFromString("1.75")) {
+		t.Fatalf("expected Spot BTC 1.75 (max of 1.5 and 1.75, not 3.25), got %+v", spotPayload.Positions)
+	}
+
+	// 3. scopes = "us_stocks": captures frozen EQ_QQQM=4 from getUserAsset and sets SyncedMarkets=["US","HK"].
+	stockCreds := accountsync.Credentials{
+		"apiKey": testKey, "apiSecret": testSecret, "scopes": "us_stocks",
+	}
+	stockPayload, err := client.Sync(context.Background(), models.AccountSyncModeSnapshot, stockCreds, "")
+	if err != nil {
+		t.Fatalf("us_stocks sync failed: %v", err)
+	}
+	if len(stockPayload.SyncedMarkets) != 2 || stockPayload.SyncedMarkets[0] != "US" || stockPayload.SyncedMarkets[1] != "HK" {
+		t.Fatalf("expected SyncedMarkets=[US HK] for us_stocks scope, got %v", stockPayload.SyncedMarkets)
+	}
+	if len(stockPayload.Positions) != 1 || stockPayload.Positions[0].Symbol != "QQQM.US" ||
+		!stockPayload.Positions[0].Shares.Equal(decimal.NewFromInt(4)) {
+		t.Fatalf("expected frozen EQ_QQQM 4 shares, got %+v", stockPayload.Positions)
+	}
+
+	// 4. Default (all scopes): SyncedMarkets is empty and includes BTC=2.0 (1.75 spot + 0.25 funding), USDT=150, QQQM=4.
+	allPayload, err := client.Sync(context.Background(), models.AccountSyncModeSnapshot, baseCreds, "")
+	if err != nil {
+		t.Fatalf("all-scopes sync failed: %v", err)
+	}
+	if len(allPayload.SyncedMarkets) != 0 {
+		t.Fatalf("expected empty SyncedMarkets for all scopes, got %v", allPayload.SyncedMarkets)
+	}
+	allBySym := map[string]accountsync.SyncedPosition{}
+	for _, p := range allPayload.Positions {
+		allBySym[p.Symbol] = p
+	}
+	if !allBySym["BTC.CC"].Shares.Equal(decimal.NewFromInt(2)) {
+		t.Fatalf("expected BTC 2 (1.75+0.25), got %s", allBySym["BTC.CC"].Shares)
+	}
+	if !allBySym["QQQM.US"].Shares.Equal(decimal.NewFromInt(4)) {
+		t.Fatalf("expected QQQM 4, got %s", allBySym["QQQM.US"].Shares)
+	}
+}
