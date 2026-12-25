@@ -264,6 +264,11 @@ export default function AddHoldingForm({
                       | "CRYPTO"
                     setMarket(m)
                     setSymbol("")
+                    if (m === "CRYPTO") {
+                      setAssetId("crypto")
+                    } else if (m === "COMMODITY_CN" || m === "COMMODITY_INTL") {
+                      setAssetId("commodities")
+                    }
                   }}
                   className={INPUT_CLASS}
                 >
@@ -379,7 +384,13 @@ export default function AddHoldingForm({
                       ? "如: 实物黄金 50g"
                       : assetId === "cash"
                         ? "如: 货币基金"
-                        : "如: 某理财产品"
+                        : assetId === "crypto"
+                          ? "如: 冷钱包 BTC"
+                          : assetId === "real_estate"
+                            ? "如: 自住房产 / 公募REIT"
+                            : assetId === "other"
+                              ? "如: 增额终身寿 / 私募基金"
+                              : "如: 某理财产品"
                   }
                   value={name}
                   onChange={(e) => setName(e.target.value)}

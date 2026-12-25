@@ -1,7 +1,13 @@
 import React, { useState } from "react"
 import { format } from "date-fns"
 import { ChevronDown, ChevronRight } from "lucide-react"
-import { ASSET_DEFINITIONS, PortfolioRecord, ColorScheme } from "../types"
+import {
+  ASSET_DEFINITIONS,
+  ASSET_ORDER,
+  CORE_DEFAULT_ASSETS,
+  PortfolioRecord,
+  ColorScheme,
+} from "../types"
 import {
   cn,
   formatCurrencyByCode,
@@ -51,6 +57,10 @@ export default function HistoryPanel({
 
   const hasMore = history.length > INITIAL_VISIBLE_COUNT
   const visibleHistory = showAll ? history : history.slice(0, INITIAL_VISIBLE_COUNT)
+  const visibleAssetIds = ASSET_ORDER.filter(
+    (id) =>
+      CORE_DEFAULT_ASSETS.has(id) || visibleHistory.some((r) => toDecimal(r.assets[id] || 0).gt(0))
+  )
 
   return (
     <div className={cn(CARD_CLASS, "flex flex-col overflow-hidden")}>
@@ -70,10 +80,11 @@ export default function HistoryPanel({
                 <th className="px-6 py-3 text-right">总价值</th>
                 <th className="px-6 py-3 text-right">净投入</th>
                 <th className="px-6 py-3 text-right">累计盈亏</th>
-                <th className="px-6 py-3 text-right">股票</th>
-                <th className="px-6 py-3 text-right">债券</th>
-                <th className="px-6 py-3 text-right">商品</th>
-                <th className="px-6 py-3 text-right">现金</th>
+                {visibleAssetIds.map((id) => (
+                  <th key={id} className="whitespace-nowrap px-6 py-3 text-right">
+                    {ASSET_DEFINITIONS[id].name}
+                  </th>
+                ))}
                 <th className="px-6 py-3 text-right">操作</th>
               </tr>
             </thead>
@@ -131,18 +142,14 @@ export default function HistoryPanel({
                           <span className="text-[#9AA2B1]">-</span>
                         )}
                       </td>
-                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]">
-                        {formatCurrencyByCode(record.assets.stocks || 0, recordCurrency)}
-                      </td>
-                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]">
-                        {formatCurrencyByCode(record.assets.bonds || 0, recordCurrency)}
-                      </td>
-                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]">
-                        {formatCurrencyByCode(record.assets.commodities || 0, recordCurrency)}
-                      </td>
-                      <td className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]">
-                        {formatCurrencyByCode(record.assets.cash || 0, recordCurrency)}
-                      </td>
+                      {visibleAssetIds.map((id) => (
+                        <td
+                          key={id}
+                          className="privacy-sensitive px-6 py-3.5 text-right font-mono text-xs text-[#767E8F]"
+                        >
+                          {formatCurrencyByCode(record.assets[id] || 0, recordCurrency)}
+                        </td>
+                      ))}
                       <td className="px-6 py-3.5 text-right">
                         <button
                           type="button"
@@ -159,7 +166,7 @@ export default function HistoryPanel({
                     </tr>
                     {isExpanded && record.holdings.length > 0 && (
                       <tr className="bg-[#FAFBFD]">
-                        <td colSpan={9} className="px-6 py-4">
+                        <td colSpan={5 + visibleAssetIds.length} className="px-6 py-4">
                           <div className="rounded-xl border border-[#E6E9EF] bg-white p-4">
                             <h5 className="mb-2.5 text-xs font-semibold text-[#5A6272]">
                               持仓明细
@@ -306,30 +313,14 @@ export default function HistoryPanel({
                 </div>
 
                 <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-[#FAFBFD] px-3 py-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#767E8F]">股票</span>
-                    <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
-                      {formatCurrencyByCode(record.assets.stocks || 0, recordCurrency)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#767E8F]">债券</span>
-                    <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
-                      {formatCurrencyByCode(record.assets.bonds || 0, recordCurrency)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#767E8F]">商品</span>
-                    <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
-                      {formatCurrencyByCode(record.assets.commodities || 0, recordCurrency)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#767E8F]">现金</span>
-                    <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
-                      {formatCurrencyByCode(record.assets.cash || 0, recordCurrency)}
-                    </span>
-                  </div>
+                  {visibleAssetIds.map((id) => (
+                    <div key={id} className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[#767E8F]">{ASSET_DEFINITIONS[id].name}</span>
+                      <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
+                        {formatCurrencyByCode(record.assets[id] || 0, recordCurrency)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
 
                 {isExpanded && record.holdings.length > 0 && (

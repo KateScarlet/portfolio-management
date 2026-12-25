@@ -243,6 +243,17 @@ var schemaMigrations = []migration{
 			return nil
 		},
 	},
+	{
+		version: 8,
+		name:    "008_migrate_crypto_asset_class",
+		up: func(tx *gorm.DB) error {
+			return tx.Exec(
+				"UPDATE holdings SET asset_id = ? WHERE market = 'CRYPTO' AND asset_id = ?",
+				models.AssetCrypto,
+				models.AssetStocks,
+			).Error
+		},
+	},
 }
 
 // Migrate applies all pending versioned schema migrations transactionally.

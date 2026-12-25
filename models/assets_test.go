@@ -7,12 +7,12 @@ import (
 )
 
 func TestIsValidAssetID(t *testing.T) {
-	for _, id := range []string{AssetStocks, AssetBonds, AssetCash, AssetCommodities} {
+	for _, id := range []string{AssetStocks, AssetBonds, AssetCash, AssetCommodities, AssetCrypto, AssetRealEstate, AssetOther} {
 		if !IsValidAssetID(id) {
 			t.Errorf("expected IsValidAssetID(%q) = true", id)
 		}
 	}
-	for _, id := range []string{"", "stock", "crypto", "STOCKS", "bond"} {
+	for _, id := range []string{"", "stock", "STOCKS", "bond", "funds", "reit"} {
 		if IsValidAssetID(id) {
 			t.Errorf("expected IsValidAssetID(%q) = false", id)
 		}
@@ -77,6 +77,14 @@ func TestAssetMapsMatchAssetOrder(t *testing.T) {
 	if len(AssetShortNames) != len(AssetOrder) {
 		t.Errorf("AssetShortNames length %d != AssetOrder length %d", len(AssetShortNames), len(AssetOrder))
 	}
+	if len(AssetTargetKeys) != len(AssetOrder) {
+		t.Errorf("AssetTargetKeys length %d != AssetOrder length %d", len(AssetTargetKeys), len(AssetOrder))
+	}
+	if len(DefaultAssetTargetPcts) != len(AssetOrder) {
+		t.Errorf("DefaultAssetTargetPcts length %d != AssetOrder length %d", len(DefaultAssetTargetPcts), len(AssetOrder))
+	}
+
+	sum := decimal.Zero
 	for _, id := range AssetOrder {
 		if _, ok := AssetLabels[id]; !ok {
 			t.Errorf("AssetLabels missing key %q", id)
@@ -84,5 +92,19 @@ func TestAssetMapsMatchAssetOrder(t *testing.T) {
 		if _, ok := AssetShortNames[id]; !ok {
 			t.Errorf("AssetShortNames missing key %q", id)
 		}
+		if key := AssetTargetKey(id); key == "" {
+			t.Errorf("AssetTargetKeys missing key %q", id)
+		}
+		pct := DefaultAssetTargetPct(id)
+		if IsCoreDefaultAsset(id) && !pct.Equal(decimal.NewFromInt(25)) {
+			t.Errorf("expected core default pct 25 for %q, got %s", id, pct)
+		}
+		if !IsCoreDefaultAsset(id) && !pct.IsZero() {
+			t.Errorf("expected non-core default pct 0 for %q, got %s", id, pct)
+		}
+		sum = sum.Add(pct)
+	}
+	if !sum.Equal(decimal.NewFromInt(100)) {
+		t.Errorf("expected default target pcts to sum to 100, got %s", sum)
 	}
 }

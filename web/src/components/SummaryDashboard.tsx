@@ -10,7 +10,13 @@ import {
   RefreshCw,
   WalletCards,
 } from "lucide-react"
-import { PortfolioSummary, ASSET_DEFINITIONS, AssetId, ColorScheme } from "../types"
+import {
+  PortfolioSummary,
+  ASSET_DEFINITIONS,
+  ASSET_ORDER,
+  CORE_DEFAULT_ASSETS,
+  ColorScheme,
+} from "../types"
 import { cn, formatCurrencyByCode, toDecimal } from "../utils"
 import SummaryAnalyticsSection from "./performance/SummaryAnalyticsSection"
 import TagBreakdownView from "./tags/TagBreakdownView"
@@ -26,8 +32,6 @@ interface Props {
   onRetry?: () => void
   onClose: () => void
 }
-
-const ASSET_IDS: AssetId[] = ["stocks", "bonds", "cash", "commodities"]
 
 function getPerformance(total: string, principal: string) {
   const totalD = toDecimal(total)
@@ -104,7 +108,10 @@ export default function SummaryDashboard({
     return "text-[#767E8F]"
   }
 
-  const { stops: gradientStops } = ASSET_IDS.reduce<{ angle: number; stops: string[] }>(
+  const visibleAssets = ASSET_ORDER.filter(
+    (id) => CORE_DEFAULT_ASSETS.has(id) || toDecimal(summary.assets[id] || "0").gt(0)
+  )
+  const { stops: gradientStops } = ASSET_ORDER.reduce<{ angle: number; stops: string[] }>(
     (acc, id) => {
       const percent = getPercent(summary.assets[id] || "0", summary.total)
       const start = acc.angle
@@ -196,7 +203,7 @@ export default function SummaryDashboard({
               </div>
 
               <div className="grid w-full grid-cols-2 gap-2.5 sm:gap-x-5 sm:gap-y-4">
-                {ASSET_IDS.map((id) => {
+                {visibleAssets.map((id) => {
                   const value = summary.assets[id] || "0"
                   const percent = getPercent(value, summary.total)
                   return (
@@ -285,7 +292,7 @@ export default function SummaryDashboard({
                           </div>
 
                           <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-[#EFF1F5]">
-                            {ASSET_IDS.map((id) => {
+                            {ASSET_ORDER.map((id) => {
                               const percent = getPercent(
                                 portfolio.assets[id] || "0",
                                 portfolio.total

@@ -2,7 +2,6 @@ package notifications
 
 import (
 	"fmt"
-	"strings"
 	"time"
 	"uuid"
 
@@ -32,14 +31,20 @@ type DriftSnapshot struct {
 }
 
 // ParseTargetPcts parses target allocation percentages from portfolio settings,
-// defaulting each asset class to 25% and normalizing to 100% when the sum differs.
+// defaulting the classic 4 asset classes to 25% and newer classes to 0%,
+// and normalizing to 100% when the sum differs.
 func ParseTargetPcts(settings map[string]string) map[string]decimal.Decimal {
 	targetPcts := make(map[string]decimal.Decimal, len(AssetOrder))
 	for _, id := range AssetOrder {
-		targetPcts[id] = decimal.NewFromInt(25)
+		targetPcts[id] = models.DefaultAssetTargetPct(id)
 	}
 	for _, id := range AssetOrder {
-		if v := settings["target"+strings.ToUpper(id[:1])+id[1:]]; v != "" {
+		key := models.AssetTargetKey(id)
+		v := settings[key]
+		if v == "" && id == models.AssetCommodities {
+			v = settings["targetGold"]
+		}
+		if v != "" {
 			if pct, err := decimal.NewFromString(v); err == nil {
 				targetPcts[id] = pct
 			}
@@ -160,6 +165,9 @@ func BuildDriftSnapshot(
 	hundred := decimal.NewFromInt(100)
 	items := make([]DriftItem, 0, len(AssetOrder))
 	for _, id := range AssetOrder {
+		if !models.IsCoreDefaultAsset(id) && assets[id].IsZero() && targetPcts[id].IsZero() {
+			continue
+		}
 		pct := assets[id].Div(total).Mul(hundred)
 		diff := pct.Sub(targetPcts[id])
 		items = append(items, DriftItem{
@@ -253,6 +261,9 @@ func BuildSummaryData(
 	hundred := decimal.NewFromInt(100)
 	summaryAssets := make([]SummaryAsset, 0, len(AssetOrder))
 	for _, id := range AssetOrder {
+		if !models.IsCoreDefaultAsset(id) && assets[id].IsZero() && len(holdingsByAsset[id]) == 0 {
+			continue
+		}
 		pct := decimal.Zero
 		if total.IsPositive() {
 			pct = assets[id].Div(total).Mul(hundred)

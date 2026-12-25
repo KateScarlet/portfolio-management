@@ -1046,6 +1046,9 @@ func classifyFundAssetID(fundName string) string {
 			return models.AssetBonds
 		}
 	}
+	if strings.Contains(strings.ToUpper(name), "REIT") || strings.Contains(name, "不动产") {
+		return models.AssetRealEstate
+	}
 	return models.AssetStocks
 }
 

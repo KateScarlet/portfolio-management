@@ -9,22 +9,34 @@ import {
 } from "./types"
 
 describe("ASSET_DEFINITIONS", () => {
-  it("has all four asset types", () => {
+  it("has all seven asset types", () => {
     expect(ASSET_DEFINITIONS.stocks).toBeDefined()
     expect(ASSET_DEFINITIONS.bonds).toBeDefined()
     expect(ASSET_DEFINITIONS.cash).toBeDefined()
     expect(ASSET_DEFINITIONS.commodities).toBeDefined()
+    expect(ASSET_DEFINITIONS.crypto).toBeDefined()
+    expect(ASSET_DEFINITIONS.real_estate).toBeDefined()
+    expect(ASSET_DEFINITIONS.other).toBeDefined()
   })
 
   it("each asset has required fields", () => {
-    const ids: AssetId[] = ["stocks", "bonds", "cash", "commodities"]
-    for (const id of ids) {
+    const coreIds: AssetId[] = ["stocks", "bonds", "cash", "commodities"]
+    const extraIds: AssetId[] = ["crypto", "real_estate", "other"]
+    for (const id of coreIds) {
       const def = ASSET_DEFINITIONS[id]
       expect(def.id).toBe(id)
       expect(def.name).toBeTruthy()
       expect(def.description).toBeTruthy()
       expect(def.color).toBeTruthy()
       expect(def.targetPct).toBe(25)
+    }
+    for (const id of extraIds) {
+      const def = ASSET_DEFINITIONS[id]
+      expect(def.id).toBe(id)
+      expect(def.name).toBeTruthy()
+      expect(def.description).toBeTruthy()
+      expect(def.color).toBeTruthy()
+      expect(def.targetPct).toBe(0)
     }
   })
 

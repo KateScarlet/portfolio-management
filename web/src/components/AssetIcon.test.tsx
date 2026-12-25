@@ -1,10 +1,10 @@
 import { render } from "@testing-library/react"
 import { describe, it, expect } from "vite-plus/test"
 import AssetIcon from "./AssetIcon"
-import type { AssetId } from "../types"
+import { ASSET_ORDER } from "../types"
 
 describe("AssetIcon", () => {
-  const assetIds: AssetId[] = ["stocks", "bonds", "cash", "commodities"]
+  const assetIds = ASSET_ORDER
 
   it("renders all asset types without errors", () => {
     for (const id of assetIds) {

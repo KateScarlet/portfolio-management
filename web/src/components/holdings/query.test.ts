@@ -133,6 +133,9 @@ describe("holdings query engine", () => {
       bonds: 1,
       cash: 1,
       commodities: 1,
+      crypto: 0,
+      real_estate: 0,
+      other: 0,
     })
   })
 
@@ -155,7 +158,7 @@ describe("holdings query engine", () => {
 
     const res3 = filterAndSortHoldings(
       HOLDINGS,
-      { ...DEFAULT_HOLDINGS_FILTER, search: "长期债券" },
+      { ...DEFAULT_HOLDINGS_FILTER, search: "债券" },
       "CNY",
       FX
     )

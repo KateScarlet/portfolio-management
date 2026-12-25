@@ -1,10 +1,17 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { ASSET_DEFINITIONS, Settings } from "../../types"
+import { cn } from "../../utils"
+import { INPUT_COMPACT_CLASS } from "../ui/styles"
 import { ASSET_KEYS, ASSET_ORDER, MIN_SEG } from "./constants"
 
 interface TargetAllocationBarProps {
   draft: Settings
   onChange: (patch: Partial<Settings>) => void
+}
+
+function clampPct(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(100, Math.round(value)))
 }
 
 export default function TargetAllocationBar({ draft, onChange }: TargetAllocationBarProps) {
@@ -14,11 +21,11 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
     idx: number
     startX: number
     perPx: number
-    belowSum: number
-    aboveSum: number
+    pairTotal: number
     currentPcts: number[]
   } | null>(null)
-  const currentPcts = ASSET_KEYS.map((k) => draft[k] as number)
+  const currentPcts = ASSET_KEYS.map((k) => Number(draft[k]) || 0)
+  const totalPct = currentPcts.reduce((sum, v) => sum + v, 0)
 
   const handlePointerDown = useCallback(
     (idx: number, e: React.PointerEvent) => {
@@ -27,17 +34,13 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
       const w = bar.getBoundingClientRect().width
       if (w === 0) return
 
-      const pcts = currentPcts
-      const belowSum = pcts.slice(0, idx).reduce((s, v) => s + v, 0)
-      const aboveSum = pcts.slice(idx + 2).reduce((s, v) => s + v, 0)
-
+      const pairTotal = currentPcts[idx] + currentPcts[idx + 1]
       dragRef.current = {
         idx,
         startX: e.clientX,
         perPx: 100 / w,
-        belowSum,
-        aboveSum,
-        currentPcts: [...pcts],
+        pairTotal,
+        currentPcts: [...currentPcts],
       }
       setDragIdx(idx)
       ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
@@ -53,9 +56,9 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
       if (!d) return
       const delta = (e.clientX - d.startX) * d.perPx
       const lo = MIN_SEG
-      const hi = 100 - d.belowSum - d.aboveSum - MIN_SEG
+      const hi = Math.max(MIN_SEG, d.pairTotal - MIN_SEG)
       const newLeft = Math.round(Math.max(lo, Math.min(hi, d.currentPcts[d.idx] + delta)))
-      const newRight = 100 - d.belowSum - d.aboveSum - newLeft
+      const newRight = d.pairTotal - newLeft
 
       const patch: Record<string, number> = {}
       patch[ASSET_KEYS[d.idx]] = newLeft
@@ -76,33 +79,65 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
     }
   }, [dragIdx, onChange])
 
+  const handleNormalize = () => {
+    if (totalPct <= 0) return
+    const scaled = currentPcts.map((v) => Math.max(0, Math.round((v / totalPct) * 100)))
+    const sumScaled = scaled.reduce((s, v) => s + v, 0)
+    const remainder = 100 - sumScaled
+    if (remainder !== 0) {
+      let maxIdx = 0
+      for (let i = 1; i < scaled.length; i += 1) {
+        if (scaled[i] > scaled[maxIdx]) maxIdx = i
+      }
+      scaled[maxIdx] = Math.max(0, scaled[maxIdx] + remainder)
+    }
+    const patch: Record<string, number> = {}
+    ASSET_KEYS.forEach((key, i) => {
+      patch[key] = scaled[i]
+    })
+    onChange(patch as Partial<Settings>)
+  }
+
+  const handleResetDefault = () => {
+    const patch: Record<string, number> = {}
+    ASSET_ORDER.forEach((id, i) => {
+      patch[ASSET_KEYS[i]] = ASSET_DEFINITIONS[id].targetPct
+    })
+    onChange(patch as Partial<Settings>)
+  }
+
+  const barScale = totalPct > 100 ? 100 / totalPct : 1
+
   return (
     <div>
       <div
         ref={barRef}
-        className="relative flex h-11 overflow-hidden rounded-xl select-none ring-1 ring-inset ring-black/5 sm:h-10"
+        className="relative flex h-11 overflow-hidden rounded-xl bg-[#F1F3F6] select-none ring-1 ring-inset ring-black/5 sm:h-10"
       >
         {ASSET_ORDER.map((id, i) => {
           const def = ASSET_DEFINITIONS[id]
           const pct = currentPcts[i]
+          const widthPct = Math.max(0, pct * barScale)
           return (
             <div
               key={id}
               className="relative flex items-center justify-center transition-[width] duration-75"
-              style={{ width: `${pct}%`, backgroundColor: def.color }}
+              style={{ width: `${widthPct}%`, backgroundColor: def.color }}
             >
-              {pct >= 10 && (
+              {widthPct >= 11 && (
                 <span
-                  className={`font-mono text-[11px] font-medium leading-none whitespace-nowrap ${id === "cash" ? "text-[#4B5262]" : "text-white"}`}
+                  className={cn(
+                    "font-mono text-[11px] font-medium leading-none whitespace-nowrap",
+                    id === "cash" ? "text-[#4B5262]" : "text-white"
+                  )}
                 >
                   {def.name} {pct}%
                 </span>
               )}
-              {i < 3 &&
+              {i < ASSET_ORDER.length - 1 &&
                 (() => {
-                  const belowSum = currentPcts.slice(0, i).reduce((s, v) => s + v, 0)
-                  const aboveSum = currentPcts.slice(i + 2).reduce((s, v) => s + v, 0)
-                  const isConstrained = belowSum + aboveSum >= 100
+                  const pairTotal = currentPcts[i] + currentPcts[i + 1]
+                  const isConstrained = pairTotal <= MIN_SEG * 2
                   return (
                     <div
                       className={`absolute -right-3 top-0 bottom-0 z-10 flex w-6 cursor-col-resize items-center justify-center touch-none sm:-right-1.5 sm:w-3 ${
@@ -122,23 +157,79 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
           )
         })}
       </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-4">
+
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
         {ASSET_ORDER.map((id, i) => {
           const def = ASSET_DEFINITIONS[id]
           const pct = currentPcts[i]
+          const key = ASSET_KEYS[i]
           return (
-            <div key={id} className="flex items-center gap-1.5">
-              <div
-                className={`h-2 w-2 shrink-0 rounded-full ${id === "cash" ? "border border-[#D5DAE3]" : ""}`}
-                style={{ backgroundColor: def.color }}
-              />
-              <span className="text-[11px] text-[#5A6272]">
-                {def.name}
-                {pct < 10 ? ` ${pct}%` : ""}
-              </span>
+            <div
+              key={id}
+              className="flex items-center justify-between gap-2 rounded-lg border border-[#EEF0F4] bg-white px-2.5 py-1.5"
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className={cn(
+                    "h-2 w-2 shrink-0 rounded-full",
+                    id === "cash" && "border border-[#D5DAE3]"
+                  )}
+                  style={{ backgroundColor: def.color }}
+                />
+                <span className="truncate text-[11px] font-medium text-[#5A6272]">{def.name}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  max="100"
+                  step="1"
+                  aria-label={`${def.name}目标占比`}
+                  value={pct}
+                  onChange={(e) => {
+                    const patch: Record<string, number> = {}
+                    patch[key] = clampPct(Number(e.target.value))
+                    onChange(patch as Partial<Settings>)
+                  }}
+                  className={cn(INPUT_COMPACT_CLASS, "h-7 w-12 px-1 text-center font-mono text-xs")}
+                />
+                <span className="text-[11px] text-[#767E8F]">%</span>
+              </div>
             </div>
           )
         })}
+      </div>
+
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span
+          className={cn(
+            "font-mono font-medium",
+            totalPct === 100 ? "text-emerald-700" : "text-amber-700"
+          )}
+        >
+          合计 {totalPct}%{totalPct !== 100 ? "（建议为 100%）" : ""}
+        </span>
+        <div className="flex items-center gap-2">
+          {totalPct === 0 && (
+            <button
+              type="button"
+              onClick={handleResetDefault}
+              className="rounded-lg border border-[#DCE0E8] bg-white px-2.5 py-1 text-[11px] font-medium text-[#4B5262] transition-colors hover:border-[#BFC6D2] hover:text-[#14161A]"
+            >
+              恢复默认
+            </button>
+          )}
+          {totalPct > 0 && totalPct !== 100 && (
+            <button
+              type="button"
+              onClick={handleNormalize}
+              className="rounded-lg border border-amber-300/80 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-100"
+            >
+              归一化为 100%
+            </button>
+          )}
+        </div>
       </div>
     </div>
   )

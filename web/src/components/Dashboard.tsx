@@ -13,8 +13,10 @@ import {
 import {
   AssetId,
   ASSET_DEFINITIONS,
+  ASSET_ORDER,
   AvailableFund,
   ColorScheme,
+  CORE_DEFAULT_ASSETS,
   type Holding,
   Portfolio,
   type PortfolioTagTarget,
@@ -29,7 +31,7 @@ import { CARD_CLASS } from "./ui/styles"
 type OperationType = "transfer_in" | "transfer_out" | "transfer" | "convert"
 
 interface DashboardProps {
-  assets: Record<AssetId, string>
+  assets: Partial<Record<AssetId, string>>
   total: string
   totalAssets: string
   principal: string
@@ -101,18 +103,20 @@ export default function Dashboard({
     [holdings, tags, tagTargets, displayCurrency, exchangeRates, driftThreshold]
   )
 
-  const chartData = Object.keys(assets)
-    .map((key) => {
-      const id = key as AssetId
-      const value = toDecimal(assets[id]).toNumber()
-      return {
-        id,
-        name: ASSET_DEFINITIONS[id].name,
-        value,
-        color: ASSET_DEFINITIONS[id].color,
-      }
-    })
-    .filter((item) => toDecimal(item.value).gt(0))
+  const chartData = ASSET_ORDER.map((id) => {
+    const value = toDecimal(assets[id] || "0").toNumber()
+    return {
+      id,
+      name: ASSET_DEFINITIONS[id].name,
+      value,
+      color: ASSET_DEFINITIONS[id].color,
+    }
+  }).filter((item) => toDecimal(item.value).gt(0))
+
+  const visibleAssets = ASSET_ORDER.filter(
+    (id) =>
+      CORE_DEFAULT_ASSETS.has(id) || toDecimal(assets[id] || "0").gt(0) || activeAssetFilter === id
+  )
 
   const totalD = toDecimal(total)
   const principalD = toDecimal(principal)
@@ -323,8 +327,7 @@ export default function Dashboard({
           </div>
 
           <div className="mt-6 grid grid-cols-2 gap-2.5">
-            {Object.keys(ASSET_DEFINITIONS).map((key) => {
-              const id = key as AssetId
+            {visibleAssets.map((id) => {
               const value = assets[id] || "0"
               const percentage = toDecimal(totalAssets).gt(0)
                 ? toDecimal(value).div(totalAssets).toNumber()

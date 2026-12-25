@@ -185,4 +185,43 @@ describe("rebalance engine", () => {
     expect(text).toContain("510300")
     expect(text).toContain("2.5")
   })
+
+  it("supports extended asset classes (crypto and real_estate) in rebalancing", () => {
+    const plan = computeRebalancePlan({
+      assets: {
+        stocks: "5000",
+        bonds: "2000",
+        cash: "1000",
+        commodities: "0",
+        crypto: "2000",
+        real_estate: "0",
+        other: "0",
+      },
+      total: "10000",
+      driftThreshold: 5,
+      targetPcts: {
+        stocks: 50,
+        bonds: 20,
+        cash: 10,
+        commodities: 0,
+        crypto: 10,
+        real_estate: 10,
+        other: 0,
+      },
+      mode: "standard",
+      displayCurrency: "CNY",
+    })
+
+    const byId = Object.fromEntries(plan.items.map((item) => [item.id, item]))
+    expect(byId.crypto.action).toBe("sell")
+    expect(Number(byId.crypto.suggestedDelta)).toBeCloseTo(-1000, 4)
+    expect(byId.real_estate.action).toBe("buy")
+    expect(Number(byId.real_estate.suggestedDelta)).toBeCloseTo(1000, 4)
+    expect(byId.other.action).toBe("keep")
+
+    const text = formatRebalancePlanText(plan, "CNY")
+    expect(text).toContain("加密货币")
+    expect(text).toContain("房地产/REITs")
+    expect(text).not.toContain("其他")
+  })
 })

@@ -66,7 +66,7 @@ export default function InvestSection({ draft, onChange }: InvestSectionProps) {
       <div className="rounded-xl border border-[#EEF0F4] bg-[#FAFBFD]/60 p-4">
         <label className="block text-sm font-semibold text-[#14161A]">目标配比</label>
         <p className="mt-1 mb-3.5 text-xs text-[#767E8F]">
-          拖动分隔线调整各资产类别目标占比，用于再平衡建议和偏离提醒。
+          拖动分隔线或直接输入各资产类别目标占比，用于再平衡建议和偏离提醒。
         </p>
         <TargetAllocationBar draft={draft} onChange={onChange} />
       </div>

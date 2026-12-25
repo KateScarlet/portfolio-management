@@ -433,3 +433,22 @@ func TestSyncPartialSnapshotOnCategoryFailure(t *testing.T) {
 		t.Fatalf("expected PartialSnapshot=true with warning, got %+v", payload)
 	}
 }
+
+func TestClassifyFundAssetID(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"易方达货币A", models.AssetCash},
+		{"华安黄金ETF联接A", models.AssetCommodities},
+		{"易方达纯债债券A", models.AssetBonds},
+		{"华夏越秀高速REIT", models.AssetRealEstate},
+		{"中金普洛斯不动产基金", models.AssetRealEstate},
+		{"沪深300ETF联接A", models.AssetStocks},
+	}
+	for _, tc := range cases {
+		if got := classifyFundAssetID(tc.name); got != tc.want {
+			t.Errorf("classifyFundAssetID(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

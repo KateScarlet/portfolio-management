@@ -41,6 +41,10 @@ export function parseSettings(s: Record<string, string>): Settings {
         : s.targetGold != null
           ? Number(s.targetGold)
           : DEFAULT_SETTINGS.targetCommodities,
+    targetCrypto: s.targetCrypto != null ? Number(s.targetCrypto) : DEFAULT_SETTINGS.targetCrypto,
+    targetRealEstate:
+      s.targetRealEstate != null ? Number(s.targetRealEstate) : DEFAULT_SETTINGS.targetRealEstate,
+    targetOther: s.targetOther != null ? Number(s.targetOther) : DEFAULT_SETTINGS.targetOther,
     telegramBotToken: s.telegramBotToken || DEFAULT_SETTINGS.telegramBotToken,
     telegramChatID: s.telegramChatID || DEFAULT_SETTINGS.telegramChatID,
     telegramEnabled: s.telegramEnabled === "true",
@@ -82,6 +86,9 @@ export function serializeSettings(settings: Settings): Record<string, string> {
     targetBonds: String(settings.targetBonds),
     targetCash: String(settings.targetCash),
     targetCommodities: String(settings.targetCommodities),
+    targetCrypto: String(settings.targetCrypto),
+    targetRealEstate: String(settings.targetRealEstate),
+    targetOther: String(settings.targetOther),
     telegramBotToken: settings.telegramBotToken,
     telegramChatID: settings.telegramChatID,
     telegramEnabled: String(settings.telegramEnabled),

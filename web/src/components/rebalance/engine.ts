@@ -1,5 +1,12 @@
 import Decimal from "decimal.js"
-import { AssetId, AssetInfo, ASSET_DEFINITIONS, MergedHolding } from "../../types"
+import {
+  AssetId,
+  AssetInfo,
+  ASSET_DEFINITIONS,
+  ASSET_ORDER,
+  CORE_DEFAULT_ASSETS,
+  MergedHolding,
+} from "../../types"
 import { formatCurrencyByCode, formatShares, toDecimal } from "../../utils"
 
 export type RebalanceMode = "standard" | "buy-only" | "sell-only"
@@ -54,10 +61,10 @@ export interface RebalancePlan {
 }
 
 export interface ComputeRebalanceInput {
-  assets: Record<AssetId, string>
+  assets: Partial<Record<AssetId, string>>
   total: string
   driftThreshold: number
-  targetPcts: Record<AssetId, number>
+  targetPcts: Partial<Record<AssetId, number>>
   mode: RebalanceMode
   cashAmount?: string
   holdings?: MergedHolding[]
@@ -66,8 +73,16 @@ export interface ComputeRebalanceInput {
   exchangeRates?: Record<string, string>
 }
 
-const ASSET_IDS = Object.keys(ASSET_DEFINITIONS) as AssetId[]
+const ASSET_IDS = ASSET_ORDER
 const DUST_THRESHOLD = new Decimal("0.01")
+
+function makeAssetMap<T>(factory: (id: AssetId) => T): Record<AssetId, T> {
+  const result = {} as Record<AssetId, T>
+  for (const id of ASSET_IDS) {
+    result[id] = factory(id)
+  }
+  return result
+}
 
 function safeNonNegativeDecimal(value?: string): Decimal {
   if (!value || !value.trim()) return new Decimal(0)
@@ -211,12 +226,7 @@ export function computeRebalancePlan(input: ComputeRebalanceInput): RebalancePla
     exchangeRates = {},
   } = input
 
-  const values: Record<AssetId, Decimal> = {
-    stocks: safeNonNegativeDecimal(assets.stocks),
-    bonds: safeNonNegativeDecimal(assets.bonds),
-    cash: safeNonNegativeDecimal(assets.cash),
-    commodities: safeNonNegativeDecimal(assets.commodities),
-  }
+  const values = makeAssetMap((id) => safeNonNegativeDecimal(assets[id]))
   const investedTotal = ASSET_IDS.reduce((sum, id) => sum.plus(values[id]), new Decimal(0))
   const totalD = safeNonNegativeDecimal(total)
   const unallocatedCash =
@@ -227,12 +237,7 @@ export function computeRebalancePlan(input: ComputeRebalanceInput): RebalancePla
   const targetSum = ASSET_IDS.reduce((sum, id) => sum + (targetPcts[id] || 0), 0)
   const hasTargetMismatch = Math.abs(targetSum - 100) > 0.01
 
-  const weights: Record<AssetId, Decimal> = {
-    stocks: new Decimal(0),
-    bonds: new Decimal(0),
-    cash: new Decimal(0),
-    commodities: new Decimal(0),
-  }
+  const weights = makeAssetMap(() => new Decimal(0))
   if (targetSum > 0) {
     for (const id of ASSET_IDS) {
       weights[id] = new Decimal(Math.max(0, targetPcts[id] || 0)).div(targetSum)
@@ -254,30 +259,10 @@ export function computeRebalancePlan(input: ComputeRebalanceInput): RebalancePla
   const fullRebalanceCashNeeded = Decimal.max(0, maxImpliedTotal.minus(investedTotal))
 
   const parsedCash = safeNonNegativeDecimal(cashAmount)
-  const deltas: Record<AssetId, Decimal> = {
-    stocks: new Decimal(0),
-    bonds: new Decimal(0),
-    cash: new Decimal(0),
-    commodities: new Decimal(0),
-  }
-  const targetValues: Record<AssetId, Decimal> = {
-    stocks: new Decimal(0),
-    bonds: new Decimal(0),
-    cash: new Decimal(0),
-    commodities: new Decimal(0),
-  }
-  const actions: Record<AssetId, RebalanceAction> = {
-    stocks: "keep",
-    bonds: "keep",
-    cash: "keep",
-    commodities: "keep",
-  }
-  const balancedFlags: Record<AssetId, boolean> = {
-    stocks: true,
-    bonds: true,
-    cash: true,
-    commodities: true,
-  }
+  const deltas = makeAssetMap(() => new Decimal(0))
+  const targetValues = makeAssetMap(() => new Decimal(0))
+  const actions = makeAssetMap<RebalanceAction>(() => "keep")
+  const balancedFlags = makeAssetMap(() => true)
 
   let cashInputUsed = new Decimal(0)
   let projectedTotal = totalD
@@ -315,12 +300,7 @@ export function computeRebalancePlan(input: ComputeRebalanceInput): RebalancePla
     cashInputUsed = budget
     projectedTotal = investedTotal.plus(budget)
 
-    const buys: Record<AssetId, Decimal> = {
-      stocks: new Decimal(0),
-      bonds: new Decimal(0),
-      cash: new Decimal(0),
-      commodities: new Decimal(0),
-    }
+    const buys = makeAssetMap(() => new Decimal(0))
 
     if (budget.gt(0) && targetSum > 0) {
       let active = ASSET_IDS.filter((id) => weights[id].gt(0))
@@ -361,12 +341,7 @@ export function computeRebalancePlan(input: ComputeRebalanceInput): RebalancePla
     cashInputUsed = withdraw
     projectedTotal = Decimal.max(0, investedTotal.minus(withdraw))
 
-    const sells: Record<AssetId, Decimal> = {
-      stocks: new Decimal(0),
-      bonds: new Decimal(0),
-      cash: new Decimal(0),
-      commodities: new Decimal(0),
-    }
+    const sells = makeAssetMap(() => new Decimal(0))
 
     if (withdraw.gt(0)) {
       let rem = withdraw
@@ -521,7 +496,14 @@ export function formatRebalancePlanText(plan: RebalancePlan, displayCurrency: st
   }
   lines.push("")
 
-  const actionable = plan.items.filter((item) => item.action !== "keep")
+  const actionable = plan.items.filter(
+    (item) =>
+      item.action !== "keep" &&
+      (CORE_DEFAULT_ASSETS.has(item.id) ||
+        item.targetPct > 0 ||
+        !toDecimal(item.currentValue).isZero() ||
+        item.holdingSuggestions.length > 0)
+  )
   if (actionable.length === 0) {
     lines.push("当前无需调整。")
     return lines.join("\n")

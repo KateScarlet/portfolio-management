@@ -181,7 +181,7 @@ describe("SettingsPanel", () => {
 
   it.each([
     ["股票", 0, -25, "targetStocks", "targetBonds"],
-    ["长期债券", 0, 25, "targetBonds", "targetStocks"],
+    ["债券", 0, 25, "targetBonds", "targetStocks"],
     ["现金", 2, -25, "targetCash", "targetCommodities"],
     ["商品", 2, 25, "targetCommodities", "targetCash"],
   ] as const)(
@@ -213,23 +213,55 @@ describe("SettingsPanel", () => {
       fireEvent.pointerMove(window, { clientX: 50 + deltaX, pointerId: 1 })
       fireEvent.pointerUp(window, { pointerId: 1 })
 
-      expect(screen.getByText(`${assetName} 0%`)).toBeInTheDocument()
+      expect(screen.getByLabelText(`${assetName}目标占比`)).toHaveValue(0)
       fireEvent.click(screen.getByRole("button", { name: "保存" }))
 
       await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
       const saved = vi.mocked(onSave).mock.calls[0][0]
       expect(saved[zeroKey]).toBe(0)
       expect(saved[adjacentKey]).toBe(50)
-      expect(
-        saved.targetStocks + saved.targetBonds + saved.targetCash + saved.targetCommodities
-      ).toBe(100)
-      expect(
-        [saved.targetStocks, saved.targetBonds, saved.targetCash, saved.targetCommodities].every(
-          (value) => value >= 0 && value <= 100
-        )
-      ).toBe(true)
+      const allTargets = [
+        saved.targetStocks,
+        saved.targetBonds,
+        saved.targetCash,
+        saved.targetCommodities,
+        saved.targetCrypto,
+        saved.targetRealEstate,
+        saved.targetOther,
+      ]
+      expect(allTargets.reduce((sum, value) => sum + value, 0)).toBe(100)
+      expect(allTargets.every((value) => value >= 0 && value <= 100)).toBe(true)
     }
   )
+
+  it("allows editing new asset class targets and normalizing to 100%", async () => {
+    const { onSave } = renderPanel()
+    fireEvent.click(screen.getByTitle("设置"))
+
+    fireEvent.change(screen.getByLabelText("加密货币目标占比"), { target: { value: "20" } })
+    fireEvent.change(screen.getByLabelText("房地产/REITs目标占比"), { target: { value: "10" } })
+    fireEvent.change(screen.getByLabelText("其他目标占比"), { target: { value: "10" } })
+
+    expect(screen.getByText(/合计 140%/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "归一化为 100%" }))
+    expect(screen.getByText("合计 100%")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
+    const saved = vi.mocked(onSave).mock.calls[0][0]
+    expect(saved.targetCrypto).toBeGreaterThan(0)
+    expect(saved.targetRealEstate).toBeGreaterThan(0)
+    expect(saved.targetOther).toBeGreaterThan(0)
+    expect(
+      saved.targetStocks +
+        saved.targetBonds +
+        saved.targetCash +
+        saved.targetCommodities +
+        saved.targetCrypto +
+        saved.targetRealEstate +
+        saved.targetOther
+    ).toBe(100)
+  })
 
   it("allows recovering from 100% allocation by dragging back", async () => {
     const { baseElement, onSave } = renderPanel({

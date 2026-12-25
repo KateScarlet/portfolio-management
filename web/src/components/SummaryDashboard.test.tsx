@@ -314,4 +314,29 @@ describe("SummaryDashboard", () => {
     ])
     await waitFor(() => expect(api.fetchSummaryAnalytics).toHaveBeenCalledOnce())
   })
+
+  it("displays optional new asset classes in allocation cards only when non-zero", async () => {
+    const extendedSummary: PortfolioSummary = {
+      ...summary,
+      assets: {
+        ...summary.assets,
+        crypto: "10000",
+        real_estate: "5000",
+      },
+    }
+
+    render(
+      <SummaryDashboard
+        summary={extendedSummary}
+        colorScheme="green-up"
+        displayCurrency="CNY"
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText("加密货币")).toBeInTheDocument()
+    expect(screen.getByText("房地产/REITs")).toBeInTheDocument()
+    expect(screen.queryByText("其他")).not.toBeInTheDocument()
+    await waitFor(() => expect(api.fetchSummaryAnalytics).toHaveBeenCalledOnce())
+  })
 })

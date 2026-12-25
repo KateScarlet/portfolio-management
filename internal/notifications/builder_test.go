@@ -50,8 +50,12 @@ func setupNotificationTestDB(t *testing.T) *gorm.DB {
 func TestParseTargetPcts_DefaultsAndNormalization(t *testing.T) {
 	defaults := ParseTargetPcts(nil)
 	for _, id := range AssetOrder {
-		if !defaults[id].Equal(decimal.NewFromInt(25)) {
-			t.Fatalf("expected default 25 for %s, got %s", id, defaults[id])
+		want := decimal.Zero
+		if models.IsCoreDefaultAsset(id) {
+			want = decimal.NewFromInt(25)
+		}
+		if !defaults[id].Equal(want) {
+			t.Fatalf("expected default %s for %s, got %s", want, id, defaults[id])
 		}
 	}
 
@@ -63,6 +67,22 @@ func TestParseTargetPcts_DefaultsAndNormalization(t *testing.T) {
 	})
 	if !normalized["stocks"].Equal(decimal.NewFromInt(50)) || !normalized["bonds"].Equal(decimal.NewFromInt(50)) {
 		t.Fatalf("expected 50/50 normalized target, got %+v", normalized)
+	}
+
+	extended := ParseTargetPcts(map[string]string{
+		"targetStocks":     "40",
+		"targetBonds":      "20",
+		"targetCash":       "10",
+		"targetGold":       "10",
+		"targetCrypto":     "10",
+		"targetRealEstate": "5",
+		"targetOther":      "5",
+	})
+	if !extended["commodities"].Equal(decimal.NewFromInt(10)) ||
+		!extended["crypto"].Equal(decimal.NewFromInt(10)) ||
+		!extended["real_estate"].Equal(decimal.NewFromInt(5)) ||
+		!extended["other"].Equal(decimal.NewFromInt(5)) {
+		t.Fatalf("unexpected extended target percentages: %+v", extended)
 	}
 }
 
@@ -96,10 +116,29 @@ func TestBuildDriftSnapshot_WithFXAndFunds(t *testing.T) {
 		t.Fatalf("expected total 1000, got %s", snap.Total)
 	}
 	if len(snap.Items) != 4 {
-		t.Fatalf("expected 4 asset items, got %d", len(snap.Items))
+		t.Fatalf("expected 4 asset items when optional classes are zero/untargeted, got %d", len(snap.Items))
 	}
 	if snap.Items[0].Alert.AssetName != "股票" || snap.Items[0].Alert.Pct != "70.0" || snap.Items[0].Alert.Diff != "45.0" {
 		t.Fatalf("unexpected stocks drift item: %+v", snap.Items[0])
+	}
+
+	// Adding a crypto holding should include crypto in drift snapshot.
+	if err := db.Create(&models.Holding{
+		ID: uuid.New(), UserID: userID, PortfolioID: pid,
+		AssetId: models.AssetCrypto, Symbol: "BTC.CC", Name: "Bitcoin", Currency: "USD",
+		Value: decimal.NewFromInt(100),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	snap2, err := BuildDriftSnapshot(db, router, userID, pid, map[string]string{"displayCurrency": "CNY", "targetCrypto": "10"}, true)
+	if err != nil {
+		t.Fatalf("BuildDriftSnapshot with crypto failed: %v", err)
+	}
+	if len(snap2.Items) != 5 {
+		t.Fatalf("expected 5 asset items when crypto is held/targeted, got %d", len(snap2.Items))
+	}
+	if snap2.Items[4].Alert.AssetName != "加密货币" {
+		t.Fatalf("expected 加密货币 item, got %+v", snap2.Items[4])
 	}
 }
 

@@ -58,6 +58,9 @@ const ASSET_SORT_ORDER: Record<AssetId, number> = {
   bonds: 1,
   cash: 2,
   commodities: 3,
+  crypto: 4,
+  real_estate: 5,
+  other: 6,
 }
 
 export function computeHoldingMetrics(
@@ -139,6 +142,9 @@ export function extractHoldingsFilterOptions(
     bonds: 0,
     cash: 0,
     commodities: 0,
+    crypto: 0,
+    real_estate: 0,
+    other: 0,
   }
   const tagCounts: Record<string, number> = {}
   let untaggedCount = 0

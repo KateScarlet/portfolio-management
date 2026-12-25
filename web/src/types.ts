@@ -1,7 +1,51 @@
 import type { LucideIcon } from "lucide-react"
-import { CandlestickChart, ScrollText, Banknote, Cuboid } from "lucide-react"
+import {
+  CandlestickChart,
+  ScrollText,
+  Banknote,
+  Cuboid,
+  Bitcoin,
+  Building2,
+  Layers,
+} from "lucide-react"
 
-export type AssetId = "stocks" | "bonds" | "cash" | "commodities"
+export type AssetId =
+  | "stocks"
+  | "bonds"
+  | "cash"
+  | "commodities"
+  | "crypto"
+  | "real_estate"
+  | "other"
+
+export const ASSET_ORDER: AssetId[] = [
+  "stocks",
+  "bonds",
+  "cash",
+  "commodities",
+  "crypto",
+  "real_estate",
+  "other",
+]
+
+export const CORE_DEFAULT_ASSETS: ReadonlySet<AssetId> = new Set([
+  "stocks",
+  "bonds",
+  "cash",
+  "commodities",
+])
+
+export function createZeroAssetRecord(): Record<AssetId, string> {
+  return {
+    stocks: "0",
+    bonds: "0",
+    cash: "0",
+    commodities: "0",
+    crypto: "0",
+    real_estate: "0",
+    other: "0",
+  }
+}
 
 export interface AvailableFund {
   currency: string
@@ -125,14 +169,14 @@ export interface PortfolioSummaryItem {
   name: string
   total: string
   principal: string
-  assets: Record<AssetId, string>
+  assets: Partial<Record<AssetId, string>>
 }
 
 export interface PortfolioSummary {
   total: string
   principal: string
   holdingsTotal?: string
-  assets: Record<AssetId, string>
+  assets: Partial<Record<AssetId, string>>
   portfolios: PortfolioSummaryItem[]
   tags?: TagSummaryItem[]
   untagged?: TagUntaggedSummary
@@ -200,7 +244,7 @@ export type SnapshotSource = "manual" | "auto"
 export interface PortfolioRecord {
   id: string
   timestamp: string | number
-  assets: Record<AssetId, string>
+  assets: Partial<Record<AssetId, string>>
   holdings: HoldingSnapshot[]
   total: string
   principal: string
@@ -236,6 +280,9 @@ export interface Settings {
   targetBonds: number
   targetCash: number
   targetCommodities: number
+  targetCrypto: number
+  targetRealEstate: number
+  targetOther: number
   // Telegram
   telegramBotToken: string
   telegramChatID: string
@@ -256,6 +303,16 @@ export interface Settings {
   barkSummaryInterval: string // "daily" | "weekly" | "off"
 }
 
+export const ASSET_TARGET_KEYS: Record<AssetId, keyof Settings> = {
+  stocks: "targetStocks",
+  bonds: "targetBonds",
+  cash: "targetCash",
+  commodities: "targetCommodities",
+  crypto: "targetCrypto",
+  real_estate: "targetRealEstate",
+  other: "targetOther",
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   driftThreshold: 5,
   syncInterval: 30,
@@ -271,6 +328,9 @@ export const DEFAULT_SETTINGS: Settings = {
   targetBonds: 25,
   targetCash: 25,
   targetCommodities: 25,
+  targetCrypto: 0,
+  targetRealEstate: 0,
+  targetOther: 0,
   telegramBotToken: "",
   telegramChatID: "",
   telegramEnabled: false,
@@ -370,7 +430,7 @@ export const ASSET_DEFINITIONS: Record<AssetId, AssetInfo> = {
   },
   bonds: {
     id: "bonds",
-    name: "长期债券",
+    name: "债券",
     description: "提供通货紧缩保护（如TLT）",
     color: "#868E96", // gray
     targetPct: 25,
@@ -391,6 +451,30 @@ export const ASSET_DEFINITIONS: Record<AssetId, AssetInfo> = {
     color: "#D4AF37",
     targetPct: 25,
     icon: Cuboid,
+  },
+  crypto: {
+    id: "crypto",
+    name: "加密货币",
+    description: "高波动数字资产（如 BTC, ETH 等）",
+    color: "#F97316",
+    targetPct: 0,
+    icon: Bitcoin,
+  },
+  real_estate: {
+    id: "real_estate",
+    name: "房地产/REITs",
+    description: "公募/海外 REITs 与不动产估值",
+    color: "#0F766E",
+    targetPct: 0,
+    icon: Building2,
+  },
+  other: {
+    id: "other",
+    name: "其他",
+    description: "另类资产、衍生品、私募或保单现金价值等",
+    color: "#6366F1",
+    targetPct: 0,
+    icon: Layers,
   },
 }
 
@@ -511,7 +595,7 @@ export interface AnalyticsSeriesPoint {
   benchmarkNav?: number
   benchmarkTwr?: number
   benchmarkDrawdown?: number
-  assets?: Record<AssetId, string>
+  assets?: Partial<Record<AssetId, string>>
   isLive: boolean
 }
 

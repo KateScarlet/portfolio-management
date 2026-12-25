@@ -12,6 +12,7 @@ import { applyPriceUpdatesToHoldings } from "./lib/sseHoldings"
 import { computePortfolioTagBreakdown } from "./lib/tagAnalytics"
 import {
   DEFAULT_SETTINGS,
+  createZeroAssetRecord,
   type Account,
   type AssetId,
   type AvailableFund,
@@ -209,14 +210,10 @@ export default function App() {
   )
 
   const assets = useMemo(() => {
-    const result: Record<AssetId, string> = {
-      stocks: "0",
-      bonds: "0",
-      cash: "0",
-      commodities: "0",
-    }
+    const result = createZeroAssetRecord()
     holdings.forEach((h) => {
       if (h.currency !== settings.displayCurrency && !exchangeRates[h.currency]) return
+      if (!(h.assetId in result)) return
       const rate = h.currency === settings.displayCurrency ? "1" : exchangeRates[h.currency]
       const convertedValue = toDecimal(h.value).times(rate)
       result[h.assetId] = toDecimal(result[h.assetId]).plus(convertedValue).toString()
@@ -732,6 +729,9 @@ export default function App() {
               bonds: settings.targetBonds,
               cash: settings.targetCash,
               commodities: settings.targetCommodities,
+              crypto: settings.targetCrypto,
+              real_estate: settings.targetRealEstate,
+              other: settings.targetOther,
             }}
             displayCurrency={settings.displayCurrency}
             holdings={holdings}

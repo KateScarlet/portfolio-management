@@ -429,6 +429,11 @@ func TestExportPortfolioCSV_AllKindsAndFormulaProtection(t *testing.T) {
 		if kind == CSVKindDividends && rows[1][11] != "'@分红备注" {
 			t.Errorf("expected formula neutralization prefix on dividend note, got %q", rows[1][11])
 		}
+		if kind == CSVKindRecords {
+			if len(rows[0]) != 12 || rows[0][9] != "加密货币" || rows[0][10] != "房地产/REITs" || rows[0][11] != "其他" {
+				t.Errorf("unexpected records CSV header: %v", rows[0])
+			}
+		}
 	}
 
 	if _, _, err := ExportPortfolioCSV(ctx, gormDB, userID, pfID, "unknown"); err == nil {
@@ -446,6 +451,9 @@ func TestImportHoldingsCSV_DryRunMergeAutoCreateAndAtomicRollback(t *testing.T) 
 		"资产大类,代码,名称,市场,账户,币种,份额,现价,成本单价,市值,净投入,手续费,建仓日期",
 		"股票,510300.SH,沪深300ETF,CN,默认账户,CNY,500,4.5,4.2,,2100,5,2026-06-01",
 		"bonds,TLT.US,长期美债,US,盈透证券,USD,10,90,85,,,2,2026-06-02",
+		"加密货币,BTC.CC,Bitcoin,CRYPTO,默认账户,USD,0.1,90000,80000,,,0,2026-06-03",
+		"real_estate,,自住房产,,默认账户,CNY,0,0,0,1000000,800000,0,2026-06-04",
+		"其他,,私募基金,,默认账户,CNY,0,0,0,50000,50000,0,2026-06-05",
 	}, "\n")
 
 	// Dry-run with autoCreateAccounts=false should flag row 3 as error.
@@ -472,13 +480,30 @@ func TestImportHoldingsCSV_DryRunMergeAutoCreateAndAtomicRollback(t *testing.T) 
 		t.Fatalf("expected atomic rollback leaving 1 holding, got %d", countAfterFail)
 	}
 
-	// Commit with autoCreateAccounts=true should merge 510300.SH and create TLT.US + 盈透证券 account.
+	// Commit with autoCreateAccounts=true should merge 510300.SH and create TLT.US + crypto/real_estate/other + 盈透证券 account.
 	commitRes, err := ImportHoldingsCSV(ctx, gormDB, userID, pfID, csvContent, false, true)
 	if err != nil {
 		t.Fatalf("commit import failed: %v", err)
 	}
-	if commitRes.CreateCount != 1 || commitRes.MergeCount != 1 || len(commitRes.NewAccounts) != 1 || commitRes.NewAccounts[0] != "盈透证券" {
+	if commitRes.CreateCount != 4 || commitRes.MergeCount != 1 || len(commitRes.NewAccounts) != 1 || commitRes.NewAccounts[0] != "盈透证券" {
 		t.Fatalf("unexpected commit result: %+v", commitRes)
+	}
+	for _, want := range []struct {
+		query   string
+		arg     string
+		assetID string
+	}{
+		{"portfolio_id = ? AND symbol = ?", "BTC.CC", models.AssetCrypto},
+		{"portfolio_id = ? AND name = ?", "自住房产", models.AssetRealEstate},
+		{"portfolio_id = ? AND name = ?", "私募基金", models.AssetOther},
+	} {
+		var h models.Holding
+		if err := gormDB.Where(want.query, pfID, want.arg).First(&h).Error; err != nil {
+			t.Fatalf("expected imported holding %q: %v", want.arg, err)
+		}
+		if h.AssetId != want.assetID {
+			t.Errorf("holding %q asset_id = %q, want %q", want.arg, h.AssetId, want.assetID)
+		}
 	}
 
 	// Verify 510300.SH recalculated with 1500 shares and available funds untouched (5000 CNY).

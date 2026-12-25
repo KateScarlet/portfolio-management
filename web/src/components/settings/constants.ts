@@ -8,7 +8,7 @@ import {
   Database,
   FileSpreadsheet,
 } from "lucide-react"
-import { AssetId, Settings, SnapshotFrequency } from "../../types"
+import { ASSET_ORDER, ASSET_TARGET_KEYS, Settings, SnapshotFrequency } from "../../types"
 
 export const DRIFT_PRESETS = [3, 5, 7, 10, 15, 20]
 
@@ -99,8 +99,6 @@ export interface NotifyTestResult {
   message: string
 }
 
-export const ASSET_ORDER: AssetId[] = ["stocks", "bonds", "cash", "commodities"]
-export const ASSET_KEYS = ASSET_ORDER.map(
-  (id) => `target${id.charAt(0).toUpperCase() + id.slice(1)}` as keyof Settings
-)
+export { ASSET_ORDER }
+export const ASSET_KEYS = ASSET_ORDER.map((id) => ASSET_TARGET_KEYS[id]) as (keyof Settings)[]
 export const MIN_SEG = 0

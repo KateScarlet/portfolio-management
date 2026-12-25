@@ -132,4 +132,47 @@ describe("HistoryPanel responsive layouts", () => {
     )
     expect(screen.getAllByText("自动")).toHaveLength(1)
   })
+
+  it("shows new asset class columns dynamically when present in snapshot history", () => {
+    const extendedHistory: PortfolioRecord[] = [
+      {
+        ...SAMPLE_HISTORY[0],
+        assets: {
+          ...SAMPLE_HISTORY[0].assets,
+          crypto: "2000",
+          real_estate: "3000",
+        },
+      },
+    ]
+
+    mockMatchMedia(true)
+    const { rerender } = render(
+      <ToastContext.Provider value={{ showToast }}>
+        <HistoryPanel
+          history={extendedHistory}
+          onDeleteRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+        />
+      </ToastContext.Provider>
+    )
+    expect(screen.getByRole("columnheader", { name: "加密货币" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "房地产/REITs" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "其他" })).not.toBeInTheDocument()
+
+    mockMatchMedia(false)
+    rerender(
+      <ToastContext.Provider value={{ showToast }}>
+        <HistoryPanel
+          history={extendedHistory}
+          onDeleteRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+        />
+      </ToastContext.Provider>
+    )
+    expect(screen.getByText("加密货币")).toBeInTheDocument()
+    expect(screen.getByText("房地产/REITs")).toBeInTheDocument()
+    expect(screen.queryByText("其他")).not.toBeInTheDocument()
+  })
 })

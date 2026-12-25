@@ -184,4 +184,47 @@ describe("RebalancePanel", () => {
     expect(writeText.mock.calls[0][0]).toContain("提现减仓")
     expect(writeText.mock.calls[0][0]).toContain("510300")
   })
+
+  it("shows new asset classes only when held or targeted", () => {
+    const { rerender } = render(
+      <RebalancePanel
+        assets={{ stocks: "2500", bonds: "2500", cash: "2500", commodities: "2500" }}
+        total="10000"
+        driftThreshold={5}
+        colorScheme="green-up"
+        targetPcts={defaultTargetPcts}
+        displayCurrency="CNY"
+      />
+    )
+    expect(screen.queryByText("加密货币")).not.toBeInTheDocument()
+    expect(screen.queryByText("房地产/REITs")).not.toBeInTheDocument()
+    expect(screen.queryByText("其他")).not.toBeInTheDocument()
+
+    rerender(
+      <RebalancePanel
+        assets={{
+          stocks: "4000",
+          bonds: "2000",
+          cash: "2000",
+          commodities: "0",
+          crypto: "2000",
+        }}
+        total="10000"
+        driftThreshold={5}
+        colorScheme="green-up"
+        targetPcts={{
+          stocks: 40,
+          bonds: 20,
+          cash: 20,
+          commodities: 0,
+          crypto: 10,
+          real_estate: 10,
+        }}
+        displayCurrency="CNY"
+      />
+    )
+    expect(screen.getByText("加密货币")).toBeInTheDocument()
+    expect(screen.getByText("房地产/REITs")).toBeInTheDocument()
+    expect(screen.queryByText("其他")).not.toBeInTheDocument()
+  })
 })

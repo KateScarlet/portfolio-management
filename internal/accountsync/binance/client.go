@@ -1099,7 +1099,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		if price.IsPositive() && total.Mul(price).LessThan(dustThreshold) {
 			continue
 		}
-		assetID := models.AssetStocks
+		assetID := models.AssetCrypto
 		if stablecoins[asset] {
 			assetID = models.AssetCash
 		}

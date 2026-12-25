@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, RotateCcw, Search, X } from "lucide-react"
-import { ASSET_DEFINITIONS, AssetId, type Tag } from "../../types"
+import { ASSET_DEFINITIONS, ASSET_ORDER, AssetId, type Tag } from "../../types"
 import { groupLabel, sortTags } from "../../lib/tagAnalytics"
 import { cn, formatCurrencyByCode } from "../../utils"
 import { INPUT_COMPACT_CLASS } from "../ui/styles"
@@ -21,8 +21,6 @@ interface HoldingsToolbarProps {
   displayCurrency?: string
   filteredSummary?: { totalDisplay: string; allRatesAvailable: boolean }
 }
-
-const ASSET_ORDER: AssetId[] = ["stocks", "bonds", "cash", "commodities"]
 
 const SORT_OPTIONS: { value: HoldingsSortField; label: string }[] = [
   { value: "default", label: "默认排序" },

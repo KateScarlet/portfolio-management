@@ -368,7 +368,12 @@ func ExportPortfolioCSV(ctx context.Context, db *gorm.DB, userID, portfolioID uu
 		if err != nil {
 			return "", nil, err
 		}
-		if err := w.Write([]string{"时间", "来源", "币种", "总资产", "投入本金", "股票", "长期债券", "现金", "商品"}); err != nil {
+		header := make([]string, 0, 5+len(models.AssetOrder))
+		header = append(header, "时间", "来源", "币种", "总资产", "投入本金")
+		for _, id := range models.AssetOrder {
+			header = append(header, models.AssetLabel(id))
+		}
+		if err := w.Write(header); err != nil {
 			return "", nil, err
 		}
 		getAsset := func(m models.AssetMapColumn, key string) string {
@@ -390,17 +395,18 @@ func ExportPortfolioCSV(ctx context.Context, db *gorm.DB, userID, portfolioID uu
 			if currency == "" {
 				currency = "CNY"
 			}
-			if err := w.Write([]string{
+			row := make([]string, 0, 5+len(models.AssetOrder))
+			row = append(row,
 				formatDateTime(r.Timestamp),
 				sanitizeCSVCell(source),
 				sanitizeCSVCell(currency),
 				r.Total.String(),
 				r.Principal.String(),
-				getAsset(r.Assets, models.AssetStocks),
-				getAsset(r.Assets, models.AssetBonds),
-				getAsset(r.Assets, models.AssetCash),
-				getAsset(r.Assets, models.AssetCommodities),
-			}); err != nil {
+			)
+			for _, id := range models.AssetOrder {
+				row = append(row, getAsset(r.Assets, id))
+			}
+			if err := w.Write(row); err != nil {
 				return "", nil, err
 			}
 		}

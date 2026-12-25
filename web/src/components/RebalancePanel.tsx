@@ -9,7 +9,7 @@ import {
   Copy,
   Sparkles,
 } from "lucide-react"
-import { AssetId, ColorScheme, MergedHolding } from "../types"
+import { AssetId, ColorScheme, CORE_DEFAULT_ASSETS, MergedHolding } from "../types"
 import AssetIcon from "./AssetIcon"
 import { ToastContext } from "./toast-context"
 import { cn, formatCurrencyByCode, formatShares, getProfitColor, toDecimal } from "../utils"
@@ -26,11 +26,11 @@ import {
 } from "./ui/styles"
 
 interface RebalancePanelProps {
-  assets: Record<AssetId, string>
+  assets: Partial<Record<AssetId, string>>
   total: string
   driftThreshold: number
   colorScheme: ColorScheme
-  targetPcts: Record<AssetId, number>
+  targetPcts: Partial<Record<AssetId, number>>
   displayCurrency: string
   holdings?: MergedHolding[]
   availableFundsTotal?: string
@@ -356,199 +356,208 @@ export default function RebalancePanel({
           </div>
         )}
 
-        {plan.items.map((item) => {
-          const currentWidth = Math.min(item.currentPct * 100, 100)
-          const projectedWidth = Math.min(item.projectedPct * 100, 100)
-          const targetWidth = Math.min(item.targetPct, 100)
-          const isOver = item.driftPct > 0
-          const hasHoldingsInCategory = Boolean(holdings?.some((h) => h.assetId === item.id))
-          const canExpand = item.holdingSuggestions.length > 0 || hasHoldingsInCategory
-          const isExpanded = expandedAsset === item.id
-          const absDelta = toDecimal(item.suggestedDelta).abs()
-          const showProjected =
-            item.action !== "keep" &&
-            Math.abs(item.projectedPct * 100 - item.currentPct * 100) >= 0.05
+        {plan.items
+          .filter(
+            (item) =>
+              CORE_DEFAULT_ASSETS.has(item.id) ||
+              item.targetPct > 0 ||
+              toDecimal(item.currentValue).gt(0) ||
+              item.action !== "keep" ||
+              Boolean(holdings?.some((h) => h.assetId === item.id))
+          )
+          .map((item) => {
+            const currentWidth = Math.min(item.currentPct * 100, 100)
+            const projectedWidth = Math.min(item.projectedPct * 100, 100)
+            const targetWidth = Math.min(item.targetPct, 100)
+            const isOver = item.driftPct > 0
+            const hasHoldingsInCategory = Boolean(holdings?.some((h) => h.assetId === item.id))
+            const canExpand = item.holdingSuggestions.length > 0 || hasHoldingsInCategory
+            const isExpanded = expandedAsset === item.id
+            const absDelta = toDecimal(item.suggestedDelta).abs()
+            const showProjected =
+              item.action !== "keep" &&
+              Math.abs(item.projectedPct * 100 - item.currentPct * 100) >= 0.05
 
-          return (
-            <div
-              key={item.id}
-              className={cn(
-                "rounded-xl border p-3.5 transition-colors sm:p-4",
-                item.action === "keep"
-                  ? "border-[#E6E9EF] bg-white hover:border-[#CFD5DF]"
-                  : item.action === "buy"
-                    ? "border-[#14161A]/15 bg-[#FAFBFD]"
-                    : "border-amber-200/80 bg-amber-50/35"
-              )}
-            >
+            return (
               <div
+                key={item.id}
                 className={cn(
-                  "mb-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3",
-                  canExpand && "cursor-pointer"
+                  "rounded-xl border p-3.5 transition-colors sm:p-4",
+                  item.action === "keep"
+                    ? "border-[#E6E9EF] bg-white hover:border-[#CFD5DF]"
+                    : item.action === "buy"
+                      ? "border-[#14161A]/15 bg-[#FAFBFD]"
+                      : "border-amber-200/80 bg-amber-50/35"
                 )}
-                onClick={
-                  canExpand ? () => setExpandedAsset(isExpanded ? null : item.id) : undefined
-                }
               >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  {canExpand &&
-                    (isExpanded ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#767E8F]" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#BFC6D2]" />
-                    ))}
-                  <AssetIcon assetId={item.id} />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[#14161A]">{item.def.name}</p>
-                    <p className="privacy-sensitive font-mono text-[11px] text-[#767E8F]">
-                      {formatCurrencyByCode(item.currentValue, displayCurrency)}
-                    </p>
+                <div
+                  className={cn(
+                    "mb-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3",
+                    canExpand && "cursor-pointer"
+                  )}
+                  onClick={
+                    canExpand ? () => setExpandedAsset(isExpanded ? null : item.id) : undefined
+                  }
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {canExpand &&
+                      (isExpanded ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#767E8F]" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#BFC6D2]" />
+                      ))}
+                    <AssetIcon assetId={item.id} />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-[#14161A]">{item.def.name}</p>
+                      <p className="privacy-sensitive font-mono text-[11px] text-[#767E8F]">
+                        {formatCurrencyByCode(item.currentValue, displayCurrency)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    {!item.isBalanced && (
+                      <span
+                        className={cn(
+                          "font-mono text-[11px] font-medium",
+                          isOver ? getProfitColor(false, colorScheme) : "text-[#14161A]"
+                        )}
+                      >
+                        {isOver ? "+" : ""}
+                        {item.driftPct.toFixed(1)}%
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium tracking-wide",
+                        item.action === "buy"
+                          ? "bg-[#14161A] text-white"
+                          : item.action === "sell"
+                            ? cn(
+                                "border border-amber-300/80 bg-white",
+                                getProfitColor(false, colorScheme)
+                              )
+                            : "border border-[#E6E9EF] bg-[#F4F5F7] text-[#767E8F]"
+                      )}
+                    >
+                      {item.action === "buy" ? "补仓" : item.action === "sell" ? "减仓" : "保持"}
+                      {item.action !== "keep" && (
+                        <span className="privacy-sensitive font-mono">
+                          {formatCurrencyByCode(absDelta.toString(), displayCurrency)}
+                        </span>
+                      )}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2.5">
-                  {!item.isBalanced && (
-                    <span
-                      className={cn(
-                        "font-mono text-[11px] font-medium",
-                        isOver ? getProfitColor(false, colorScheme) : "text-[#14161A]"
-                      )}
-                    >
-                      {isOver ? "+" : ""}
-                      {item.driftPct.toFixed(1)}%
-                    </span>
+                <div className="relative h-2 rounded-full bg-[#EEF0F4]">
+                  {showProjected && (
+                    <div
+                      className="absolute inset-y-0 left-0 rounded-full bg-[#14161A]/15 transition-all duration-500"
+                      style={{ width: `${projectedWidth}%` }}
+                    />
                   )}
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium tracking-wide",
-                      item.action === "buy"
-                        ? "bg-[#14161A] text-white"
-                        : item.action === "sell"
-                          ? cn(
-                              "border border-amber-300/80 bg-white",
-                              getProfitColor(false, colorScheme)
-                            )
-                          : "border border-[#E6E9EF] bg-[#F4F5F7] text-[#767E8F]"
-                    )}
-                  >
-                    {item.action === "buy" ? "补仓" : item.action === "sell" ? "减仓" : "保持"}
-                    {item.action !== "keep" && (
-                      <span className="privacy-sensitive font-mono">
-                        {formatCurrencyByCode(absDelta.toString(), displayCurrency)}
+                  <div
+                    className="absolute inset-y-0 left-0 rounded-full transition-all duration-500"
+                    style={{
+                      width: `${currentWidth}%`,
+                      backgroundColor: item.def.color === "#E9ECEF" ? "#BFC6D2" : item.def.color,
+                      opacity: 0.85,
+                    }}
+                  />
+                  <div
+                    className="absolute -bottom-0.5 -top-0.5 w-0.5 rounded-full bg-[#14161A]/55 transition-all duration-500"
+                    style={{ left: `${targetWidth}%` }}
+                  />
+                </div>
+
+                <div className="mt-1.5 flex justify-between font-mono text-[10px]">
+                  <span className="text-[#767E8F]">
+                    当前 {(item.currentPct * 100).toFixed(1)}%
+                    {showProjected && (
+                      <span className="ml-1 text-[#14161A]">
+                        → {(item.projectedPct * 100).toFixed(1)}%
                       </span>
                     )}
                   </span>
+                  <span className="text-[#4B5262]">目标 {item.targetPct}%</span>
                 </div>
-              </div>
 
-              <div className="relative h-2 rounded-full bg-[#EEF0F4]">
-                {showProjected && (
-                  <div
-                    className="absolute inset-y-0 left-0 rounded-full bg-[#14161A]/15 transition-all duration-500"
-                    style={{ width: `${projectedWidth}%` }}
-                  />
-                )}
-                <div
-                  className="absolute inset-y-0 left-0 rounded-full transition-all duration-500"
-                  style={{
-                    width: `${currentWidth}%`,
-                    backgroundColor: item.def.color === "#E9ECEF" ? "#BFC6D2" : item.def.color,
-                    opacity: 0.85,
-                  }}
-                />
-                <div
-                  className="absolute -bottom-0.5 -top-0.5 w-0.5 rounded-full bg-[#14161A]/55 transition-all duration-500"
-                  style={{ left: `${targetWidth}%` }}
-                />
-              </div>
+                {isExpanded && canExpand && (
+                  <div className="mt-3 rounded-lg border border-[#E6E9EF] bg-white p-3 text-xs">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-[#5A6272]">
+                        {item.holdingSuggestions.length > 0 ? "标的执行拆分建议" : "当前持仓"}
+                      </span>
+                      {onInspectAsset && (
+                        <button
+                          type="button"
+                          onClick={() => onInspectAsset(item.id)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#14161A] underline underline-offset-2 hover:opacity-80"
+                        >
+                          在明细中查看
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
 
-              <div className="mt-1.5 flex justify-between font-mono text-[10px]">
-                <span className="text-[#767E8F]">
-                  当前 {(item.currentPct * 100).toFixed(1)}%
-                  {showProjected && (
-                    <span className="ml-1 text-[#14161A]">
-                      → {(item.projectedPct * 100).toFixed(1)}%
-                    </span>
-                  )}
-                </span>
-                <span className="text-[#4B5262]">目标 {item.targetPct}%</span>
-              </div>
-
-              {isExpanded && canExpand && (
-                <div className="mt-3 rounded-lg border border-[#E6E9EF] bg-white p-3 text-xs">
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-[#5A6272]">
-                      {item.holdingSuggestions.length > 0 ? "标的执行拆分建议" : "当前持仓"}
-                    </span>
-                    {onInspectAsset && (
-                      <button
-                        type="button"
-                        onClick={() => onInspectAsset(item.id)}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#14161A] underline underline-offset-2 hover:opacity-80"
-                      >
-                        在明细中查看
-                        <ArrowRight className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-
-                  {item.holdingSuggestions.length > 0 ? (
-                    <div className="divide-y divide-[#F1F3F6]">
-                      {item.holdingSuggestions.map((hs) => {
-                        const nativeText =
-                          hs.amountNative && !hs.rateMissing
-                            ? formatCurrencyByCode(hs.amountNative, hs.currency)
-                            : formatCurrencyByCode(hs.amountDisplay, displayCurrency)
-                        return (
-                          <div
-                            key={hs.holdingId}
-                            className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
-                          >
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span className={hs.action === "buy" ? BADGE_BUY : BADGE_SELL}>
-                                {hs.action === "buy" ? "买入" : "卖出"}
-                              </span>
-                              <div className="min-w-0">
-                                <p className="truncate font-mono font-medium text-[#14161A]">
-                                  {hs.symbol || hs.name}
+                    {item.holdingSuggestions.length > 0 ? (
+                      <div className="divide-y divide-[#F1F3F6]">
+                        {item.holdingSuggestions.map((hs) => {
+                          const nativeText =
+                            hs.amountNative && !hs.rateMissing
+                              ? formatCurrencyByCode(hs.amountNative, hs.currency)
+                              : formatCurrencyByCode(hs.amountDisplay, displayCurrency)
+                          return (
+                            <div
+                              key={hs.holdingId}
+                              className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className={hs.action === "buy" ? BADGE_BUY : BADGE_SELL}>
+                                  {hs.action === "buy" ? "买入" : "卖出"}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="truncate font-mono font-medium text-[#14161A]">
+                                    {hs.symbol || hs.name}
+                                  </p>
+                                  {hs.symbol && (
+                                    <p className="truncate text-[11px] text-[#767E8F]">{hs.name}</p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="shrink-0 text-right font-mono">
+                                <p className="privacy-sensitive font-medium text-[#14161A]">
+                                  {nativeText}
                                 </p>
-                                {hs.symbol && (
-                                  <p className="truncate text-[11px] text-[#767E8F]">{hs.name}</p>
-                                )}
+                                {hs.rateMissing ? (
+                                  <p className="text-[10px] text-amber-700">缺少汇率</p>
+                                ) : hs.estimatedShares ? (
+                                  <p className="text-[10px] text-[#767E8F]">
+                                    约 {formatShares(hs.estimatedShares)} 份
+                                  </p>
+                                ) : null}
                               </div>
                             </div>
-                            <div className="shrink-0 text-right font-mono">
-                              <p className="privacy-sensitive font-medium text-[#14161A]">
-                                {nativeText}
-                              </p>
-                              {hs.rateMissing ? (
-                                <p className="text-[10px] text-amber-700">缺少汇率</p>
-                              ) : hs.estimatedShares ? (
-                                <p className="text-[10px] text-[#767E8F]">
-                                  约 {formatShares(hs.estimatedShares)} 份
-                                </p>
-                              ) : null}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {holdings
-                        ?.filter((h) => h.assetId === item.id)
-                        .map((h) => (
-                          <span key={h.id} className={BADGE_NEUTRAL}>
-                            {h.symbol || h.name || "手工资产"}
-                          </span>
-                        ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        })}
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {holdings
+                          ?.filter((h) => h.assetId === item.id)
+                          .map((h) => (
+                            <span key={h.id} className={BADGE_NEUTRAL}>
+                              {h.symbol || h.name || "手工资产"}
+                            </span>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
       </div>
     </div>
   )

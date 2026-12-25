@@ -123,7 +123,7 @@ func TestClient_ValidateAndSync_SpotAndUSStocksAndTokenized(t *testing.T) {
 	}
 
 	btc := bySym["BTC.CC"]
-	if !btc.Shares.Equal(decimal.RequireFromString("0.75")) || !btc.Price.Equal(decimal.RequireFromString("90000")) || btc.Market != "CRYPTO" {
+	if btc.AssetId != models.AssetCrypto || !btc.Shares.Equal(decimal.RequireFromString("0.75")) || !btc.Price.Equal(decimal.RequireFromString("90000")) || btc.Market != "CRYPTO" {
 		t.Fatalf("unexpected BTC position: %+v", btc)
 	}
 
