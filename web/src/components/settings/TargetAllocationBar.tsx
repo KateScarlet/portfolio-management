@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef, useCallback, useId } from "react"
 import { ASSET_DEFINITIONS, Settings } from "../../types"
 import { cn } from "../../utils"
 import { INPUT_COMPACT_CLASS } from "../ui/styles"
@@ -14,7 +14,16 @@ function clampPct(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value)))
 }
 
+function getSegmentLabelMinPct(name: string): number {
+  let units = 0
+  for (const ch of name) {
+    units += ch.charCodeAt(0) > 0x7f ? 2 : 1
+  }
+  return Math.ceil(units * 1.5 + 8)
+}
+
 export default function TargetAllocationBar({ draft, onChange }: TargetAllocationBarProps) {
+  const idPrefix = useId()
   const barRef = useRef<HTMLDivElement>(null)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const dragRef = useRef<{
@@ -118,22 +127,35 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
           const def = ASSET_DEFINITIONS[id]
           const pct = currentPcts[i]
           const widthPct = Math.max(0, pct * barScale)
+          const fullLabelMinPct = getSegmentLabelMinPct(def.name)
           return (
             <div
               key={id}
+              title={`${def.name} ${pct}%`}
               className="relative flex items-center justify-center transition-[width] duration-75"
               style={{ width: `${widthPct}%`, backgroundColor: def.color }}
             >
-              {widthPct >= 11 && (
-                <span
-                  className={cn(
-                    "font-mono text-[11px] font-medium leading-none whitespace-nowrap",
-                    id === "cash" ? "text-[#4B5262]" : "text-white"
-                  )}
-                >
-                  {def.name} {pct}%
-                </span>
-              )}
+              <div className="flex w-full items-center justify-center overflow-hidden px-1.5">
+                {widthPct >= fullLabelMinPct ? (
+                  <span
+                    className={cn(
+                      "truncate font-mono text-[11px] font-medium leading-none",
+                      id === "cash" ? "text-[#4B5262]" : "text-white"
+                    )}
+                  >
+                    {def.name} {pct}%
+                  </span>
+                ) : widthPct >= 8 ? (
+                  <span
+                    className={cn(
+                      "truncate font-mono text-[11px] font-medium leading-none",
+                      id === "cash" ? "text-[#4B5262]" : "text-white"
+                    )}
+                  >
+                    {pct}%
+                  </span>
+                ) : null}
+              </div>
               {i < ASSET_ORDER.length - 1 &&
                 (() => {
                   const pairTotal = currentPcts[i] + currentPcts[i + 1]
@@ -158,28 +180,35 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
         })}
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
         {ASSET_ORDER.map((id, i) => {
           const def = ASSET_DEFINITIONS[id]
           const pct = currentPcts[i]
           const key = ASSET_KEYS[i]
+          const inputId = `${idPrefix}-${id}`
           return (
             <div
               key={id}
               className="flex items-center justify-between gap-2 rounded-lg border border-[#EEF0F4] bg-white px-2.5 py-1.5"
             >
-              <div className="flex min-w-0 items-center gap-1.5">
+              <label
+                htmlFor={inputId}
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2"
+              >
                 <span
                   className={cn(
-                    "h-2 w-2 shrink-0 rounded-full",
+                    "h-2.5 w-2.5 shrink-0 rounded-full",
                     id === "cash" && "border border-[#D5DAE3]"
                   )}
                   style={{ backgroundColor: def.color }}
                 />
-                <span className="truncate text-[11px] font-medium text-[#5A6272]">{def.name}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-0.5">
+                <span className="truncate text-xs font-medium text-[#374151]" title={def.name}>
+                  {def.name}
+                </span>
+              </label>
+              <div className="flex shrink-0 items-center gap-1">
                 <input
+                  id={inputId}
                   type="number"
                   inputMode="numeric"
                   min="0"
@@ -192,9 +221,12 @@ export default function TargetAllocationBar({ draft, onChange }: TargetAllocatio
                     patch[key] = clampPct(Number(e.target.value))
                     onChange(patch as Partial<Settings>)
                   }}
-                  className={cn(INPUT_COMPACT_CLASS, "h-7 w-12 px-1 text-center font-mono text-xs")}
+                  className={cn(
+                    INPUT_COMPACT_CLASS,
+                    "h-7 w-14 px-1.5 text-center font-mono text-xs sm:text-xs"
+                  )}
                 />
-                <span className="text-[11px] text-[#767E8F]">%</span>
+                <span className="text-xs text-[#767E8F]">%</span>
               </div>
             </div>
           )

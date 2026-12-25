@@ -263,6 +263,43 @@ describe("SettingsPanel", () => {
     ).toBe(100)
   })
 
+  it("renders associated asset name labels and degrades narrow stacked-bar labels", () => {
+    renderPanel({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        targetStocks: 21,
+        targetBonds: 26,
+        targetCash: 0,
+        targetCommodities: 16,
+        targetCrypto: 18,
+        targetRealEstate: 19,
+        targetOther: 0,
+      },
+    })
+    fireEvent.click(screen.getByTitle("设置"))
+
+    const expectedNames = ["股票", "债券", "现金", "商品", "加密货币", "房地产/REITs", "其他"]
+    for (const name of expectedNames) {
+      const input = screen.getByLabelText(`${name}目标占比`)
+      const label = screen.getByText(name).closest("label")
+      expect(label).not.toBeNull()
+      expect(input.id).not.toBe("")
+      expect(label).toHaveAttribute("for", input.id)
+    }
+
+    expect(screen.getByTitle("股票 21%")).toHaveTextContent("股票 21%")
+    expect(screen.getByTitle("债券 26%")).toHaveTextContent("债券 26%")
+    expect(screen.getByTitle("商品 16%")).toHaveTextContent("商品 16%")
+
+    const cryptoSegment = screen.getByTitle("加密货币 18%")
+    expect(cryptoSegment).toHaveTextContent("18%")
+    expect(cryptoSegment).not.toHaveTextContent("加密货币 18%")
+
+    const realEstateSegment = screen.getByTitle("房地产/REITs 19%")
+    expect(realEstateSegment).toHaveTextContent("19%")
+    expect(realEstateSegment).not.toHaveTextContent("房地产/REITs 19%")
+  })
+
   it("allows recovering from 100% allocation by dragging back", async () => {
     const { baseElement, onSave } = renderPanel({
       settings: {
