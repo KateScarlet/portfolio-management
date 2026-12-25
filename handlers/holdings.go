@@ -78,7 +78,12 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return
 		}
 
-		holdings, err := gorm.G[models.Holding](db).Where("portfolio_id = ?", portfolioID).Order("asset_id, id").Find(ctx)
+		includeHidden := c.Query("include_hidden") == "true"
+		query := gorm.G[models.Holding](db).Where("portfolio_id = ?", portfolioID)
+		if !includeHidden {
+			query = query.Where("hidden = ?", false)
+		}
+		holdings, err := query.Order("asset_id, id").Find(ctx)
 		if err != nil {
 			writeInternalError(c, err)
 			return

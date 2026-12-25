@@ -129,7 +129,7 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 			return db.WithContext(gctx).Raw(`
 				SELECT asset_id, currency, COALESCE(SUM(value), 0) AS value
 				FROM holdings
-				WHERE portfolio_id = ? AND value != 0
+				WHERE portfolio_id = ? AND hidden = FALSE AND value != 0
 				GROUP BY asset_id, currency
 			`, portfolioID).Scan(&holdingAggs).Error
 		})
@@ -143,7 +143,7 @@ func GetPortfolioAnalytics(db *gorm.DB, router *marketsource.Router) app.Handler
 				SELECT h.currency, COALESCE(SUM(h.cost), 0) AS amount
 				FROM holdings h
 				INNER JOIN accounts a ON a.id = h.account_id
-				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.hidden = FALSE AND h.cost != 0
 				GROUP BY h.currency
 			`, portfolioID, models.AccountManagementAPI).Scan(&apiPrincipalAggs).Error
 		})
@@ -339,7 +339,7 @@ func GetSummaryAnalytics(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			return db.WithContext(gctx).Raw(`
 				SELECT asset_id, currency, COALESCE(SUM(value), 0) AS value
 				FROM holdings
-				WHERE portfolio_id IN ? AND value != 0
+				WHERE portfolio_id IN ? AND hidden = FALSE AND value != 0
 				GROUP BY asset_id, currency
 			`, portfolioIDs).Scan(&holdingAggs).Error
 		})
@@ -353,7 +353,7 @@ func GetSummaryAnalytics(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 				SELECT h.currency, COALESCE(SUM(h.cost), 0) AS amount
 				FROM holdings h
 				INNER JOIN accounts a ON a.id = h.account_id
-				WHERE h.portfolio_id IN ? AND a.management_type = ? AND h.cost != 0
+				WHERE h.portfolio_id IN ? AND a.management_type = ? AND h.hidden = FALSE AND h.cost != 0
 				GROUP BY h.currency
 			`, portfolioIDs, models.AccountManagementAPI).Scan(&apiPrincipalAggs).Error
 		})

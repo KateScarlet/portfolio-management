@@ -218,6 +218,7 @@ export interface Holding {
   value: string // Current total value
   cost?: string // Net investment
   totalDividends?: string // 累计分红金额
+  hidden?: boolean // 是否隐藏（仅 API 托管账户支持）
   date?: string // Original purchase date for the lot being added
   fee?: string // 手续费（仅用于创建时传递）
   lots?: HoldingLot[]

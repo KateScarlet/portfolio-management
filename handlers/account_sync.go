@@ -432,6 +432,11 @@ func ConvertAccountToManual(db *gorm.DB, sched *scheduler.AccountSyncScheduler) 
 			if err := tx.Where("account_id = ? AND user_id = ?", account.ID, user.UserID).Delete(&models.AccountSyncConfig{}).Error; err != nil {
 				return err
 			}
+			if err := tx.Model(&models.Holding{}).
+				Where("account_id = ? AND user_id = ? AND hidden = ?", account.ID, user.UserID, true).
+				Update("hidden", false).Error; err != nil {
+				return err
+			}
 			if err := tx.Model(&account).Update("management_type", models.AccountManagementManual).Error; err != nil {
 				return err
 			}

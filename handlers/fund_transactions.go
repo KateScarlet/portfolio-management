@@ -33,7 +33,7 @@ func CalcPrincipal(db *gorm.DB, userID, portfolioID uuid.UUID, targetCurrency st
 			SELECT h.currency, h.cost AS amount
 			FROM holdings h
 			INNER JOIN accounts a ON a.id = h.account_id
-			WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+			WHERE h.portfolio_id = ? AND a.management_type = ? AND h.hidden = FALSE AND h.cost != 0
 		) t
 		GROUP BY currency
 	`, portfolioID, portfolioID, models.AccountManagementAPI)
@@ -51,7 +51,7 @@ func CalcPrincipalByUser(db *gorm.DB, userID uuid.UUID, targetCurrency string, r
 			SELECT h.currency, h.cost AS amount
 			FROM holdings h
 			INNER JOIN accounts a ON a.id = h.account_id
-			WHERE h.user_id = ? AND a.management_type = ? AND h.cost != 0
+			WHERE h.user_id = ? AND a.management_type = ? AND h.hidden = FALSE AND h.cost != 0
 		) t
 		GROUP BY currency
 	`, userID, userID, models.AccountManagementAPI)
@@ -107,7 +107,7 @@ func GetFundPrincipal(db *gorm.DB) app.HandlerFunc {
 				SELECT h.currency, h.cost AS amount
 				FROM holdings h
 				INNER JOIN accounts a ON a.id = h.account_id
-				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.hidden = FALSE AND h.cost != 0
 			) t
 			GROUP BY currency
 			ORDER BY currency ASC

@@ -254,6 +254,16 @@ var schemaMigrations = []migration{
 			).Error
 		},
 	},
+	{
+		version: 9,
+		name:    "009_holding_hidden",
+		up: func(tx *gorm.DB) error {
+			if err := tx.Exec(`ALTER TABLE holdings ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE`).Error; err != nil {
+				return fmt.Errorf("add holdings.hidden: %w", err)
+			}
+			return nil
+		},
+	},
 }
 
 // Migrate applies all pending versioned schema migrations transactionally.

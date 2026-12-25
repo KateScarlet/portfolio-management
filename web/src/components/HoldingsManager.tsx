@@ -347,6 +347,29 @@ export default function HoldingsManager({
     setEditingLotId(null)
   }, [])
 
+  const handleHideHolding = useCallback(
+    async (h: MergedHolding) => {
+      const apiIds =
+        h.accounts && h.accounts.length > 0
+          ? h.accounts.filter((a) => apiAccountIds.has(a.accountId)).map((a) => a.holdingId)
+          : [h.id]
+      if (apiIds.length === 0) return
+      try {
+        for (const hid of apiIds) {
+          await onUpdateHolding(hid, { hidden: true })
+        }
+        await onRefreshAvailableFunds()
+        showToast(
+          `已隐藏 ${h.symbol || h.name || "该资产"}，不计入总资产与统计（可在账户视图或编辑账户中恢复）`,
+          "success"
+        )
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : "隐藏资产失败", "error")
+      }
+    },
+    [apiAccountIds, onUpdateHolding, onRefreshAvailableFunds, showToast]
+  )
+
   const filterOptions = useMemo(
     () => extractHoldingsFilterOptions(holdings, accounts),
     [holdings, accounts]
@@ -467,6 +490,7 @@ export default function HoldingsManager({
     onEditTags: onSaveHoldingTags ? setTaggingHolding : undefined,
     onSelectTag: tags.length > 0 ? handleSelectTag : undefined,
     onMove: setMovingHolding,
+    onHide: (h: MergedHolding) => void handleHideHolding(h),
     onDelete: setDeletingHolding,
   }
 

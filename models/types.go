@@ -155,6 +155,7 @@ type Holding struct {
 	Value          decimal.Decimal `gorm:"type:decimal;default:0;comment:当前市值(shares*price)" json:"value"`
 	Cost           decimal.Decimal `gorm:"type:decimal;default:0;comment:净投入(买入支出-卖出净回款-现金分红)" json:"cost"`
 	TotalDividends decimal.Decimal `gorm:"type:decimal;default:0;comment:累计已收分红" json:"totalDividends"`
+	Hidden         bool            `gorm:"not null;default:false;comment:是否隐藏(仅API托管账户支持)" json:"hidden"`
 	Date           time.Time       `gorm:"comment:建仓日期" json:"date"`
 	Fee            decimal.Decimal `gorm:"-" json:"fee"`
 }

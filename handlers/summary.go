@@ -130,7 +130,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return db.WithContext(gctx).Raw(`
 				SELECT id, portfolio_id, asset_id, currency, value, cost
 				FROM holdings
-				WHERE portfolio_id IN ?
+				WHERE portfolio_id IN ? AND hidden = FALSE
 			`, portfolioIDs).Scan(&holdingRows).Error
 		})
 		g.Go(func() error {
@@ -150,7 +150,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 					SELECT h.portfolio_id, h.currency, h.cost AS amount
 					FROM holdings h
 					INNER JOIN accounts a ON a.id = h.account_id
-					WHERE h.portfolio_id IN ? AND a.management_type = ? AND h.cost != 0
+					WHERE h.portfolio_id IN ? AND a.management_type = ? AND h.hidden = FALSE AND h.cost != 0
 				) t
 				GROUP BY portfolio_id, currency
 			`, portfolioIDs, portfolioIDs, models.AccountManagementAPI).Scan(&principalAggs).Error
@@ -165,7 +165,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				SELECT ht.holding_id, ht.tag_id
 				FROM holding_tags ht
 				INNER JOIN holdings h ON h.id = ht.holding_id
-				WHERE h.portfolio_id IN ?
+				WHERE h.portfolio_id IN ? AND h.hidden = FALSE
 			`, portfolioIDs).Scan(&holdingTags).Error
 		})
 		if err := g.Wait(); err != nil {

@@ -642,7 +642,12 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 			accountMap[a.ID] = a
 		}
 
-		holdings, err := gorm.G[models.Holding](db).Where("user_id = ?", user.UserID).Order("asset_id").Find(ctx)
+		includeHidden := c.Query("include_hidden") == "true"
+		holdingQuery := gorm.G[models.Holding](db).Where("user_id = ?", user.UserID)
+		if !includeHidden {
+			holdingQuery = holdingQuery.Where("hidden = ?", false)
+		}
+		holdings, err := holdingQuery.Order("asset_id").Find(ctx)
 		if err != nil {
 			writeInternalError(c, err)
 			return
@@ -718,7 +723,12 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			return
 		}
 
-		holdings, err := gorm.G[models.Holding](db).Where("user_id = ? AND account_id = ?", user.UserID, accountID).Order("asset_id").Find(ctx)
+		includeHidden := c.Query("include_hidden") == "true"
+		holdingQuery := gorm.G[models.Holding](db).Where("user_id = ? AND account_id = ?", user.UserID, accountID)
+		if !includeHidden {
+			holdingQuery = holdingQuery.Where("hidden = ?", false)
+		}
+		holdings, err := holdingQuery.Order("asset_id").Find(ctx)
 		if err != nil {
 			writeInternalError(c, err)
 			return

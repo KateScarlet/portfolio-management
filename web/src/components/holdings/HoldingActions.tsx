@@ -16,6 +16,7 @@ interface HoldingActionsProps {
   onEditCost: (h: MergedHolding) => void
   onEditTags?: (h: MergedHolding) => void
   onMove: (h: MergedHolding) => void
+  onHide?: (h: MergedHolding) => void
   onDelete: (h: MergedHolding) => void
 }
 
@@ -32,6 +33,7 @@ export default function HoldingActions({
   onEditCost,
   onEditTags,
   onMove,
+  onHide,
   onDelete,
 }: HoldingActionsProps) {
   if (isAllAPIManaged) {
@@ -75,6 +77,16 @@ export default function HoldingActions({
             title="将此 API 持仓分配到其他投资组合"
           >
             换组合
+          </button>
+        )}
+        {onHide && (
+          <button
+            type="button"
+            onClick={() => onHide(holding)}
+            className={cn(ACTION_PILL, "hover:bg-slate-100 hover:text-[#14161A]")}
+            title="隐藏此 API 持仓，不计入总资产与统计（可在账户视图或编辑账户中恢复）"
+          >
+            隐藏
           </button>
         )}
       </div>

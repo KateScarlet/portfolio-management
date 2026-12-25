@@ -4,6 +4,7 @@ import type {
   AccountProvider,
   AccountSyncMode,
   AccountSyncSummary,
+  Holding,
   HoldingWithAccount,
 } from "../types"
 import { request } from "./client"
@@ -136,11 +137,24 @@ export async function convertAccountToManual(id: string): Promise<Account> {
 
 export async function fetchAccountViewHoldings(
   currency?: string,
-  accountId?: string
+  accountId?: string,
+  includeHidden?: boolean
 ): Promise<HoldingWithAccount[]> {
   const params = new URLSearchParams()
   if (currency) params.set("currency", currency)
   if (accountId) params.set("account_id", accountId)
+  if (includeHidden) params.set("include_hidden", "true")
   const qs = params.toString()
   return request<HoldingWithAccount[]>(`/api/accounts/all-holdings${qs ? "?" + qs : ""}`)
+}
+
+export async function fetchAccountHoldings(
+  accountId: string,
+  options?: { currency?: string; includeHidden?: boolean }
+): Promise<Holding[]> {
+  const params = new URLSearchParams()
+  if (options?.currency) params.set("currency", options.currency)
+  if (options?.includeHidden) params.set("include_hidden", "true")
+  const qs = params.toString()
+  return request<Holding[]>(`/api/accounts/${accountId}/holdings${qs ? "?" + qs : ""}`)
 }

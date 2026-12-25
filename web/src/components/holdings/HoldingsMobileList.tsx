@@ -71,6 +71,7 @@ interface HoldingsMobileListProps {
   onEditTags?: (h: MergedHolding) => void
   onSelectTag?: (tagId: string) => void
   onMove: (h: MergedHolding) => void
+  onHide?: (h: MergedHolding) => void
   onDelete: (h: MergedHolding) => void
 }
 
@@ -115,6 +116,7 @@ export default function HoldingsMobileList({
   onEditTags,
   onSelectTag,
   onMove,
+  onHide,
   onDelete,
 }: HoldingsMobileListProps) {
   return (
@@ -311,6 +313,7 @@ export default function HoldingsMobileList({
                   onEditCost={onEditCost}
                   onEditTags={onEditTags}
                   onMove={onMove}
+                  onHide={onHide}
                   onDelete={onDelete}
                 />
               </div>

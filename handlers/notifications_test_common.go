@@ -75,7 +75,7 @@ func executeNotificationTest(
 		switch msgType {
 		case "price":
 			var holdings []models.Holding
-			if err := db.Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Limit(5).Find(&holdings).Error; err != nil {
+			if err := db.Where("user_id = ? AND portfolio_id = ? AND hidden = ?", user.UserID, portfolioID, false).Limit(5).Find(&holdings).Error; err != nil {
 				writeInternalError(c, err)
 				return
 			}
@@ -104,7 +104,7 @@ func executeNotificationTest(
 
 		case "summary":
 			settings := notifications.LoadPortfolioSettings(db, portfolio.ID)
-			holdings, err := gorm.G[models.Holding](db).Where("user_id = ? AND portfolio_id = ?", user.UserID, portfolioID).Find(ctx)
+			holdings, err := gorm.G[models.Holding](db).Where("user_id = ? AND portfolio_id = ? AND hidden = ?", user.UserID, portfolioID, false).Find(ctx)
 			if err != nil {
 				writeInternalError(c, err)
 				return

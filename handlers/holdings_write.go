@@ -321,6 +321,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 		allowedFields := map[string]bool{
 			"name": true, "symbol": true, "market": true, "price": true,
 			"costPrice": true, "date": true, "value": true, "accountId": true, "portfolioId": true,
+			"hidden": true,
 		}
 		safeUpdates := make(map[string]any)
 		for k, v := range updates {
@@ -396,6 +397,17 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			safeUpdates["value"] = newVal
 		}
 
+		var hasHidden bool
+		if hiddenRaw, ok := safeUpdates["hidden"]; ok {
+			hiddenVal, ok := hiddenRaw.(bool)
+			if !ok {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的隐藏状态"})
+				return
+			}
+			hasHidden = true
+			safeUpdates["hidden"] = hiddenVal
+		}
+
 		var holding models.Holding
 		var lots []models.HoldingLot
 		var tags []models.Tag
@@ -413,10 +425,13 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 			isAPIManaged := account.IsAPIManaged()
+			if hasHidden && !isAPIManaged {
+				return &httpError{status: consts.StatusBadRequest, msg: "仅 API 托管账户支持隐藏资产"}
+			}
 			if isAPIManaged {
-				// Allow manual cost-basis override and portfolio reassignment on API-managed holdings.
+				// Allow manual cost-basis override, portfolio reassignment, and visibility toggle on API-managed holdings.
 				for k := range safeUpdates {
-					if k != "costPrice" && k != "portfolio_id" {
+					if k != "costPrice" && k != "portfolio_id" && k != "hidden" {
 						return &httpError{status: consts.StatusForbidden, msg: apiAccountReadOnlyMsg}
 					}
 				}

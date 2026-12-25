@@ -81,6 +81,7 @@ interface HoldingsTableProps {
   onEditTags?: (h: MergedHolding) => void
   onSelectTag?: (tagId: string) => void
   onMove: (h: MergedHolding) => void
+  onHide?: (h: MergedHolding) => void
   onDelete: (h: MergedHolding) => void
 }
 
@@ -127,6 +128,7 @@ export default function HoldingsTable({
   onEditTags,
   onSelectTag,
   onMove,
+  onHide,
   onDelete,
 }: HoldingsTableProps) {
   const renderSortHeader = (field: HoldingsSortField, label: string, alignRight = false) => {
@@ -392,6 +394,7 @@ export default function HoldingsTable({
                         onEditCost={onEditCost}
                         onEditTags={onEditTags}
                         onMove={onMove}
+                        onHide={onHide}
                         onDelete={onDelete}
                       />
                     </td>

@@ -442,3 +442,50 @@ func TestRegistryAndValidateRequiredCredentials(t *testing.T) {
 		t.Fatalf("expected valid credentials to pass, got %v", err)
 	}
 }
+
+func TestReconcile_PreservesHiddenFlag(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+
+	initial := &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: models.AssetCrypto, Symbol: "BTC", Name: "Bitcoin", Market: "CRYPTO", Currency: "USD",
+				Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(50000), CostPrice: decimal.NewFromInt(45000),
+			},
+		},
+	}
+	if _, err := Reconcile(context.Background(), db, cfg, initial); err != nil {
+		t.Fatal(err)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "BTC.CC").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&h).Update("hidden", true).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	updated := &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: models.AssetCrypto, Symbol: "BTC", Name: "Bitcoin", Market: "CRYPTO", Currency: "USD",
+				Shares: decimal.NewFromInt(2), Price: decimal.NewFromInt(60000), CostPrice: decimal.NewFromInt(50000),
+			},
+		},
+	}
+	if _, err := Reconcile(context.Background(), db, cfg, updated); err != nil {
+		t.Fatal(err)
+	}
+
+	var after models.Holding
+	if err := db.First(&after, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !after.Hidden {
+		t.Fatalf("expected Reconcile to preserve hidden=true across syncs")
+	}
+	if !after.Shares.Equal(decimal.NewFromInt(2)) || !after.Value.Equal(decimal.NewFromInt(120000)) {
+		t.Fatalf("expected hidden holding to still sync shares/value, got shares=%s value=%s", after.Shares, after.Value)
+	}
+}

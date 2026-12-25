@@ -63,7 +63,7 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		var qErr error
-		holdings, qErr = gorm.G[models.Holding](db).Where("portfolio_id = ?", input.PortfolioID).Find(gctx)
+		holdings, qErr = gorm.G[models.Holding](db).Where("portfolio_id = ? AND hidden = ?", input.PortfolioID, false).Find(gctx)
 		return qErr
 	})
 	g.Go(func() error {
@@ -85,7 +85,7 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 				SELECT h.currency, h.cost AS amount
 				FROM holdings h
 				INNER JOIN accounts a ON a.id = h.account_id
-				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+				WHERE h.portfolio_id = ? AND a.management_type = ? AND h.hidden = FALSE AND h.cost != 0
 			) t
 			GROUP BY currency
 		`, input.PortfolioID, input.PortfolioID, models.AccountManagementAPI).Scan(&principalRows).Error

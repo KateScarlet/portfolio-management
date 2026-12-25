@@ -91,8 +91,13 @@ func computeAssetsAndTotal(
 ) (map[string]decimal.Decimal, decimal.Decimal, []models.Holding, error) {
 	displayCurrency := conv.TargetCurrency()
 	// Always copy the caller's slice so currency conversion never mutates caller state.
-	converted := make([]models.Holding, len(holdings))
-	copy(converted, holdings)
+	// Filter out hidden holdings defensively.
+	converted := make([]models.Holding, 0, len(holdings))
+	for i := range holdings {
+		if !holdings[i].Hidden {
+			converted = append(converted, holdings[i])
+		}
+	}
 
 	for i := range converted {
 		h := &converted[i]
@@ -148,7 +153,7 @@ func BuildDriftSnapshot(
 	displayCurrency := resolveDisplayCurrency(settings)
 
 	var holdings []models.Holding
-	if err := db.Where("portfolio_id = ?", portfolioID).Find(&holdings).Error; err != nil {
+	if err := db.Where("portfolio_id = ? AND hidden = ?", portfolioID, false).Find(&holdings).Error; err != nil {
 		return DriftSnapshot{}, fmt.Errorf("load holdings for drift: %w", err)
 	}
 
@@ -224,7 +229,7 @@ func BuildSummaryData(
 		SELECT h.currency, COALESCE(SUM(h.cost), 0) AS amount
 		FROM holdings h
 		INNER JOIN accounts a ON a.id = h.account_id
-		WHERE h.portfolio_id = ? AND a.management_type = ? AND h.cost != 0
+		WHERE h.portfolio_id = ? AND a.management_type = ? AND h.hidden = FALSE AND h.cost != 0
 		GROUP BY h.currency
 	`, portfolioID, models.AccountManagementAPI).Scan(&apiRows).Error; err != nil {
 		return SummaryData{}, fmt.Errorf("load api holding principal for summary: %w", err)

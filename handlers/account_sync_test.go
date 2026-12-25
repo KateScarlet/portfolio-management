@@ -11,6 +11,7 @@ import (
 
 	"portfolio-management/internal/accountsync"
 	"portfolio-management/internal/accountsync/binance"
+	"portfolio-management/internal/marketsource"
 	"portfolio-management/internal/scheduler"
 	"portfolio-management/models"
 
@@ -636,5 +637,184 @@ func TestAccountSyncScheduler_RecoverStaleSyncingOnStart(t *testing.T) {
 	}
 	if recovered.LastError == "" {
 		t.Fatalf("expected recovery last_error message to be populated")
+	}
+}
+
+func TestAPIAccount_HideAndUnhideHolding(t *testing.T) {
+	db := setupTestDB(t)
+	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
+	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := accountsync.NewRegistry(binance.New())
+	sched := scheduler.NewAccountSyncScheduler(db, reg, cipher, nil)
+	defer sched.Stop()
+
+	portfolio := models.Portfolio{
+		ID: uuid.New(), UserID: testUserID, Name: "主组合", IsDefault: true,
+	}
+	manualAcc := models.Account{
+		ID: uuid.New(), UserID: testUserID, Name: "手工账户", ManagementType: models.AccountManagementManual, IsDefault: true,
+	}
+	apiAcc := models.Account{
+		ID: uuid.New(), UserID: testUserID, Name: "Binance", ManagementType: models.AccountManagementAPI,
+	}
+	if err := db.Create(&portfolio).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&manualAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+	enc, err := cipher.EncryptCredentials(accountsync.Credentials{"apiKey": "k", "apiSecret": "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.AccountSyncConfig{
+		AccountID:            apiAcc.ID,
+		UserID:               testUserID,
+		Provider:             "binance",
+		TargetPortfolioID:    portfolio.ID,
+		EncryptedCredentials: enc,
+		SyncMode:             models.AccountSyncModeSnapshot,
+		SyncIntervalMinutes:  0,
+		Enabled:              false,
+		Status:               models.AccountSyncStatusIdle,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	manualHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: portfolio.ID, AccountID: manualAcc.ID,
+		AssetId: models.AssetStocks, Symbol: "AAPL.US", Name: "Apple", Market: "US", Currency: "CNY",
+		Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(100), CostPrice: decimal.NewFromInt(80),
+		Cost: decimal.NewFromInt(800), Value: decimal.NewFromInt(1000), Date: time.Now(),
+	}
+	btcHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: portfolio.ID, AccountID: apiAcc.ID,
+		AssetId: models.AssetCrypto, Symbol: "BTC.CC", Name: "BTC", Market: "CRYPTO", Currency: "CNY",
+		Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(500), CostPrice: decimal.NewFromInt(400),
+		Cost: decimal.NewFromInt(400), Value: decimal.NewFromInt(500), Date: time.Now(),
+	}
+	ethHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: portfolio.ID, AccountID: apiAcc.ID,
+		AssetId: models.AssetCrypto, Symbol: "ETH.CC", Name: "ETH", Market: "CRYPTO", Currency: "CNY",
+		Shares: decimal.NewFromInt(2), Price: decimal.NewFromInt(300), CostPrice: decimal.NewFromInt(200),
+		Cost: decimal.NewFromInt(400), Value: decimal.NewFromInt(600), Date: time.Now(),
+	}
+	if err := db.Create(&[]models.Holding{manualHolding, btcHolding, ethHolding}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Manual account holding cannot be hidden
+	manualHideCtx := newResourceCtx("PATCH", "/api/portfolios/"+portfolio.ID.String()+"/holdings/"+manualHolding.ID.String(), map[string]any{
+		"hidden": true,
+	})
+	manualHideCtx.Params = param.Params{{Key: "pid", Value: portfolio.ID.String()}, {Key: "id", Value: manualHolding.ID.String()}}
+	UpdateHolding(db)(context.Background(), manualHideCtx)
+	if manualHideCtx.Response.StatusCode() != http.StatusBadRequest {
+		t.Fatalf("expected 400 when hiding manual holding, got %d: %s", manualHideCtx.Response.StatusCode(), manualHideCtx.Response.Body())
+	}
+
+	// 2. Hide ETH.CC on API account
+	hideCtx := newResourceCtx("PATCH", "/api/portfolios/"+portfolio.ID.String()+"/holdings/"+ethHolding.ID.String(), map[string]any{
+		"hidden": true,
+	})
+	hideCtx.Params = param.Params{{Key: "pid", Value: portfolio.ID.String()}, {Key: "id", Value: ethHolding.ID.String()}}
+	UpdateHolding(db)(context.Background(), hideCtx)
+	if hideCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200 when hiding API holding, got %d: %s", hideCtx.Response.StatusCode(), hideCtx.Response.Body())
+	}
+	var updated HoldingResponse
+	if err := json.Unmarshal(hideCtx.Response.Body(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Hidden {
+		t.Fatalf("expected updated holding to have hidden=true")
+	}
+
+	// 3. ListHoldings excludes hidden by default, includes with include_hidden=true
+	listCtx := newResourceCtx("GET", "/api/portfolios/"+portfolio.ID.String()+"/holdings?merge=true", nil)
+	listCtx.Params = param.Params{{Key: "pid", Value: portfolio.ID.String()}}
+	ListHoldings(db, router)(context.Background(), listCtx)
+	if listCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("ListHoldings status=%d", listCtx.Response.StatusCode())
+	}
+	var visibleMerged []MergedHolding
+	if err := json.Unmarshal(listCtx.Response.Body(), &visibleMerged); err != nil {
+		t.Fatal(err)
+	}
+	if len(visibleMerged) != 2 {
+		t.Fatalf("expected 2 visible holdings, got %d", len(visibleMerged))
+	}
+
+	listAllCtx := newResourceCtx("GET", "/api/portfolios/"+portfolio.ID.String()+"/holdings?include_hidden=true", nil)
+	listAllCtx.Params = param.Params{{Key: "pid", Value: portfolio.ID.String()}}
+	ListHoldings(db, router)(context.Background(), listAllCtx)
+	var allHoldings []HoldingResponse
+	if err := json.Unmarshal(listAllCtx.Response.Body(), &allHoldings); err != nil {
+		t.Fatal(err)
+	}
+	if len(allHoldings) != 3 {
+		t.Fatalf("expected 3 holdings with include_hidden=true, got %d", len(allHoldings))
+	}
+
+	// 4. Account holdings endpoints exclude hidden by default, include with include_hidden=true
+	accHoldingsCtx := newResourceCtx("GET", "/api/accounts/"+apiAcc.ID.String()+"/holdings", nil)
+	accHoldingsCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	ListAccountHoldings(db, router)(context.Background(), accHoldingsCtx)
+	var accVisible []HoldingResponse
+	if err := json.Unmarshal(accHoldingsCtx.Response.Body(), &accVisible); err != nil {
+		t.Fatal(err)
+	}
+	if len(accVisible) != 1 || accVisible[0].Symbol != "BTC.CC" {
+		t.Fatalf("expected only BTC.CC visible in account holdings, got %+v", accVisible)
+	}
+
+	accAllCtx := newResourceCtx("GET", "/api/accounts/"+apiAcc.ID.String()+"/holdings?include_hidden=true", nil)
+	accAllCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	ListAccountHoldings(db, router)(context.Background(), accAllCtx)
+	var accAll []HoldingResponse
+	if err := json.Unmarshal(accAllCtx.Response.Body(), &accAll); err != nil {
+		t.Fatal(err)
+	}
+	if len(accAll) != 2 {
+		t.Fatalf("expected 2 account holdings with include_hidden=true, got %d", len(accAll))
+	}
+
+	// 5. Summary & Principal exclude hidden ETH.CC (value=600, cost=400)
+	sumCtx := newResourceCtx("GET", "/api/summary?currency=CNY", nil)
+	GetSummary(db, router)(context.Background(), sumCtx)
+	if sumCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("GetSummary status=%d: %s", sumCtx.Response.StatusCode(), sumCtx.Response.Body())
+	}
+	var sumResp SummaryResponse
+	if err := json.Unmarshal(sumCtx.Response.Body(), &sumResp); err != nil {
+		t.Fatal(err)
+	}
+	// Visible total = AAPL(1000) + BTC(500) = 1500; API principal = BTC(400)
+	if !sumResp.Total.Equal(decimal.NewFromInt(1500)) {
+		t.Fatalf("expected summary total=1500 excluding hidden ETH, got %s", sumResp.Total)
+	}
+	if !sumResp.Principal.Equal(decimal.NewFromInt(400)) {
+		t.Fatalf("expected summary principal=400 excluding hidden ETH, got %s", sumResp.Principal)
+	}
+
+	// 6. Converting API account to manual automatically unhides hidden holdings
+	convCtx := newResourceCtx("POST", "/api/accounts/"+apiAcc.ID.String()+"/convert-to-manual", nil)
+	convCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	ConvertAccountToManual(db, sched)(context.Background(), convCtx)
+	if convCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("ConvertAccountToManual status=%d: %s", convCtx.Response.StatusCode(), convCtx.Response.Body())
+	}
+	var afterConvert models.Holding
+	if err := db.First(&afterConvert, "id = ?", ethHolding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterConvert.Hidden {
+		t.Fatalf("expected hidden holding to be unhidden after converting account to manual")
 	}
 }

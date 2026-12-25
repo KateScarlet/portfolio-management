@@ -352,7 +352,7 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 	slog.Info("starting price sync", "userId", userID.String(), "portfolioId", portfolioID.String())
 
 	var holdings []models.Holding
-	if err := s.db.Where("portfolio_id = ? AND symbol != ''", portfolioID).Find(&holdings).Error; err != nil {
+	if err := s.db.Where("portfolio_id = ? AND symbol != '' AND hidden = ?", portfolioID, false).Find(&holdings).Error; err != nil {
 		state.mu.Lock()
 		state.lastSyncErr = err.Error()
 		state.mu.Unlock()
@@ -482,7 +482,7 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 
 	if n := s.getNotifier(); n != nil {
 		var notifyHoldings []models.Holding
-		if err := s.db.Where("portfolio_id = ?", portfolioID).Find(&notifyHoldings).Error; err != nil {
+		if err := s.db.Where("portfolio_id = ? AND hidden = ?", portfolioID, false).Find(&notifyHoldings).Error; err != nil {
 			slog.Error("failed to re-query holdings for notification", "portfolioId", portfolioID, "error", err)
 		} else {
 			n.NotifyAfterSync(userID, portfolioID, notifyHoldings, syncedPrices)

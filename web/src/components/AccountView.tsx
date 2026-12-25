@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react"
 import React from "react"
 import Decimal from "decimal.js"
-import { ChevronDown, ChevronRight, Cloud, LoaderCircle, Lock, Plus } from "lucide-react"
+import { ChevronDown, ChevronRight, Cloud, Eye, EyeOff, LoaderCircle, Lock, Plus } from "lucide-react"
 import {
   Account,
   ASSET_DEFINITIONS,
@@ -116,12 +116,14 @@ export default function AccountView({
   const [sellingHolding, setSellingHolding] = useState<HoldingWithAccount | null>(null)
   const [deletingHolding, setDeletingHolding] = useState<HoldingWithAccount | null>(null)
   const [taggingHolding, setTaggingHolding] = useState<HoldingWithAccount | null>(null)
+  const [showHidden, setShowHidden] = useState(false)
+  const [togglingHiddenId, setTogglingHiddenId] = useState<string | null>(null)
 
   const selectedAccountId = selectedAccount?.id
 
   const loadHoldings = useCallback(async () => {
     try {
-      const data = await api.fetchAccountViewHoldings(undefined, selectedAccountId)
+      const data = await api.fetchAccountViewHoldings(undefined, selectedAccountId, true)
       setHoldings(data)
     } catch (e) {
       console.error("Failed to load account holdings", e)
@@ -133,7 +135,7 @@ export default function AccountView({
   useEffect(() => {
     let cancelled = false
     api
-      .fetchAccountViewHoldings(undefined, selectedAccountId)
+      .fetchAccountViewHoldings(undefined, selectedAccountId, true)
       .then((data) => {
         if (!cancelled) setHoldings(data)
       })
@@ -147,6 +149,31 @@ export default function AccountView({
       cancelled = true
     }
   }, [selectedAccountId, showToast])
+
+  const handleToggleHidden = useCallback(
+    async (h: HoldingWithAccount, nextHidden: boolean) => {
+      if (!h.portfolioId || togglingHiddenId) return
+      setTogglingHiddenId(h.id)
+      try {
+        await api.updateHolding(h.portfolioId, h.id, { hidden: nextHidden })
+        await loadHoldings()
+        await onHoldingsChange?.()
+        await onRefreshAvailableFunds()
+        const label = h.symbol || h.name || "该资产"
+        showToast(
+          nextHidden
+            ? `已隐藏 ${label}，不计入总资产与统计`
+            : `已恢复显示 ${label}`,
+          "success"
+        )
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : nextHidden ? "隐藏资产失败" : "恢复显示失败", "error")
+      } finally {
+        setTogglingHiddenId(null)
+      }
+    },
+    [togglingHiddenId, loadHoldings, onHoldingsChange, onRefreshAvailableFunds, showToast]
+  )
 
   const handleAddHolding = useCallback(
     async (h: Omit<Holding, "id">) => {
@@ -177,9 +204,18 @@ export default function AccountView({
     setFilter(DEFAULT_HOLDINGS_FILTER)
   }, [])
 
+  const visibleHoldings = useMemo(
+    () => (holdings || []).filter((h) => !h.hidden),
+    [holdings]
+  )
+  const hiddenHoldings = useMemo(
+    () => (holdings || []).filter((h) => Boolean(h.hidden)),
+    [holdings]
+  )
+
   const filterOptions = useMemo(
-    () => extractHoldingsFilterOptions(holdings || [], accounts),
-    [holdings, accounts]
+    () => extractHoldingsFilterOptions(visibleHoldings, accounts),
+    [visibleHoldings, accounts]
   )
   const effectiveFilter = useMemo<HoldingsFilterState>(
     () => ({
@@ -196,7 +232,7 @@ export default function AccountView({
   )
   const filteredHoldings = useMemo(() => {
     const base = filterAndSortHoldings(
-      holdings || [],
+      visibleHoldings,
       effectiveFilter,
       displayCurrency,
       exchangeRates
@@ -207,7 +243,7 @@ export default function AccountView({
       return managementFilter === "api" ? isAPI : !isAPI
     })
   }, [
-    holdings,
+    visibleHoldings,
     effectiveFilter,
     displayCurrency,
     exchangeRates,
@@ -406,6 +442,17 @@ export default function AccountView({
                     className={cn(ACTION_PILL, "hover:bg-[#EEF2FF] hover:text-[#3730A3]")}
                   >
                     标签
+                  </button>
+                )}
+                {h.portfolioId && (
+                  <button
+                    type="button"
+                    disabled={togglingHiddenId === h.id}
+                    onClick={() => void handleToggleHidden(h, true)}
+                    className={cn(ACTION_PILL, "hover:bg-slate-100 hover:text-[#14161A]")}
+                    title="隐藏此资产，不计入总资产与统计"
+                  >
+                    隐藏
                   </button>
                 )}
                 <span
@@ -651,6 +698,17 @@ export default function AccountView({
                   标签
                 </button>
               )}
+              {h.portfolioId && (
+                <button
+                  type="button"
+                  disabled={togglingHiddenId === h.id}
+                  onClick={() => void handleToggleHidden(h, true)}
+                  className={cn(ACTION_PILL, "hover:bg-slate-100 hover:text-[#14161A]")}
+                  title="隐藏此资产，不计入总资产与统计"
+                >
+                  隐藏
+                </button>
+              )}
               <span
                 className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
                 title="该账户由 API 自动同步管理，不支持手工修改"
@@ -781,12 +839,27 @@ export default function AccountView({
         <div className={cn(CARD_HEADER_CLASS, "flex-wrap")}>
           <div className="flex items-center gap-2.5">
             <h3 className={SECTION_TITLE_CLASS}>持仓明细</h3>
-            {holdings && holdings.length > 0 && (
+            {visibleHoldings.length > 0 && (
               <span className={BADGE_NEUTRAL}>
                 {isFiltered || managementFilter !== "all"
-                  ? `${filteredHoldings.length}/${holdings.length} 项`
-                  : `${holdings.length} 项`}
+                  ? `${filteredHoldings.length}/${visibleHoldings.length} 项`
+                  : `${visibleHoldings.length} 项`}
               </span>
+            )}
+            {hiddenHoldings.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHidden((prev) => !prev)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors",
+                  showHidden
+                    ? "border-slate-300 bg-slate-100 text-[#14161A]"
+                    : "border-[#E6E9EF] bg-white text-[#5A6272] hover:bg-[#F5F7FA] hover:text-[#14161A]"
+                )}
+              >
+                <EyeOff className="h-3 w-3" />
+                {showHidden ? `收起已隐藏 (${hiddenHoldings.length})` : `已隐藏 ${hiddenHoldings.length} 项`}
+              </button>
             )}
           </div>
           {isSelectedAccountAPI ? (
@@ -809,12 +882,72 @@ export default function AccountView({
           )}
         </div>
 
-        {holdings && holdings.length > 0 && (
+        {showHidden && hiddenHoldings.length > 0 && (
+          <div className="border-b border-[#EEF0F4] bg-[#FAFBFD] px-4 py-3 sm:px-6">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[#5A6272]">
+                <EyeOff className="h-3.5 w-3.5 text-[#767E8F]" />
+                <span>已隐藏资产（{hiddenHoldings.length} 项）</span>
+                <span className="font-normal text-[#9AA2B1]">· 不计入总资产、收益、快照与通知</span>
+              </div>
+            </div>
+            <div className="divide-y divide-[#EEF0F4] rounded-xl border border-[#E6E9EF] bg-white">
+              {hiddenHoldings.map((h) => (
+                <div
+                  key={h.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <AssetIcon assetId={h.assetId} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-mono font-medium text-[#374151]">
+                          {h.symbol || h.name || "未命名资产"}
+                        </span>
+                        <span className={BADGE_CURRENCY}>{h.currency || "CNY"}</span>
+                        {!selectedAccount && h.accountName && (
+                          <span className={BADGE_NEUTRAL}>{h.accountName}</span>
+                        )}
+                      </div>
+                      {h.symbol && h.name && h.name !== h.symbol && (
+                        <p className="truncate text-[11px] text-[#767E8F]">{h.name}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="text-right font-mono text-[#5A6272]">
+                      <p className="privacy-sensitive font-medium">
+                        {formatCurrencyByCode(h.value, h.currency || "CNY")}
+                      </p>
+                      {toDecimal(h.shares).isPositive() && (
+                        <p className="text-[11px] text-[#9AA2B1]">× {formatShares(h.shares)}</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={togglingHiddenId === h.id}
+                      onClick={() => void handleToggleHidden(h, false)}
+                      className={cn(
+                        ACTION_PILL,
+                        "inline-flex items-center gap-1 border border-[#DCE0E8] bg-white text-[#14161A] hover:bg-indigo-50 hover:text-indigo-700"
+                      )}
+                    >
+                      <Eye className="h-3 w-3" />
+                      恢复显示
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {visibleHoldings.length > 0 && (
           <HoldingsToolbar
             filter={effectiveFilter}
             onChange={handleFilterChange}
             onReset={handleResetFilter}
-            totalCount={holdings.length}
+            totalCount={visibleHoldings.length}
             filteredCount={filteredHoldings.length}
             currencies={filterOptions.currencies}
             accountOptions={filterOptions.accountOptions}
@@ -852,10 +985,12 @@ export default function AccountView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F1F3F6] bg-white text-[#14161A]">
-                {holdings.length === 0 ? (
+                {visibleHoldings.length === 0 ? (
                   <tr>
                     <td colSpan={colSpan} className="px-6 py-14 text-center text-sm text-[#9AA2B1]">
-                      暂无持仓数据，点击“录入资产”开始
+                      {hiddenHoldings.length > 0
+                        ? `当前所有持仓已隐藏（共 ${hiddenHoldings.length} 项），可点击上方“已隐藏”按钮恢复显示`
+                        : "暂无持仓数据，点击“录入资产”开始"}
                     </td>
                   </tr>
                 ) : filteredHoldings.length === 0 ? (
@@ -898,9 +1033,11 @@ export default function AccountView({
           </div>
         ) : (
           <div className="divide-y divide-[#EEF0F4] bg-white">
-            {holdings.length === 0 ? (
+            {visibleHoldings.length === 0 ? (
               <div className="px-4 py-12 text-center text-sm text-[#9AA2B1]">
-                暂无持仓数据，点击“录入资产”开始
+                {hiddenHoldings.length > 0
+                  ? `当前所有持仓已隐藏（共 ${hiddenHoldings.length} 项），可点击上方“已隐藏”按钮恢复显示`
+                  : "暂无持仓数据，点击“录入资产”开始"}
               </div>
             ) : filteredHoldings.length === 0 ? (
               <div className="px-4 py-12 text-center text-sm text-[#9AA2B1]">
