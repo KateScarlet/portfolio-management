@@ -1,7 +1,23 @@
-import { fireEvent, render, screen } from "@testing-library/react"
-import { describe, expect, it, vi } from "vite-plus/test"
-import type { PortfolioSummary } from "../types"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { ReactNode } from "react"
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test"
+import * as api from "../api"
+import type { PortfolioAnalytics, PortfolioSummary } from "../types"
 import SummaryDashboard from "./SummaryDashboard"
+
+vi.mock("../api", () => ({
+  fetchSummaryAnalytics: vi.fn(),
+}))
+
+vi.mock("recharts", async () => {
+  const actual = await vi.importActual<typeof import("recharts")>("recharts")
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children }: { children: ReactNode }) => (
+      <div style={{ width: 800, height: 320 }}>{children}</div>
+    ),
+  }
+})
 
 const summary: PortfolioSummary = {
   total: "150000",
@@ -30,7 +46,73 @@ const summary: PortfolioSummary = {
   ],
 }
 
+const SAMPLE_SUMMARY_ANALYTICS: PortfolioAnalytics = {
+  currency: "CNY",
+  range: "ALL",
+  riskFreeRate: 0.02,
+  pointCount: 3,
+  snapshotCount: 2,
+  spanDays: 60,
+  series: [
+    {
+      timestamp: "2026-10-01T00:00:00Z",
+      date: "2026-10-01",
+      total: "120000",
+      principal: "120000",
+      profit: "0",
+      nav: 1.0,
+      twr: 0,
+      drawdown: 0,
+      isLive: false,
+    },
+    {
+      timestamp: "2026-11-01T00:00:00Z",
+      date: "2026-11-01",
+      total: "135000",
+      principal: "120000",
+      profit: "15000",
+      nav: 1.125,
+      twr: 0.125,
+      drawdown: 0,
+      isLive: false,
+    },
+    {
+      timestamp: "2026-12-01T00:00:00Z",
+      date: "2026-12-01",
+      total: "150000",
+      principal: "120000",
+      profit: "30000",
+      nav: 1.25,
+      twr: 0.25,
+      drawdown: 0,
+      isLive: true,
+    },
+  ],
+  metrics: {
+    currentTotal: "150000",
+    currentPrincipal: "120000",
+    netProfit: "30000",
+    periodProfit: "30000",
+    simpleReturn: 0.25,
+    twr: 0.25,
+    annualizedReturn: 2.8,
+    xirr: 2.8,
+    maxDrawdown: 0,
+    currentDrawdown: 0,
+    volatility: 0.12,
+    sharpeRatio: 2.1,
+    sortinoRatio: null,
+    calmarRatio: null,
+    winRate: 1,
+  },
+}
+
 describe("SummaryDashboard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(api.fetchSummaryAnalytics).mockResolvedValue(SAMPLE_SUMMARY_ANALYTICS)
+  })
+
   it("provides loading and retry feedback", () => {
     const { rerender } = render(
       <SummaryDashboard
@@ -59,7 +141,7 @@ describe("SummaryDashboard", () => {
     expect(onRetry).toHaveBeenCalledOnce()
   })
 
-  it("shows aggregate performance, allocation, and portfolios ordered by value", () => {
+  it("shows aggregate performance, allocation, and portfolios ordered by value", async () => {
     render(
       <SummaryDashboard
         summary={summary}
@@ -77,9 +159,48 @@ describe("SummaryDashboard", () => {
       .getAllByRole("heading", { level: 4 })
       .map((node) => node.textContent)
     expect(portfolioNames).toEqual(["长期增长", "稳健组合"])
+
+    await waitFor(() =>
+      expect(api.fetchSummaryAnalytics).toHaveBeenCalledWith({
+        range: "ALL",
+        currency: "CNY",
+      })
+    )
+    await waitFor(() => expect(screen.getByText("全局净值曲线与收益分析")).toBeInTheDocument())
+    expect(screen.getByText("单位净值 1.2500")).toBeInTheDocument()
   })
 
-  it("closes with Escape and restores page scrolling on unmount", () => {
+  it("refetches global aggregate analytics when switching range or benchmark", async () => {
+    render(
+      <SummaryDashboard
+        summary={summary}
+        colorScheme="green-up"
+        displayCurrency="CNY"
+        onClose={vi.fn()}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("单位净值 1.2500")).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole("button", { name: "近3月" }))
+    await waitFor(() =>
+      expect(api.fetchSummaryAnalytics).toHaveBeenCalledWith({
+        range: "3M",
+        currency: "CNY",
+      })
+    )
+
+    fireEvent.change(screen.getByLabelText("全局对比基准"), { target: { value: "CSI300" } })
+    await waitFor(() =>
+      expect(api.fetchSummaryAnalytics).toHaveBeenCalledWith({
+        range: "3M",
+        currency: "CNY",
+        benchmark: "CSI300",
+      })
+    )
+  })
+
+  it("closes with Escape and restores page scrolling on unmount", async () => {
     const onClose = vi.fn()
     const { unmount } = render(
       <SummaryDashboard
@@ -94,6 +215,7 @@ describe("SummaryDashboard", () => {
     fireEvent.keyDown(document, { key: "Escape" })
     expect(onClose).toHaveBeenCalledOnce()
 
+    await waitFor(() => expect(api.fetchSummaryAnalytics).toHaveBeenCalledOnce())
     unmount()
     expect(document.body.style.overflow).toBe("")
   })

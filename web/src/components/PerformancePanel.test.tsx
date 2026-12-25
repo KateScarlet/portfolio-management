@@ -325,4 +325,96 @@ describe("PerformancePanel", () => {
     await waitFor(() => expect(screen.getByText("+21.00%")).toBeInTheDocument())
     expect(screen.getByText("自动快照 · 每日 21:00")).toBeInTheDocument()
   })
+
+  it("fetches benchmark data when selected and displays comparison metrics", async () => {
+    vi.mocked(api.fetchPortfolioAnalytics)
+      .mockResolvedValueOnce(SAMPLE_ANALYTICS)
+      .mockResolvedValueOnce({
+        ...SAMPLE_ANALYTICS,
+        series: SAMPLE_ANALYTICS.series.map((p, i) => ({
+          ...p,
+          benchmarkNav: 1 + i * 0.04,
+          benchmarkTwr: i * 0.04,
+          benchmarkDrawdown: 0,
+        })),
+        benchmark: {
+          id: "SP500",
+          name: "标普 500",
+          symbol: "^GSPC",
+          currency: "USD",
+          return: 0.12,
+          annualizedReturn: 0.4,
+          excessReturn: 0.09,
+          alpha: 0.15,
+          beta: 0.85,
+          maxDrawdown: -0.05,
+          volatility: 0.14,
+          informationRatio: 1.25,
+        },
+      })
+
+    render(
+      <PerformancePanel
+        portfolioId="p1"
+        displayCurrency="CNY"
+        colorScheme="green-up"
+        onSaveRecord={vi.fn()}
+        refreshToken="3:121000:100000"
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("+21.00%")).toBeInTheDocument())
+
+    fireEvent.change(screen.getByLabelText("对比基准"), { target: { value: "SP500" } })
+    await waitFor(() =>
+      expect(api.fetchPortfolioAnalytics).toHaveBeenCalledWith("p1", {
+        range: "ALL",
+        currency: "CNY",
+        benchmark: "SP500",
+      })
+    )
+    await waitFor(() => expect(screen.getByText("对比基准 · 标普 500")).toBeInTheDocument())
+    expect(screen.getByText("超额收益")).toBeInTheDocument()
+    expect(screen.getByText("+9.00%")).toBeInTheDocument()
+    expect(screen.getByText("年化 Alpha")).toBeInTheDocument()
+    expect(screen.getByText("+15.00%")).toBeInTheDocument()
+    expect(screen.getByText("0.85")).toBeInTheDocument()
+    expect(screen.getByText("1.25")).toBeInTheDocument()
+  })
+
+  it("renders graceful benchmark warning without breaking KPI metrics when benchmark fails", async () => {
+    vi.mocked(api.fetchPortfolioAnalytics).mockResolvedValueOnce({
+      ...SAMPLE_ANALYTICS,
+      benchmark: {
+        id: "CSI300",
+        name: "沪深 300",
+        symbol: "000300.SH",
+        currency: "CNY",
+        return: null,
+        annualizedReturn: null,
+        excessReturn: null,
+        alpha: null,
+        beta: null,
+        maxDrawdown: null,
+        volatility: null,
+        informationRatio: null,
+        error: "基准历史行情暂不可用",
+      },
+    })
+
+    render(
+      <PerformancePanel
+        portfolioId="p1"
+        displayCurrency="CNY"
+        colorScheme="green-up"
+        onSaveRecord={vi.fn()}
+        refreshToken="3:121000:100000"
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("+21.00%")).toBeInTheDocument())
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "基准「沪深 300」数据暂不可用：基准历史行情暂不可用"
+    )
+  })
 })

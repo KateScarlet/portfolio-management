@@ -3,7 +3,11 @@ package yahoo
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -40,6 +44,10 @@ func (c *Client) FetchExchangeRate(pair string) (decimal.Decimal, error) {
 	return fetchExchangeRate(pair)
 }
 
+func (c *Client) FetchHistory(symbol, market string, start, end time.Time) ([]marketsource.HistoricalPoint, error) {
+	return fetchHistory(symbol, market, start, end)
+}
+
 type yahooChartResponse struct {
 	Chart struct {
 		Result []struct {
@@ -52,6 +60,97 @@ type yahooChartResponse struct {
 			} `json:"meta"`
 		} `json:"result"`
 	} `json:"chart"`
+}
+
+type yahooHistoryResponse struct {
+	Chart struct {
+		Result []struct {
+			Timestamp  []int64 `json:"timestamp"`
+			Indicators struct {
+				Quote []struct {
+					Close []*float64 `json:"close"`
+				} `json:"quote"`
+				AdjClose []struct {
+					AdjClose []*float64 `json:"adjclose"`
+				} `json:"adjclose"`
+			} `json:"indicators"`
+		} `json:"result"`
+	} `json:"chart"`
+}
+
+func resolveHistorySymbol(symbol, market string) string {
+	trimmed := strings.TrimSpace(symbol)
+	if strings.EqualFold(trimmed, "000300.SH") {
+		return "000300.SS"
+	}
+	if strings.HasPrefix(trimmed, "^") {
+		return trimmed
+	}
+	return marketsource.NormalizeForSource(trimmed, market, "yahoo")
+}
+
+func parseHistoryResponse(resp *yahooHistoryResponse) ([]marketsource.HistoricalPoint, error) {
+	if resp == nil || len(resp.Chart.Result) == 0 {
+		return nil, fmt.Errorf("yahoo history returned empty result")
+	}
+	res := resp.Chart.Result[0]
+	n := len(res.Timestamp)
+	if n == 0 {
+		return nil, fmt.Errorf("yahoo history returned no timestamps")
+	}
+
+	var closes []*float64
+	if len(res.Indicators.AdjClose) > 0 && len(res.Indicators.AdjClose[0].AdjClose) == n {
+		closes = res.Indicators.AdjClose[0].AdjClose
+	} else if len(res.Indicators.Quote) > 0 && len(res.Indicators.Quote[0].Close) == n {
+		closes = res.Indicators.Quote[0].Close
+	}
+	if len(closes) == 0 {
+		return nil, fmt.Errorf("yahoo history returned no close prices")
+	}
+
+	byDate := make(map[string]decimal.Decimal, n)
+	for i := range n {
+		c := closes[i]
+		if c == nil || math.IsNaN(*c) || math.IsInf(*c, 0) || *c <= 0 {
+			continue
+		}
+		date := time.Unix(res.Timestamp[i], 0).UTC().Format("2006-01-02")
+		byDate[date] = decimal.NewFromFloat(*c)
+	}
+	if len(byDate) == 0 {
+		return nil, fmt.Errorf("yahoo history contained no valid positive close prices")
+	}
+
+	points := make([]marketsource.HistoricalPoint, 0, len(byDate))
+	for date, closeVal := range byDate {
+		points = append(points, marketsource.HistoricalPoint{Date: date, Close: closeVal})
+	}
+	slices.SortFunc(points, func(a, b marketsource.HistoricalPoint) int {
+		return strings.Compare(a.Date, b.Date)
+	})
+	return points, nil
+}
+
+func fetchHistory(symbol, market string, start, end time.Time) ([]marketsource.HistoricalPoint, error) {
+	if httpClient == nil {
+		return nil, fmt.Errorf("yahoo client not initialized, call yahoo.Init() first")
+	}
+	querySymbol := resolveHistorySymbol(symbol, market)
+	var result yahooHistoryResponse
+	resp, err := httpClient.R().
+		SetQueryParam("period1", strconv.FormatInt(start.UTC().Unix(), 10)).
+		SetQueryParam("period2", strconv.FormatInt(end.UTC().Add(24*time.Hour).Unix(), 10)).
+		SetQueryParam("interval", "1d").
+		SetResult(&result).
+		Get(fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s", url.PathEscape(querySymbol)))
+	if err != nil {
+		return nil, fmt.Errorf("yahoo history request failed: %w", err)
+	}
+	if resp.IsStatusFailure() {
+		return nil, fmt.Errorf("yahoo history returned status %d", resp.StatusCode())
+	}
+	return parseHistoryResponse(&result)
 }
 
 func fetchQuote(symbol, market string) (*marketsource.Quote, error) {

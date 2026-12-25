@@ -14,15 +14,10 @@ import (
 )
 
 // AssetOrder defines the canonical display order for asset classes in alerts and summaries.
-var AssetOrder = []string{"stocks", "bonds", "cash", "commodities"}
+var AssetOrder = models.AssetOrder
 
 // AssetNames maps asset class IDs to localized display names.
-var AssetNames = map[string]string{
-	"stocks":      "股票",
-	"bonds":       "债券",
-	"cash":        "现金",
-	"commodities": "商品",
-}
+var AssetNames = models.AssetShortNames
 
 // DriftItem holds a formatted drift alert alongside its unrounded percentage difference.
 type DriftItem struct {
@@ -39,11 +34,9 @@ type DriftSnapshot struct {
 // ParseTargetPcts parses target allocation percentages from portfolio settings,
 // defaulting each asset class to 25% and normalizing to 100% when the sum differs.
 func ParseTargetPcts(settings map[string]string) map[string]decimal.Decimal {
-	targetPcts := map[string]decimal.Decimal{
-		"stocks":      decimal.NewFromInt(25),
-		"bonds":       decimal.NewFromInt(25),
-		"cash":        decimal.NewFromInt(25),
-		"commodities": decimal.NewFromInt(25),
+	targetPcts := make(map[string]decimal.Decimal, len(AssetOrder))
+	for _, id := range AssetOrder {
+		targetPcts[id] = decimal.NewFromInt(25)
 	}
 	for _, id := range AssetOrder {
 		if v := settings["target"+strings.ToUpper(id[:1])+id[1:]]; v != "" {
@@ -110,12 +103,7 @@ func computeAssetsAndTotal(
 		}
 	}
 
-	assets := map[string]decimal.Decimal{
-		"stocks":      decimal.Zero,
-		"bonds":       decimal.Zero,
-		"cash":        decimal.Zero,
-		"commodities": decimal.Zero,
-	}
+	assets := models.NewZeroAssetMap()
 	total := decimal.Zero
 	for i := range converted {
 		h := &converted[i]

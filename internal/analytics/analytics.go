@@ -71,16 +71,19 @@ type ComputeInput struct {
 
 // SeriesPoint represents a single point in the returned chart series.
 type SeriesPoint struct {
-	Timestamp time.Time                  `json:"timestamp"`
-	Date      string                     `json:"date"`
-	Total     decimal.Decimal            `json:"total"`
-	Principal decimal.Decimal            `json:"principal"`
-	Profit    decimal.Decimal            `json:"profit"`
-	NAV       float64                    `json:"nav"`
-	TWR       float64                    `json:"twr"`
-	Drawdown  float64                    `json:"drawdown"`
-	Assets    map[string]decimal.Decimal `json:"assets,omitempty"`
-	IsLive    bool                       `json:"isLive"`
+	Timestamp         time.Time                  `json:"timestamp"`
+	Date              string                     `json:"date"`
+	Total             decimal.Decimal            `json:"total"`
+	Principal         decimal.Decimal            `json:"principal"`
+	Profit            decimal.Decimal            `json:"profit"`
+	NAV               float64                    `json:"nav"`
+	TWR               float64                    `json:"twr"`
+	Drawdown          float64                    `json:"drawdown"`
+	BenchmarkNAV      *float64                   `json:"benchmarkNav,omitempty"`
+	BenchmarkTWR      *float64                   `json:"benchmarkTwr,omitempty"`
+	BenchmarkDrawdown *float64                   `json:"benchmarkDrawdown,omitempty"`
+	Assets            map[string]decimal.Decimal `json:"assets,omitempty"`
+	IsLive            bool                       `json:"isLive"`
 }
 
 // Metrics contains institutional-style performance and risk metrics over the selected window.
@@ -106,14 +109,15 @@ type Metrics struct {
 
 // Result is the complete analytics payload returned to API callers.
 type Result struct {
-	Currency      string        `json:"currency"`
-	Range         string        `json:"range"`
-	RiskFreeRate  float64       `json:"riskFreeRate"`
-	PointCount    int           `json:"pointCount"`
-	SnapshotCount int           `json:"snapshotCount"`
-	SpanDays      float64       `json:"spanDays"`
-	Series        []SeriesPoint `json:"series"`
-	Metrics       Metrics       `json:"metrics"`
+	Currency      string               `json:"currency"`
+	Range         string               `json:"range"`
+	RiskFreeRate  float64              `json:"riskFreeRate"`
+	PointCount    int                  `json:"pointCount"`
+	SnapshotCount int                  `json:"snapshotCount"`
+	SpanDays      float64              `json:"spanDays"`
+	Series        []SeriesPoint        `json:"series"`
+	Metrics       Metrics              `json:"metrics"`
+	Benchmark     *BenchmarkComparison `json:"benchmark,omitempty"`
 }
 
 // Compute builds the time-weighted unit NAV curve, drawdown series, and performance metrics.

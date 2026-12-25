@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import { PortfolioSummary, ASSET_DEFINITIONS, AssetId, ColorScheme } from "../types"
 import { cn, formatCurrencyByCode, toDecimal } from "../utils"
+import SummaryAnalyticsSection from "./performance/SummaryAnalyticsSection"
 import { Modal, ModalHeader } from "./ui/Modal"
 import { BADGE_NEUTRAL, BTN_PRIMARY, CARD_CLASS } from "./ui/styles"
 
@@ -330,6 +331,10 @@ export default function SummaryDashboard({
             )}
           </section>
         </div>
+
+        {summary.portfolios.length > 0 && (
+          <SummaryAnalyticsSection displayCurrency={displayCurrency} colorScheme={colorScheme} />
+        )}
       </div>
     </DialogFrame>
   )

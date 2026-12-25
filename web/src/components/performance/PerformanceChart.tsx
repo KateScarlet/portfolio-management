@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import { AnalyticsSeriesPoint, ColorScheme } from "../../types"
+import type { AnalyticsBenchmark, AnalyticsSeriesPoint, ColorScheme } from "../../types"
 import { cn, formatCurrencyByCode, formatPercent, getProfitColor, toDecimal } from "../../utils"
 import { useMediaQuery } from "../../hooks/useMediaQuery"
 
@@ -21,12 +21,14 @@ interface PerformanceChartProps {
   mode: ChartMode
   displayCurrency: string
   colorScheme: ColorScheme
+  benchmark?: AnalyticsBenchmark
 }
 
 interface ChartDatum extends AnalyticsSeriesPoint {
   totalNum: number
   principalNum: number
   drawdownPct: number
+  benchmarkDrawdownPct?: number
 }
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
@@ -61,12 +63,24 @@ interface CustomTooltipProps {
   payload?: Array<{ payload: ChartDatum }>
   displayCurrency: string
   colorScheme: ColorScheme
+  benchmark?: AnalyticsBenchmark
 }
 
-function CustomTooltip({ active, payload, displayCurrency, colorScheme }: CustomTooltipProps) {
+function CustomTooltip({
+  active,
+  payload,
+  displayCurrency,
+  colorScheme,
+  benchmark,
+}: CustomTooltipProps) {
   if (!active || !payload || payload.length === 0) return null
   const point = payload[0].payload
   const isTwrPos = point.twr >= 0
+  const hasBenchPoint = Boolean(
+    benchmark && !benchmark.error && point.benchmarkNav != null && point.benchmarkTwr != null
+  )
+  const benchTwr = point.benchmarkTwr ?? 0
+  const excessTwr = point.twr - benchTwr
 
   return (
     <div className="min-w-44 max-w-[calc(100vw-3rem)] rounded-xl border border-[#E6E9EF] bg-white/95 p-3 text-xs shadow-[0_12px_30px_-8px_rgba(15,23,42,0.16)] backdrop-blur-sm sm:min-w-52">
@@ -110,6 +124,31 @@ function CustomTooltip({ active, payload, displayCurrency, colorScheme }: Custom
             {formatPercent(point.drawdown)}
           </span>
         </div>
+
+        {hasBenchPoint && benchmark && (
+          <div className="mt-1.5 space-y-1.5 border-t border-[#EEF0F4] pt-1.5">
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-sans text-indigo-700">{benchmark.name} 净值</span>
+              <span className="font-semibold text-indigo-700">
+                {point.benchmarkNav?.toFixed(4)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-sans text-[#767E8F]">{benchmark.name} 收益</span>
+              <span className={cn("font-medium", getProfitColor(benchTwr >= 0, colorScheme))}>
+                {benchTwr > 0 ? "+" : ""}
+                {formatPercent(benchTwr)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-sans text-[#767E8F]">超额收益</span>
+              <span className={cn("font-semibold", getProfitColor(excessTwr >= 0, colorScheme))}>
+                {excessTwr > 0 ? "+" : ""}
+                {formatPercent(excessTwr)}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -120,6 +159,7 @@ export default function PerformanceChart({
   mode,
   displayCurrency,
   colorScheme,
+  benchmark,
 }: PerformanceChartProps) {
   const isSmUp = useMediaQuery("(min-width: 640px)")
   const rawId = useId()
@@ -135,9 +175,24 @@ export default function PerformanceChart({
         totalNum: toDecimal(p.total).toNumber(),
         principalNum: toDecimal(p.principal).toNumber(),
         drawdownPct: p.drawdown * 100,
+        benchmarkDrawdownPct: p.benchmarkDrawdown != null ? p.benchmarkDrawdown * 100 : undefined,
       })),
     [series]
   )
+
+  const hasBenchmarkSeries = Boolean(
+    benchmark && !benchmark.error && series.some((p) => p.benchmarkNav != null)
+  )
+
+  const minDrawdownPct = useMemo(() => {
+    const vals = [-1, ...data.map((d) => d.drawdownPct)]
+    if (hasBenchmarkSeries) {
+      for (const d of data) {
+        if (d.benchmarkDrawdownPct != null) vals.push(d.benchmarkDrawdownPct)
+      }
+    }
+    return Math.min(...vals) * 1.1
+  }, [data, hasBenchmarkSeries])
 
   const chartMargin = isSmUp
     ? { top: 12, right: 12, left: 4, bottom: 4 }
@@ -153,6 +208,15 @@ export default function PerformanceChart({
               <span className="h-0.5 w-3.5 rounded-full bg-[#14161A]" aria-hidden="true" />
               单位净值
             </span>
+            {hasBenchmarkSeries && benchmark && (
+              <span className="inline-flex items-center gap-1.5 text-indigo-700">
+                <span
+                  className="w-3.5 border-t-2 border-dashed border-[#4F46E5]"
+                  aria-hidden="true"
+                />
+                {benchmark.name}
+              </span>
+            )}
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3.5 border-t border-dashed border-[#BFC6D2]" aria-hidden="true" />
               基准 1.0000
@@ -175,10 +239,21 @@ export default function PerformanceChart({
           </>
         )}
         {mode === "drawdown" && (
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-3.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
-            相对峰值回撤
-          </span>
+          <>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-3.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
+              相对峰值回撤
+            </span>
+            {hasBenchmarkSeries && benchmark && (
+              <span className="inline-flex items-center gap-1.5 text-indigo-700">
+                <span
+                  className="w-3.5 border-t-2 border-dashed border-[#4F46E5]"
+                  aria-hidden="true"
+                />
+                {benchmark.name} 回撤
+              </span>
+            )}
+          </>
         )}
       </div>
       <div className={cn("h-60 w-full sm:h-80", mode === "value" && "privacy-chart-yaxis")}>
@@ -223,7 +298,11 @@ export default function PerformanceChart({
                 <Tooltip
                   allowEscapeViewBox={{ x: false, y: false }}
                   content={
-                    <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
+                    <CustomTooltip
+                      displayCurrency={displayCurrency}
+                      colorScheme={colorScheme}
+                      benchmark={benchmark}
+                    />
                   }
                 />
                 <Area
@@ -237,6 +316,20 @@ export default function PerformanceChart({
                   dot={false}
                   activeDot={{ r: 4, fill: "#14161A", stroke: "#fff", strokeWidth: 2 }}
                 />
+                {hasBenchmarkSeries && benchmark && (
+                  <Line
+                    type="monotone"
+                    dataKey="benchmarkNav"
+                    name={benchmark.name}
+                    stroke="#4F46E5"
+                    strokeWidth={1.75}
+                    strokeDasharray="5 3"
+                    animationDuration={300}
+                    dot={false}
+                    connectNulls
+                    activeDot={{ r: 3.5, fill: "#4F46E5", stroke: "#fff", strokeWidth: 1.5 }}
+                  />
+                )}
               </>
             )}
 
@@ -253,7 +346,11 @@ export default function PerformanceChart({
                 <Tooltip
                   allowEscapeViewBox={{ x: false, y: false }}
                   content={
-                    <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
+                    <CustomTooltip
+                      displayCurrency={displayCurrency}
+                      colorScheme={colorScheme}
+                      benchmark={benchmark}
+                    />
                   }
                 />
                 <Area
@@ -284,7 +381,7 @@ export default function PerformanceChart({
             {mode === "drawdown" && (
               <>
                 <YAxis
-                  domain={[Math.min(-1, ...data.map((d) => d.drawdownPct)) * 1.1, 0]}
+                  domain={[minDrawdownPct, 0]}
                   tickFormatter={(v: number) => `${v.toFixed(1)}%`}
                   tick={{ fontSize: tickFontSize, fill: "#767E8F", fontFamily: "var(--font-mono)" }}
                   axisLine={false}
@@ -295,7 +392,11 @@ export default function PerformanceChart({
                 <Tooltip
                   allowEscapeViewBox={{ x: false, y: false }}
                   content={
-                    <CustomTooltip displayCurrency={displayCurrency} colorScheme={colorScheme} />
+                    <CustomTooltip
+                      displayCurrency={displayCurrency}
+                      colorScheme={colorScheme}
+                      benchmark={benchmark}
+                    />
                   }
                 />
                 <Area
@@ -310,6 +411,20 @@ export default function PerformanceChart({
                   dot={false}
                   activeDot={{ r: 4, fill: "#DC2626", stroke: "#fff", strokeWidth: 2 }}
                 />
+                {hasBenchmarkSeries && benchmark && (
+                  <Line
+                    type="monotone"
+                    dataKey="benchmarkDrawdownPct"
+                    name={`${benchmark.name} 回撤`}
+                    stroke="#4F46E5"
+                    strokeWidth={1.5}
+                    strokeDasharray="5 3"
+                    animationDuration={300}
+                    dot={false}
+                    connectNulls
+                    activeDot={{ r: 3.5, fill: "#4F46E5", stroke: "#fff", strokeWidth: 1.5 }}
+                  />
+                )}
               </>
             )}
           </ComposedChart>

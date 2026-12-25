@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -525,4 +526,95 @@ func fetchFundName(queryCode string) string {
 		return queryCode
 	}
 	return resp.Data[0].SHORTNAME
+}
+
+type eastmoneyKlineResponse struct {
+	RC   int `json:"rc"`
+	Data *struct {
+		Klines []string `json:"klines"`
+	} `json:"data"`
+}
+
+func resolveHistorySecid(symbol, market string) (string, error) {
+	upper := strings.ToUpper(strings.TrimSpace(symbol))
+	mkt := strings.ToUpper(strings.TrimSpace(market))
+	switch upper {
+	case "000300.SH", "000300.SS":
+		return "1.000300", nil
+	case "000300":
+		if mkt == "" || mkt == "CN" {
+			return "1.000300", nil
+		}
+	case "^GSPC", "SPX":
+		return "100.SPX", nil
+	case "^NDX", "NDX":
+		return "100.NDX", nil
+	case "^HSI", "HSI":
+		return "100.HSI", nil
+	}
+	return "", fmt.Errorf("eastmoney history not supported for symbol %s (%s)", symbol, market)
+}
+
+func parseKlineLines(klines []string) ([]marketsource.HistoricalPoint, error) {
+	byDate := make(map[string]decimal.Decimal, len(klines))
+	for _, line := range klines {
+		parts := strings.Split(line, ",")
+		if len(parts) < 3 {
+			continue
+		}
+		dateStr := strings.TrimSpace(parts[0])
+		if _, err := time.Parse("2006-01-02", dateStr); err != nil {
+			continue
+		}
+		closeVal, err := decimal.NewFromString(strings.TrimSpace(parts[2]))
+		if err != nil || !closeVal.IsPositive() {
+			continue
+		}
+		byDate[dateStr] = closeVal
+	}
+	if len(byDate) == 0 {
+		return nil, fmt.Errorf("eastmoney kline contained no valid historical points")
+	}
+
+	points := make([]marketsource.HistoricalPoint, 0, len(byDate))
+	for date, closeVal := range byDate {
+		points = append(points, marketsource.HistoricalPoint{Date: date, Close: closeVal})
+	}
+	slices.SortFunc(points, func(a, b marketsource.HistoricalPoint) int {
+		return strings.Compare(a.Date, b.Date)
+	})
+	return points, nil
+}
+
+// FetchHistory retrieves daily close prices for supported benchmark index symbols.
+func (c *Client) FetchHistory(symbol, market string, start, end time.Time) ([]marketsource.HistoricalPoint, error) {
+	if httpClient == nil {
+		return nil, fmt.Errorf("eastmoney client not initialized")
+	}
+	secid, err := resolveHistorySecid(symbol, market)
+	if err != nil {
+		return nil, err
+	}
+
+	var resp eastmoneyKlineResponse
+	r, err := httpClient.R().
+		SetQueryParam("secid", secid).
+		SetQueryParam("fields1", "f1,f2,f3,f4,f5,f6").
+		SetQueryParam("fields2", "f51,f52,f53,f54,f55,f56").
+		SetQueryParam("klt", "101").
+		SetQueryParam("fqt", "1").
+		SetQueryParam("beg", start.UTC().Format("20060102")).
+		SetQueryParam("end", end.UTC().Format("20060102")).
+		SetResult(&resp).
+		Get("https://push2his.eastmoney.com/api/qt/stock/kline/get")
+	if err != nil {
+		return nil, fmt.Errorf("eastmoney kline request failed: %w", err)
+	}
+	if r.IsStatusFailure() {
+		return nil, fmt.Errorf("eastmoney kline returned status %d", r.StatusCode())
+	}
+	if resp.Data == nil {
+		return nil, fmt.Errorf("eastmoney kline returned empty data for %s", secid)
+	}
+	return parseKlineLines(resp.Data.Klines)
 }

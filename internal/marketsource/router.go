@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 	"uuid"
 
@@ -21,15 +22,18 @@ type userConfigEntry struct {
 }
 
 type Router struct {
-	db          *gorm.DB
-	sources     map[string]MarketSource
-	defaults    map[string][]string
-	quoteCache  *ttlcache.Cache[string, *Quote]
-	rateCache   *ttlcache.Cache[string, decimal.Decimal]
-	userCache   *ttlcache.Cache[string, *userConfigEntry]
-	quoteFlight singleflight.Group
-	rateFlight  singleflight.Group
-	cacheTTL    time.Duration
+	db              *gorm.DB
+	sources         map[string]MarketSource
+	defaults        map[string][]string
+	quoteCache      *ttlcache.Cache[string, *Quote]
+	rateCache       *ttlcache.Cache[string, decimal.Decimal]
+	historyCache    *ttlcache.Cache[string, []HistoricalPoint]
+	userCache       *ttlcache.Cache[string, *userConfigEntry]
+	quoteFlight     singleflight.Group
+	rateFlight      singleflight.Group
+	historyFlight   singleflight.Group
+	cacheTTL        time.Duration
+	historyCacheTTL time.Duration
 }
 
 func NewRouter(db *gorm.DB, sources map[string]MarketSource) *Router {
@@ -46,13 +50,16 @@ func NewRouter(db *gorm.DB, sources map[string]MarketSource) *Router {
 			"COMMODITY_CN":   {"eastmoney"},
 			"EXCHANGE":       {"sina", "yahoo"},
 		},
-		cacheTTL: 5 * time.Minute,
+		cacheTTL:        5 * time.Minute,
+		historyCacheTTL: 6 * time.Hour,
 	}
 	r.quoteCache = ttlcache.New[string, *Quote]()
 	r.rateCache = ttlcache.New[string, decimal.Decimal]()
+	r.historyCache = ttlcache.New[string, []HistoricalPoint]()
 	r.userCache = ttlcache.New[string, *userConfigEntry]()
 	go r.quoteCache.Start()
 	go r.rateCache.Start()
+	go r.historyCache.Start()
 	go r.userCache.Start()
 	return r
 }
@@ -162,9 +169,65 @@ func (r *Router) ExchangeRate(userID uuid.UUID, pair string) (decimal.Decimal, e
 	return val.(decimal.Decimal), nil
 }
 
+// FetchHistory retrieves daily close prices with caching, singleflight deduplication, and source fallback.
+func (r *Router) FetchHistory(userID uuid.UUID, symbol, market string, start, end time.Time) ([]HistoricalPoint, error) {
+	cacheKey := fmt.Sprintf("%s:%s:%s:%s", symbol, market, start.UTC().Format("2006-01-02"), end.UTC().Format("2006-01-02"))
+	if item := r.historyCache.Get(cacheKey); item != nil {
+		return slices.Clone(item.Value()), nil
+	}
+
+	val, err, _ := r.historyFlight.Do(cacheKey, func() (any, error) {
+		if item := r.historyCache.Get(cacheKey); item != nil {
+			return item.Value(), nil
+		}
+
+		candidates := slices.Clone(r.resolveSources(userID, market))
+		for _, fallback := range []string{"eastmoney", "yahoo"} {
+			if !slices.Contains(candidates, fallback) {
+				candidates = append(candidates, fallback)
+			}
+		}
+
+		var lastErr error
+		for _, name := range candidates {
+			src, ok := r.sources[name]
+			if !ok {
+				continue
+			}
+			hs, ok := src.(HistoricalSource)
+			if !ok {
+				continue
+			}
+			points, err := hs.FetchHistory(symbol, market, start, end)
+			if err != nil {
+				slog.Warn("historical fetch failed, trying next",
+					"source", name, "symbol", symbol, "market", market, "error", err)
+				lastErr = err
+				continue
+			}
+			if len(points) == 0 {
+				continue
+			}
+			cloned := slices.Clone(points)
+			r.historyCache.Set(cacheKey, cloned, r.historyCacheTTL)
+			return cloned, nil
+		}
+
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("no historical source available for %s (%s)", symbol, market)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(val.([]HistoricalPoint)), nil
+}
+
 func (r *Router) ClearAllCaches() {
 	r.quoteCache.DeleteAll()
 	r.rateCache.DeleteAll()
+	r.historyCache.DeleteAll()
 	r.userCache.DeleteAll()
 }
 
@@ -172,6 +235,7 @@ func (r *Router) ClearAllCaches() {
 func (r *Router) Close() {
 	r.quoteCache.Stop()
 	r.rateCache.Stop()
+	r.historyCache.Stop()
 	r.userCache.Stop()
 }
 

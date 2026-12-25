@@ -474,3 +474,75 @@ func TestRouter_SingleflightDeduplicatesConcurrentRequests(t *testing.T) {
 		t.Fatalf("expected 1 upstream exchange rate call under concurrent load, got %d", got)
 	}
 }
+
+type mockHistoricalSource struct {
+	mockSource
+	historyCalls atomic.Int32
+	points       []HistoricalPoint
+	err          error
+}
+
+func (m *mockHistoricalSource) FetchHistory(symbol, market string, start, end time.Time) ([]HistoricalPoint, error) {
+	m.historyCalls.Add(1)
+	if m.err != nil {
+		return nil, m.err
+	}
+	return m.points, nil
+}
+
+func TestRouter_FetchHistory_CachesFallsBackAndClears(t *testing.T) {
+	nonHist := &mockSource{name: "sina", markets: []string{"US"}}
+	failing := &mockHistoricalSource{
+		mockSource: mockSource{name: "eastmoney", markets: []string{"US"}},
+		err:        fmt.Errorf("eastmoney history down"),
+	}
+	working := &mockHistoricalSource{
+		mockSource: mockSource{name: "yahoo", markets: []string{"US"}},
+		points: []HistoricalPoint{
+			{Date: "2026-01-01", Close: decimal.NewFromInt(100)},
+			{Date: "2026-01-02", Close: decimal.NewFromInt(102)},
+		},
+	}
+
+	r := NewRouter(nil, map[string]MarketSource{
+		"sina":      nonHist,
+		"eastmoney": failing,
+		"yahoo":     working,
+	})
+	t.Cleanup(r.Close)
+
+	userID := uuid.New()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	pts1, err := r.FetchHistory(userID, "^GSPC", "US", start, end)
+	if err != nil {
+		t.Fatalf("expected fallback history fetch to succeed, got %v", err)
+	}
+	if len(pts1) != 2 || !pts1[1].Close.Equal(decimal.NewFromInt(102)) {
+		t.Fatalf("unexpected points: %+v", pts1)
+	}
+
+	// Mutating returned slice must not mutate cached copy.
+	pts1[0].Close = decimal.NewFromInt(999)
+
+	pts2, err := r.FetchHistory(userID, "^GSPC", "US", start, end)
+	if err != nil {
+		t.Fatalf("expected cached fetch to succeed, got %v", err)
+	}
+	if !pts2[0].Close.Equal(decimal.NewFromInt(100)) {
+		t.Fatalf("expected cached slice to be isolated, got %s", pts2[0].Close)
+	}
+	if failing.historyCalls.Load() != 1 || working.historyCalls.Load() != 1 {
+		t.Fatalf("expected single upstream call per source with caching, got failing=%d working=%d",
+			failing.historyCalls.Load(), working.historyCalls.Load())
+	}
+
+	r.ClearAllCaches()
+	if _, err := r.FetchHistory(userID, "^GSPC", "US", start, end); err != nil {
+		t.Fatalf("expected fetch after ClearAllCaches to succeed, got %v", err)
+	}
+	if working.historyCalls.Load() != 2 {
+		t.Fatalf("expected working source to be called again after cache clear, got %d", working.historyCalls.Load())
+	}
+}

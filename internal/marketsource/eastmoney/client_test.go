@@ -147,3 +147,64 @@ func TestMatchUSQuoteID(t *testing.T) {
 		t.Fatal("non-US exchange prefix 116 should not match")
 	}
 }
+
+func TestResolveHistorySecid(t *testing.T) {
+	cases := []struct {
+		symbol  string
+		market  string
+		want    string
+		wantErr bool
+	}{
+		{"000300.SH", "CN", "1.000300", false},
+		{"000300.SS", "CN", "1.000300", false},
+		{"000300", "CN", "1.000300", false},
+		{"000300", "", "1.000300", false},
+		{"000300", "US", "", true},
+		{"^GSPC", "US", "100.SPX", false},
+		{"SPX", "US", "100.SPX", false},
+		{"^NDX", "US", "100.NDX", false},
+		{"NDX", "US", "100.NDX", false},
+		{"^HSI", "HK", "100.HSI", false},
+		{"HSI", "HK", "100.HSI", false},
+		{"UNKNOWN", "US", "", true},
+	}
+	for _, tc := range cases {
+		got, err := resolveHistorySecid(tc.symbol, tc.market)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("resolveHistorySecid(%q, %q) err = %v, wantErr %v", tc.symbol, tc.market, err, tc.wantErr)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("resolveHistorySecid(%q, %q) = %q, want %q", tc.symbol, tc.market, got, tc.want)
+		}
+	}
+}
+
+func TestParseKlineLines(t *testing.T) {
+	if _, err := parseKlineLines(nil); err == nil {
+		t.Fatal("expected error for empty klines")
+	}
+	if _, err := parseKlineLines([]string{"bad", "2026-01-01,10,-5", "not-a-date,1,2"}); err == nil {
+		t.Fatal("expected error when no valid klines exist")
+	}
+
+	points, err := parseKlineLines([]string{
+		"2026-01-03,100,105.25,106,99,1000",
+		"2026-01-01,95,98.5,99,94,800",
+		"malformed",
+		"2026-01-02,98,0,99,97,500",
+		"2026-01-01,95,99.0,100,95,900",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(points) != 2 {
+		t.Fatalf("expected 2 valid points, got %+v", points)
+	}
+	if points[0].Date != "2026-01-01" || points[0].Close.String() != "99" {
+		t.Fatalf("unexpected point[0]: %+v", points[0])
+	}
+	if points[1].Date != "2026-01-03" || points[1].Close.String() != "105.25" {
+		t.Fatalf("unexpected point[1]: %+v", points[1])
+	}
+}

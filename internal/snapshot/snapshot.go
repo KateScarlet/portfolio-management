@@ -97,12 +97,7 @@ func Create(ctx context.Context, db *gorm.DB, router *marketsource.Router, input
 	conv := router.NewRateConverter(input.UserID, displayCurrency)
 
 	snapshotHoldings := make(models.HoldingSnapshotColumn, 0, len(holdings))
-	assets := models.AssetMapColumn{
-		"stocks":      decimal.Zero,
-		"bonds":       decimal.Zero,
-		"cash":        decimal.Zero,
-		"commodities": decimal.Zero,
-	}
+	assets := models.NewZeroAssetMapColumn()
 	total := decimal.Zero
 
 	for i := range holdings {

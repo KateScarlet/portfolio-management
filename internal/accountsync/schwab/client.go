@@ -438,11 +438,11 @@ func encodeSyncCursor(cur syncCursor) string {
 func mapAssetType(assetType string) (assetID string, market string) {
 	switch strings.ToUpper(strings.TrimSpace(assetType)) {
 	case "FIXED_INCOME":
-		return "bonds", "US"
+		return models.AssetBonds, "US"
 	case "CASH_EQUIVALENT":
-		return "cash", "US"
+		return models.AssetCash, "US"
 	default:
-		return "stocks", "US"
+		return models.AssetStocks, "US"
 	}
 }
 
@@ -578,7 +578,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 	cashBal := decimal.NewFromFloat(detail.SecuritiesAccount.CurrentBalances.CashBalance)
 	if cashBal.IsPositive() {
 		positions = append(positions, accountsync.SyncedPosition{
-			AssetId:   "cash",
+			AssetId:   models.AssetCash,
 			Symbol:    "",
 			Name:      "USD 现金",
 			Market:    "",

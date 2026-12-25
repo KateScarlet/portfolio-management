@@ -632,7 +632,7 @@ func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs int64, creds acc
 
 			trades = append(trades, accountsync.SyncedTrade{
 				ExternalID: "binance:eq_trade:" + execID,
-				AssetId:    "stocks",
+				AssetId:    models.AssetStocks,
 				Symbol:     marketsource.NormalizeSymbol(ticker, "US"),
 				Name:       ticker,
 				Market:     "US",
@@ -1015,7 +1015,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 			}
 			normSym := marketsource.NormalizeSymbol(hkCode, "HK")
 			addMerged("HK|"+normSym, accountsync.SyncedPosition{
-				AssetId:   "stocks",
+				AssetId:   models.AssetStocks,
 				Symbol:    normSym,
 				Name:      hkCode,
 				Market:    "HK",
@@ -1042,7 +1042,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 			}
 			normSym := marketsource.NormalizeSymbol(ticker, "US")
 			addMerged("US|"+normSym, accountsync.SyncedPosition{
-				AssetId:   "stocks",
+				AssetId:   models.AssetStocks,
 				Symbol:    normSym,
 				Name:      ticker,
 				Market:    "US",
@@ -1079,7 +1079,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 				displayName = asset
 			}
 			addMerged("US|"+normSym, accountsync.SyncedPosition{
-				AssetId:   "stocks",
+				AssetId:   models.AssetStocks,
 				Symbol:    normSym,
 				Name:      displayName,
 				Market:    "US",
@@ -1099,9 +1099,9 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		if price.IsPositive() && total.Mul(price).LessThan(dustThreshold) {
 			continue
 		}
-		assetID := "stocks"
+		assetID := models.AssetStocks
 		if stablecoins[asset] {
-			assetID = "cash"
+			assetID = models.AssetCash
 		}
 		normSym := marketsource.NormalizeSymbol(asset, "CRYPTO")
 		addMerged("CRYPTO|"+normSym, accountsync.SyncedPosition{

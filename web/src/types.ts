@@ -475,6 +475,19 @@ export interface Dividend {
 
 export type AnalyticsRange = "1M" | "3M" | "6M" | "YTD" | "1Y" | "ALL"
 
+export type BenchmarkId = "CSI300" | "SP500" | "NDX" | "HSI"
+
+export const BENCHMARK_OPTIONS: ReadonlyArray<{
+  id: BenchmarkId
+  label: string
+  shortLabel: string
+}> = [
+  { id: "CSI300", label: "沪深 300", shortLabel: "CSI 300" },
+  { id: "SP500", label: "标普 500", shortLabel: "S&P 500" },
+  { id: "NDX", label: "纳斯达克 100", shortLabel: "NDX 100" },
+  { id: "HSI", label: "恒生指数", shortLabel: "HSI" },
+]
+
 export interface AnalyticsSeriesPoint {
   timestamp: string
   date: string
@@ -484,8 +497,27 @@ export interface AnalyticsSeriesPoint {
   nav: number
   twr: number
   drawdown: number
+  benchmarkNav?: number
+  benchmarkTwr?: number
+  benchmarkDrawdown?: number
   assets?: Record<AssetId, string>
   isLive: boolean
+}
+
+export interface AnalyticsBenchmark {
+  id: BenchmarkId
+  name: string
+  symbol: string
+  currency: string
+  return: number | null
+  annualizedReturn: number | null
+  excessReturn: number | null
+  alpha: number | null
+  beta: number | null
+  maxDrawdown: number | null
+  volatility: number | null
+  informationRatio: number | null
+  error?: string
 }
 
 export interface AnalyticsMetrics {
@@ -517,4 +549,5 @@ export interface PortfolioAnalytics {
   spanDays: number
   series: AnalyticsSeriesPoint[]
   metrics: AnalyticsMetrics
+  benchmark?: AnalyticsBenchmark
 }

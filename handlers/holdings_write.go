@@ -45,8 +45,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "assetId 不能为空"})
 			return
 		}
-		validAssets := map[string]bool{"stocks": true, "bonds": true, "cash": true, "commodities": true}
-		if !validAssets[input.AssetId] {
+		if !models.IsValidAssetID(input.AssetId) {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 assetId"})
 			return
 		}

@@ -45,7 +45,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 		}
 
 		summary := SummaryResponse{
-			Assets:     models.AssetMapColumn{"stocks": decimal.Zero, "bonds": decimal.Zero, "cash": decimal.Zero, "commodities": decimal.Zero},
+			Assets:     models.NewZeroAssetMapColumn(),
 			Portfolios: make([]PortfolioSummaryItem, 0, len(portfolios)),
 		}
 		if len(portfolios) == 0 {
@@ -138,7 +138,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 		conv := router.NewRateConverter(user.UserID, displayCurrency)
 
 		for _, p := range portfolios {
-			assets := models.AssetMapColumn{"stocks": decimal.Zero, "bonds": decimal.Zero, "cash": decimal.Zero, "commodities": decimal.Zero}
+			assets := models.NewZeroAssetMapColumn()
 			total := decimal.Zero
 			for _, h := range holdingsByPortfolio[p.ID] {
 				val, err := conv.Convert(h.Value, h.Currency)

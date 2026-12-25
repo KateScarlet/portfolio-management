@@ -11,13 +11,6 @@ import (
 	"gorm.io/gorm"
 )
 
-var validAssetIDs = map[string]bool{
-	"stocks":      true,
-	"bonds":       true,
-	"cash":        true,
-	"commodities": true,
-}
-
 func validationErr(format string, args ...any) error {
 	return &ValidationError{Message: fmt.Sprintf(format, args...)}
 }
@@ -116,7 +109,7 @@ func ValidateBackup(file *BackupFile, mode RestoreMode) (BackupCounts, []string,
 		if !portfolioIDs[h.PortfolioID] {
 			return BackupCounts{}, nil, validationErr("持仓 %s 引用了不存在的组合 ID: %s", h.ID, h.PortfolioID)
 		}
-		if !validAssetIDs[h.AssetId] {
+		if !models.IsValidAssetID(h.AssetId) {
 			return BackupCounts{}, nil, validationErr("持仓 %s 包含无效的资产大类: %s", h.ID, h.AssetId)
 		}
 		if h.Shares.IsNegative() || h.Price.IsNegative() || h.Value.IsNegative() || h.TotalDividends.IsNegative() {

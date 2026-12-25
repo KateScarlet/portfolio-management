@@ -421,7 +421,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		walletTotal := extractWalletTotal(walletData)
 		if walletTotal.IsPositive() {
 			positions = append(positions, accountsync.SyncedPosition{
-				AssetId:   "cash",
+				AssetId:   models.AssetCash,
 				Symbol:    "",
 				Name:      "同花顺钱包",
 				Market:    "",
@@ -1033,20 +1033,20 @@ func classifyFundAssetID(fundName string) string {
 	name := strings.TrimSpace(fundName)
 	for _, kw := range []string{"货币", "现金", "宝", "理财"} {
 		if strings.Contains(name, kw) && !strings.Contains(name, "债") {
-			return "cash"
+			return models.AssetCash
 		}
 	}
 	for _, kw := range []string{"黄金", "白银", "原油", "商品", "豆粕", "有色金属ETF联接"} {
 		if strings.Contains(name, kw) {
-			return "commodities"
+			return models.AssetCommodities
 		}
 	}
 	for _, kw := range []string{"债", "存单", "国开", "政金"} {
 		if strings.Contains(name, kw) {
-			return "bonds"
+			return models.AssetBonds
 		}
 	}
-	return "stocks"
+	return models.AssetStocks
 }
 
 func parseOrderDate(item map[string]any, fallback time.Time) time.Time {

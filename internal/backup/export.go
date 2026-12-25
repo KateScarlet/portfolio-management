@@ -22,20 +22,6 @@ var secretSettingKeys = map[string]bool{
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
-var assetLabels = map[string]string{
-	"stocks":      "股票",
-	"bonds":       "长期债券",
-	"cash":        "现金",
-	"commodities": "商品",
-}
-
-func assetLabel(id string) string {
-	if label, ok := assetLabels[id]; ok {
-		return label
-	}
-	return id
-}
-
 // sanitizeCSVCell guards text cells against spreadsheet formula injection.
 func sanitizeCSVCell(s string) string {
 	if s == "" {
@@ -204,7 +190,7 @@ func ExportPortfolioCSV(ctx context.Context, db *gorm.DB, userID, portfolioID uu
 		}
 		for _, h := range holdings {
 			if err := w.Write([]string{
-				assetLabel(h.AssetId),
+				models.AssetLabel(h.AssetId),
 				sanitizeCSVCell(h.Symbol),
 				sanitizeCSVCell(h.Name),
 				sanitizeCSVCell(h.Market),
@@ -255,7 +241,7 @@ func ExportPortfolioCSV(ctx context.Context, db *gorm.DB, userID, portfolioID uu
 				source = "trade"
 			}
 			if err := w.Write([]string{
-				assetLabel(h.AssetId),
+				models.AssetLabel(h.AssetId),
 				sanitizeCSVCell(h.Symbol),
 				sanitizeCSVCell(h.Name),
 				sanitizeCSVCell(accNames[h.AccountID]),
@@ -371,10 +357,10 @@ func ExportPortfolioCSV(ctx context.Context, db *gorm.DB, userID, portfolioID uu
 				sanitizeCSVCell(currency),
 				r.Total.String(),
 				r.Principal.String(),
-				getAsset(r.Assets, "stocks"),
-				getAsset(r.Assets, "bonds"),
-				getAsset(r.Assets, "cash"),
-				getAsset(r.Assets, "commodities"),
+				getAsset(r.Assets, models.AssetStocks),
+				getAsset(r.Assets, models.AssetBonds),
+				getAsset(r.Assets, models.AssetCash),
+				getAsset(r.Assets, models.AssetCommodities),
 			}); err != nil {
 				return "", nil, err
 			}

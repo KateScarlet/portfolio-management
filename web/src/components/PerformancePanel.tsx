@@ -1,17 +1,25 @@
 import { useCallback, useEffect, useState } from "react"
 import { AlertCircle, Camera, Clock, LoaderCircle, RefreshCw, TrendingUp } from "lucide-react"
-import { AnalyticsRange, ColorScheme, PortfolioAnalytics } from "../types"
+import {
+  BENCHMARK_OPTIONS,
+  type AnalyticsRange,
+  type BenchmarkId,
+  type ColorScheme,
+  type PortfolioAnalytics,
+} from "../types"
 import * as api from "../api"
 import { cn } from "../utils"
 import { useToast } from "./toast-context"
+import BenchmarkSummaryBar from "./performance/BenchmarkSummaryBar"
 import MetricsGrid from "./performance/MetricsGrid"
-import PerformanceChart, { ChartMode } from "./performance/PerformanceChart"
+import PerformanceChart, { type ChartMode } from "./performance/PerformanceChart"
 import {
   BADGE_NEUTRAL,
   BTN_PRIMARY,
   BTN_SECONDARY,
   CARD_CLASS,
   CARD_HEADER_CLASS,
+  INPUT_COMPACT_CLASS,
   SECTION_TITLE_CLASS,
 } from "./ui/styles"
 
@@ -50,8 +58,9 @@ export default function PerformancePanel({
   const { showToast } = useToast()
   const [range, setRange] = useState<AnalyticsRange>("ALL")
   const [mode, setMode] = useState<ChartMode>("nav")
+  const [benchmark, setBenchmark] = useState<BenchmarkId | "">("")
   const [reloadNonce, setReloadNonce] = useState(0)
-  const requestKey = `${portfolioId}|${range}|${displayCurrency}|${refreshToken}|${reloadNonce}`
+  const requestKey = `${portfolioId}|${range}|${displayCurrency}|${benchmark}|${refreshToken}|${reloadNonce}`
   const [fetchState, setFetchState] = useState<{
     key: string
     portfolioId: string
@@ -62,8 +71,11 @@ export default function PerformancePanel({
 
   useEffect(() => {
     let cancelled = false
+    const options = benchmark
+      ? { range, currency: displayCurrency, benchmark }
+      : { range, currency: displayCurrency }
     api
-      .fetchPortfolioAnalytics(portfolioId, { range, currency: displayCurrency })
+      .fetchPortfolioAnalytics(portfolioId, options)
       .then((res) => {
         if (!cancelled) {
           setFetchState({ key: requestKey, portfolioId, data: res, error: "" })
@@ -82,7 +94,7 @@ export default function PerformancePanel({
     return () => {
       cancelled = true
     }
-  }, [portfolioId, range, displayCurrency, requestKey])
+  }, [portfolioId, range, displayCurrency, benchmark, requestKey])
 
   const analytics = fetchState.portfolioId === portfolioId ? fetchState.data : null
   const loading = fetchState.key !== requestKey
@@ -137,6 +149,20 @@ export default function PerformancePanel({
         </div>
 
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+          <select
+            aria-label="对比基准"
+            value={benchmark}
+            onChange={(e) => setBenchmark(e.target.value as BenchmarkId | "")}
+            className={cn(INPUT_COMPACT_CLASS, "h-9 w-full text-xs sm:h-8 sm:w-auto")}
+          >
+            <option value="">无对比基准</option>
+            {BENCHMARK_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
           <div
             role="tablist"
             aria-label="图表视图"
@@ -226,12 +252,15 @@ export default function PerformancePanel({
               displayCurrency={displayCurrency}
             />
 
+            <BenchmarkSummaryBar benchmark={analytics.benchmark} colorScheme={colorScheme} />
+
             {analytics.series.length >= 2 ? (
               <PerformanceChart
                 series={analytics.series}
                 mode={mode}
                 displayCurrency={displayCurrency}
                 colorScheme={colorScheme}
+                benchmark={analytics.benchmark}
               />
             ) : (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#DCE0E8] bg-[#FAFBFD] px-6 py-12 text-center">

@@ -49,7 +49,7 @@ func normalizePositionIdentity(symbol, name, market, assetID, currency string) (
 		symbol = marketsource.NormalizeSymbol(symbol, market)
 	}
 	if assetID == "" {
-		assetID = "stocks"
+		assetID = models.AssetStocks
 	}
 	currency = strings.ToUpper(strings.TrimSpace(currency))
 	if currency == "" {
@@ -609,7 +609,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 				continue
 			}
 			sym, name, market, assetID, currency := normalizePositionIdentity(
-				div.Symbol, div.Symbol, div.Market, "stocks", div.Currency,
+				div.Symbol, div.Symbol, div.Market, models.AssetStocks, div.Currency,
 			)
 			_, key, created, err := ensureHolding(sym, name, market, assetID, currency, decimal.Zero, div.PaymentDate, false)
 			if err != nil {

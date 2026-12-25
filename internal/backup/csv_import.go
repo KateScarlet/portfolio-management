@@ -16,18 +16,18 @@ import (
 )
 
 var assetAliases = map[string]string{
-	"stocks":      "stocks",
-	"stock":       "stocks",
-	"股票":          "stocks",
-	"bonds":       "bonds",
-	"bond":        "bonds",
-	"长期债券":        "bonds",
-	"债券":          "bonds",
-	"cash":        "cash",
-	"现金":          "cash",
-	"commodities": "commodities",
-	"commodity":   "commodities",
-	"商品":          "commodities",
+	"stocks":      models.AssetStocks,
+	"stock":       models.AssetStocks,
+	"股票":          models.AssetStocks,
+	"bonds":       models.AssetBonds,
+	"bond":        models.AssetBonds,
+	"长期债券":        models.AssetBonds,
+	"债券":          models.AssetBonds,
+	"cash":        models.AssetCash,
+	"现金":          models.AssetCash,
+	"commodities": models.AssetCommodities,
+	"commodity":   models.AssetCommodities,
+	"商品":          models.AssetCommodities,
 }
 
 var headerAliases = map[string]string{

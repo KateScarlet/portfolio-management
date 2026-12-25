@@ -178,6 +178,7 @@ func main() {
 	api.GET("/accounts/:id/holdings", handlers.ListAccountHoldings(database, router))
 
 	api.GET("/summary", handlers.GetSummary(database, router))
+	api.GET("/summary/analytics", handlers.GetSummaryAnalytics(database, router))
 
 	api.POST("/telegram/test", handlers.TestTelegramMessage(database, router))
 	api.POST("/bark/test", handlers.TestBarkNotification(database, router))
