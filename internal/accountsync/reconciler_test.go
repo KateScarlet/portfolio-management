@@ -677,8 +677,7 @@ func TestReconcile_ReinvestDividendDoesNotReduceCost(t *testing.T) {
 }
 
 func TestReconcile_TradesDoNotOverwriteLivePositionPrice(t *testing.T) {
-	db := setupReconcileDB(t)
-	cfg := newTestSyncConfig(t, db)
+	db, cfg := setupReconcilerDB(t)
 	buyDate := time.Date(2026, 7, 15, 14, 30, 0, 0, time.UTC)
 
 	_, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
@@ -725,5 +724,104 @@ func TestReconcile_TradesDoNotOverwriteLivePositionPrice(t *testing.T) {
 	}
 	if !h.Cost.Equal(decimal.RequireFromString("1181.39")) {
 		t.Fatalf("expected cost 1181.39, got %s", h.Cost)
+	}
+}
+
+func TestReconcile_PreservesOpeningCostAndBalancingSellDate(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	tBuy := time.Date(2026, 11, 1, 14, 30, 0, 0, time.UTC)
+
+	// 1. Initial hybrid sync: 2 opening shares + 3 tracked buy shares @ 180 = 5 shares, market price 200, no broker CostPrice.
+	payload1 := &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: "stocks", Symbol: "AAPL", Name: "AAPL", Market: "US", Currency: "USD",
+				Shares: decimal.RequireFromString("5"), Price: decimal.RequireFromString("200"), CostPrice: decimal.Zero,
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "binance:eq_trade:buy-1", AssetId: "stocks", Symbol: "AAPL", Name: "AAPL",
+				Market: "US", Currency: "USD", Type: "buy", Date: tBuy,
+				Shares: decimal.RequireFromString("3"), Price: decimal.RequireFromString("180"), Fee: decimal.Zero,
+			},
+		},
+	}
+	if _, err := Reconcile(context.Background(), db, cfg, payload1); err != nil {
+		t.Fatalf("payload1 reconcile: %v", err)
+	}
+
+	// 2. Market price jumps to 260 on next sync; opening lot cost MUST NOT drift from 200 to 260.
+	payload2 := &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: "stocks", Symbol: "AAPL", Name: "AAPL", Market: "US", Currency: "USD",
+				Shares: decimal.RequireFromString("5"), Price: decimal.RequireFromString("260"), CostPrice: decimal.Zero,
+			},
+		},
+	}
+	if _, err := Reconcile(context.Background(), db, cfg, payload2); err != nil {
+		t.Fatalf("payload2 reconcile: %v", err)
+	}
+
+	var aapl models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "AAPL.US").First(&aapl).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !aapl.Cost.Equal(decimal.RequireFromString("940")) {
+		t.Fatalf("opening lot cost drifted after price jump: expected 940, got %s", aapl.Cost)
+	}
+
+	// 3. Negative diff (tracked buys = 4 @ 100, live position = 3): balancing sell lot must be placed
+	// AFTER the tracked buy so RecalcSellLotCosts computes proportional cost 100 (NOT 0).
+	negPayload := &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: "stocks", Symbol: "MSFT", Name: "MSFT", Market: "US", Currency: "USD",
+				Shares: decimal.RequireFromString("3"), Price: decimal.RequireFromString("120"), CostPrice: decimal.Zero,
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "binance:eq_trade:msft-1", AssetId: "stocks", Symbol: "MSFT", Name: "MSFT",
+				Market: "US", Currency: "USD", Type: "buy", Date: tBuy,
+				Shares: decimal.RequireFromString("4"), Price: decimal.RequireFromString("100"), Fee: decimal.Zero,
+			},
+		},
+	}
+	if _, err := Reconcile(context.Background(), db, cfg, negPayload); err != nil {
+		t.Fatalf("negPayload reconcile: %v", err)
+	}
+
+	var msft models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "MSFT.US").First(&msft).Error; err != nil {
+		t.Fatal(err)
+	}
+	msftLots, err := models.LoadLots(db, msft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundSell bool
+	for _, l := range msftLots {
+		if l.Type == "sell" {
+			foundSell = true
+			if !l.Date.After(tBuy) {
+				t.Fatalf("expected balancing sell lot date after tracked buy (%v), got %v", tBuy, l.Date)
+			}
+			if !l.Cost.Equal(decimal.RequireFromString("100")) {
+				t.Fatalf("expected balancing sell lot cost 100 (proportional), got %s", l.Cost)
+			}
+		}
+	}
+	if !foundSell {
+		t.Fatalf("expected a balancing sell lot for MSFT.US")
+	}
+	// Net investment Holding.Cost = 4*100 buy - 1*120 balancing sell proceeds = 280;
+	// remaining acquisition CostBasis = 400 - 100 proportional sell cost = 300.
+	if !msft.Cost.Equal(decimal.RequireFromString("280")) {
+		t.Fatalf("expected remaining MSFT.US net cost 280, got %s", msft.Cost)
+	}
+	if gotBasis := models.CostBasis(msftLots); !gotBasis.Equal(decimal.RequireFromString("300")) {
+		t.Fatalf("expected remaining MSFT.US cost basis 300, got %s", gotBasis)
 	}
 }

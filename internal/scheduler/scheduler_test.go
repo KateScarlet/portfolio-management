@@ -44,13 +44,16 @@ func setupTestDB(t *testing.T) *gorm.DB {
 	return schedulerTestSuite.DB(t)
 }
 
-func setupTestRouter(db *gorm.DB) *marketsource.Router {
-	return marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
+func setupTestRouter(t *testing.T, db *gorm.DB) *marketsource.Router {
+	t.Helper()
+	r := marketsource.NewRouter(db, map[string]marketsource.MarketSource{})
+	t.Cleanup(r.Close)
+	return r
 }
 
 func TestPriceScheduler_StopIdempotent(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	s.Stop()
 	s.Stop()
 	if !s.stopped {
@@ -60,7 +63,7 @@ func TestPriceScheduler_StopIdempotent(t *testing.T) {
 
 func TestPriceScheduler_TriggerSyncForPortfolio(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	if !s.TriggerSyncForPortfolio(uuid.MustParse("00000000-0000-0000-0000-000000000001"), uuid.MustParse("00000000-0000-0000-0000-000000000010")) {
@@ -70,7 +73,7 @@ func TestPriceScheduler_TriggerSyncForPortfolio(t *testing.T) {
 
 func TestPriceScheduler_TriggerSyncRejectedAfterStop(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	s.Stop()
 
 	userID := uuid.New()
@@ -91,7 +94,7 @@ func TestPriceScheduler_TriggerSyncRejectedAfterStop(t *testing.T) {
 
 func TestPriceScheduler_ConcurrentTriggerSync_NoDuplicateStates(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	const goroutines = 100
@@ -122,7 +125,7 @@ func TestPriceScheduler_ConcurrentTriggerSync_NoDuplicateStates(t *testing.T) {
 
 func TestPriceScheduler_ConcurrentTriggerSyncForPortfolioSync_NoDuplicateStates(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	const goroutines = 50
@@ -149,7 +152,7 @@ func TestPriceScheduler_ConcurrentTriggerSyncForPortfolioSync_NoDuplicateStates(
 
 func TestPriceScheduler_ConcurrentDifferentPortfolios(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	const goroutines = 50
@@ -177,7 +180,7 @@ func TestPriceScheduler_ConcurrentDifferentPortfolios(t *testing.T) {
 
 func TestPriceScheduler_TriggerSyncForPortfolioSync_ReturnsFalseWhenBusy(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	t.Cleanup(s.Stop)
 
 	userID := uuid.New()
@@ -199,7 +202,7 @@ func TestPriceScheduler_TriggerSyncForPortfolioSync_ReturnsFalseWhenBusy(t *test
 
 func TestPriceScheduler_StopPortfolioAndStopUser(t *testing.T) {
 	db := setupTestDB(t)
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	s.Stop()
 
 	userA := uuid.New()

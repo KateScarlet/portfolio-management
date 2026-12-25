@@ -80,16 +80,22 @@ func TestExchangeRate_CachesResult(t *testing.T) {
 }
 
 func TestFetchQuote_CacheExpires(t *testing.T) {
-	src := &mockSource{name: "eastmoney", markets: []string{"US"}}
-	r := newTestRouter(t, src)
-	r.cacheTTL = 10 * time.Millisecond
+	src := &mockSource{name: "eastmoney", markets: []string{"US", "EXCHANGE"}}
+	r := NewRouter(nil, map[string]MarketSource{"eastmoney": src, "sina": src})
+	t.Cleanup(r.Close)
+	r.cacheTTL = 5 * time.Millisecond
 
 	_, _ = r.FetchQuote(uuid.UUID{}, "AAPL", "US")
-	time.Sleep(15 * time.Millisecond)
+	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
+	time.Sleep(10 * time.Millisecond)
 	_, _ = r.FetchQuote(uuid.UUID{}, "AAPL", "US")
+	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
 
 	if src.quoteCalls.Load() != 2 {
-		t.Errorf("expected source called twice after expiry, got %d", src.quoteCalls.Load())
+		t.Errorf("expected quote source called twice after expiry, got %d", src.quoteCalls.Load())
+	}
+	if src.exchangeCalls.Load() != 2 {
+		t.Errorf("expected exchange source called twice after expiry, got %d", src.exchangeCalls.Load())
 	}
 }
 
@@ -234,20 +240,6 @@ func TestExchangeRate_DifferentPairsCachedSeparately(t *testing.T) {
 
 	if src.exchangeCalls.Load() != 2 {
 		t.Errorf("expected 2 calls for 2 distinct pairs, got %d", src.exchangeCalls.Load())
-	}
-}
-
-func TestExchangeRate_CacheExpires(t *testing.T) {
-	src := &mockSource{name: "sina", markets: []string{"EXCHANGE"}}
-	r := newTestRouter(t, src)
-	r.cacheTTL = 10 * time.Millisecond
-
-	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
-	time.Sleep(15 * time.Millisecond)
-	_, _ = r.ExchangeRate(uuid.UUID{}, "USDCNY")
-
-	if src.exchangeCalls.Load() != 2 {
-		t.Errorf("expected source called twice after expiry, got %d", src.exchangeCalls.Load())
 	}
 }
 
@@ -419,39 +411,66 @@ func TestRouter_GetUserConfigReturnsDefaultsAndCloseIsIdempotent(t *testing.T) {
 	r.Close()
 }
 
-type slowSource struct {
+type barrierSource struct {
 	name          string
 	markets       []string
-	delay         time.Duration
+	quoteStarted  chan struct{}
+	quoteOnce     sync.Once
+	quoteRelease  <-chan struct{}
+	rateStarted   chan struct{}
+	rateOnce      sync.Once
+	rateRelease   <-chan struct{}
 	quoteCalls    atomic.Int32
 	exchangeCalls atomic.Int32
 }
 
-func (s *slowSource) Name() string               { return s.name }
-func (s *slowSource) SupportedMarkets() []string { return s.markets }
-func (s *slowSource) FetchQuote(symbol, market string) (*Quote, error) {
+func (s *barrierSource) Name() string               { return s.name }
+func (s *barrierSource) SupportedMarkets() []string { return s.markets }
+func (s *barrierSource) FetchQuote(symbol, market string) (*Quote, error) {
 	s.quoteCalls.Add(1)
-	time.Sleep(s.delay)
+	s.quoteOnce.Do(func() { close(s.quoteStarted) })
+	<-s.quoteRelease
 	return &Quote{Symbol: symbol, Price: decimal.NewFromInt(123), Currency: "USD"}, nil
 }
-func (s *slowSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
+func (s *barrierSource) FetchExchangeRate(pair string) (decimal.Decimal, error) {
 	s.exchangeCalls.Add(1)
-	time.Sleep(s.delay)
+	s.rateOnce.Do(func() { close(s.rateStarted) })
+	<-s.rateRelease
 	return decimal.RequireFromString("7.25"), nil
 }
 
 func TestRouter_SingleflightDeduplicatesConcurrentRequests(t *testing.T) {
-	src := &slowSource{name: "eastmoney", markets: []string{"US", "EXCHANGE"}, delay: 40 * time.Millisecond}
+	quoteRelease := make(chan struct{})
+	rateRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() {
+		releaseOnce.Do(func() {
+			close(quoteRelease)
+			close(rateRelease)
+		})
+	}
+	defer releaseAll()
+
+	src := &barrierSource{
+		name:         "eastmoney",
+		markets:      []string{"US", "EXCHANGE"},
+		quoteStarted: make(chan struct{}),
+		quoteRelease: quoteRelease,
+		rateStarted:  make(chan struct{}),
+		rateRelease:  rateRelease,
+	}
 	r := NewRouter(nil, map[string]MarketSource{"eastmoney": src, "sina": src})
 	t.Cleanup(r.Close)
 	userID := uuid.New()
 
 	const workers = 16
+	start := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(workers * 2)
 	for range workers {
 		go func() {
 			defer wg.Done()
+			<-start
 			q, err := r.FetchQuote(userID, "AAPL", "US")
 			if err != nil || !q.Price.Equal(decimal.NewFromInt(123)) {
 				t.Errorf("unexpected quote result: q=%v err=%v", q, err)
@@ -459,12 +478,19 @@ func TestRouter_SingleflightDeduplicatesConcurrentRequests(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
+			<-start
 			rate, err := r.ExchangeRate(userID, "USDCNY")
 			if err != nil || !rate.Equal(decimal.RequireFromString("7.25")) {
 				t.Errorf("unexpected rate result: rate=%s err=%v", rate, err)
 			}
 		}()
 	}
+	close(start)
+	<-src.quoteStarted
+	<-src.rateStarted
+	// Brief yield so sibling goroutines join the in-flight singleflight calls.
+	time.Sleep(5 * time.Millisecond)
+	releaseAll()
 	wg.Wait()
 
 	if got := src.quoteCalls.Load(); got != 1 {

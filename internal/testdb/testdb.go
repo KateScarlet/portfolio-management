@@ -40,6 +40,11 @@ func NewSuite(prefix string, initSchema func(*gorm.DB) error) *Suite {
 	}
 }
 
+// ResolveDSN returns the PostgreSQL DSN for tests from TEST_DB_DSN, local config, or the default localhost database.
+func ResolveDSN() string {
+	return resolveDSN()
+}
+
 func resolveDSN() string {
 	if dsn := strings.TrimSpace(os.Getenv("TEST_DB_DSN")); dsn != "" {
 		return dsn

@@ -22,6 +22,7 @@ var snapshotTestSuite = testdb.NewSuite("snap", func(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&models.User{},
 		&models.Portfolio{},
+		&models.Account{},
 		&models.Holding{},
 		&models.AvailableFund{},
 		&models.FundTransaction{},
@@ -73,6 +74,7 @@ func setupSnapshotTestDB(t *testing.T) (*gorm.DB, uuid.UUID, uuid.UUID) {
 func TestCreate_EmptyPortfolio(t *testing.T) {
 	db, userID, portfolioID := setupSnapshotTestDB(t)
 	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{})
+	t.Cleanup(router.Close)
 
 	_, err := Create(context.Background(), db, router, CreateInput{
 		UserID:      userID,
@@ -128,6 +130,7 @@ func TestCreate_MultiCurrencyFXCachingAndSources(t *testing.T) {
 
 	fx := &countingFXSource{rates: map[string]decimal.Decimal{"USDCNY": decimal.NewFromInt(7)}}
 	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{"sina": fx})
+	t.Cleanup(router.Close)
 
 	fixedTime := time.Date(2026, 6, 15, 21, 0, 0, 0, time.UTC)
 	rec, err := Create(context.Background(), db, router, CreateInput{

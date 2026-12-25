@@ -1,25 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vite-plus/test"
+import { mockMatchMedia } from "../test/domHelpers"
 import { PortfolioRecord } from "../types"
 import HistoryPanel from "./HistoryPanel"
 import { ToastContext } from "./toast-context"
-
-function mockMatchMedia(matches: boolean) {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    configurable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  })
-}
 
 const SAMPLE_HISTORY: PortfolioRecord[] = [
   {

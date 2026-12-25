@@ -77,7 +77,7 @@ func TestSnapshotScheduler_FiresPublishesAndReschedules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := time.Date(2026, 6, 10, 20, 59, 59, 950_000_000, sh) // 50ms before 21:00:00
+	base := time.Date(2026, 6, 10, 20, 59, 59, 985_000_000, sh) // 15ms before 21:00:00
 	realStart := time.Now()
 	clock := func() time.Time {
 		return base.Add(time.Since(realStart))
@@ -87,7 +87,7 @@ func TestSnapshotScheduler_FiresPublishesAndReschedules(t *testing.T) {
 	ch, unsub := eb.Subscribe(userID)
 	defer unsub()
 
-	s := New(db, setupTestRouter(db), WithEventBus(eb), WithClock(clock))
+	s := New(db, setupTestRouter(t, db), WithEventBus(eb), WithClock(clock))
 	defer s.Stop()
 
 	var created Event
@@ -124,7 +124,7 @@ func TestSnapshotScheduler_FiresPublishesAndReschedules(t *testing.T) {
 	}
 
 	// Verify fresh scheduler restores lastRunAt from DB after restart.
-	s2 := New(db, setupTestRouter(db), WithClock(clock))
+	s2 := New(db, setupTestRouter(t, db), WithClock(clock))
 	defer s2.Stop()
 	status := s2.GetSnapshotStatus(userID, portfolioID)
 	if !status.Enabled || status.Frequency != snapshot.FrequencyDaily {
@@ -146,7 +146,7 @@ func TestSnapshotScheduler_SkipsEmptyPortfolioWithoutError(t *testing.T) {
 	putSetting(t, db, userID, portfolioID, snapshot.KeyTimezone, "UTC")
 	putSetting(t, db, userID, portfolioID, snapshot.KeySyncBefore, "false")
 
-	base := time.Date(2026, 6, 10, 20, 59, 59, 950_000_000, time.UTC)
+	base := time.Date(2026, 6, 10, 20, 59, 59, 985_000_000, time.UTC)
 	realStart := time.Now()
 	clock := func() time.Time { return base.Add(time.Since(realStart)) }
 
@@ -154,7 +154,7 @@ func TestSnapshotScheduler_SkipsEmptyPortfolioWithoutError(t *testing.T) {
 	ch, unsub := eb.Subscribe(userID)
 	defer unsub()
 
-	s := New(db, setupTestRouter(db), WithEventBus(eb), WithClock(clock))
+	s := New(db, setupTestRouter(t, db), WithEventBus(eb), WithClock(clock))
 	defer s.Stop()
 
 	wantNext := time.Date(2026, 6, 11, 21, 0, 0, 0, time.UTC)
@@ -167,7 +167,7 @@ func TestSnapshotScheduler_SkipsEmptyPortfolioWithoutError(t *testing.T) {
 			}
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	status := s.GetSnapshotStatus(userID, portfolioID)
@@ -207,8 +207,9 @@ func TestSnapshotScheduler_SyncBeforeCapturesFreshPrice(t *testing.T) {
 		},
 	}
 	router := marketsource.NewRouter(db, map[string]marketsource.MarketSource{"yahoo": mockSrc})
+	t.Cleanup(router.Close)
 
-	base := time.Date(2026, 6, 10, 20, 59, 59, 950_000_000, time.UTC)
+	base := time.Date(2026, 6, 10, 20, 59, 59, 985_000_000, time.UTC)
 	realStart := time.Now()
 	clock := func() time.Time { return base.Add(time.Since(realStart)) }
 
@@ -247,7 +248,7 @@ func TestSnapshotScheduler_StopPortfolioAndStopUser(t *testing.T) {
 		putSetting(t, db, pair.u, pair.p, snapshot.KeyTimezone, "UTC")
 	}
 
-	s := New(db, setupTestRouter(db))
+	s := New(db, setupTestRouter(t, db))
 	defer s.Stop()
 
 	s.StopPortfolio(user1, p1)

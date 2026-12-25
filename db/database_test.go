@@ -5,9 +5,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"uuid"
 
+	"portfolio-management/internal/testdb"
 	"portfolio-management/models"
 
 	"github.com/shopspring/decimal"
@@ -67,13 +70,13 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	}
 
 	content := string(data)
-	if !contains(content, "test-secret-123") {
+	if !strings.Contains(content, "test-secret-123") {
 		t.Error("config file missing jwtSecret")
 	}
-	if !contains(content, "cookiesecure: true") && !contains(content, "cookieSecure: true") {
+	if !strings.Contains(content, "cookiesecure: true") && !strings.Contains(content, "cookieSecure: true") {
 		t.Errorf("config file missing cookieSecure: true, got:\n%s", content)
 	}
-	if !contains(content, "postgres") {
+	if !strings.Contains(content, "postgres") {
 		t.Error("config file missing database type")
 	}
 }
@@ -120,11 +123,9 @@ func TestInit_UnsupportedDB(t *testing.T) {
 	}
 }
 
-func TestInit_NilConfig(t *testing.T) {
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
-	}
+func openTestSchema(t *testing.T, prefix string) (*gorm.DB, string, string) {
+	t.Helper()
+	dsn := testdb.ResolveDSN()
 
 	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -135,7 +136,7 @@ func TestInit_NilConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	schema := "test_init_" + uuid.New().String()
+	schema := prefix + "_" + uuid.New().String()
 	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
 		adminSQLDB.Close() //nolint:errcheck // best effort
 		t.Fatal(err)
@@ -150,14 +151,32 @@ func TestInit_NilConfig(t *testing.T) {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 
+	gormDB, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
+		adminSQLDB.Close()                                          //nolint:errcheck // best effort
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
+		sqlDB.Close()                                               //nolint:errcheck // test cleanup
 		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
 		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
 	})
+	return gormDB, u.String(), schema
+}
+
+func TestInit_NilConfig(t *testing.T) {
+	_, schemaDSN, _ := openTestSchema(t, "test_init")
 
 	cfg := &Config{}
 	cfg.Database.Type = "postgres"
-	cfg.Database.DSN = u.String()
+	cfg.Database.DSN = schemaDSN
 
 	db, err := Init(cfg)
 	if err != nil {
@@ -173,19 +192,6 @@ func TestInit_NilConfig(t *testing.T) {
 	if err := sqlDB.Ping(); err != nil {
 		t.Fatalf("database not reachable: %v", err)
 	}
-}
-
-func contains(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || s != "" && containsSubstr(s, substr))
-}
-
-func containsSubstr(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
 }
 
 func TestConfig_ConcurrentOIDCAndWebAuthn(t *testing.T) {
@@ -284,49 +290,7 @@ func TestConfig_FailedSavePreservesMemoryState(t *testing.T) {
 }
 
 func TestMigrate_IdempotentAndForeignKeys(t *testing.T) {
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		dsn = "postgres://localhost:5432/portfolio_test?sslmode=disable"
-	}
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminSQLDB, err := adminDB.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	schema := "test_mig_" + uuid.New().String()
-	if err := adminDB.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		adminSQLDB.Close() //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-
-	gormDB, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
-	if err != nil {
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // best effort
-		adminSQLDB.Close()                                          //nolint:errcheck // best effort
-		t.Fatal(err)
-	}
-	sqlDB, err := gormDB.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		sqlDB.Close()                                               //nolint:errcheck // test cleanup
-		adminDB.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)) //nolint:errcheck // test cleanup
-		adminSQLDB.Close()                                          //nolint:errcheck // test cleanup
-	})
+	gormDB, _, schema := openTestSchema(t, "test_mig")
 
 	// Run Migrate twice to verify idempotency.
 	if err := Migrate(gormDB); err != nil {
@@ -340,8 +304,12 @@ func TestMigrate_IdempotentAndForeignKeys(t *testing.T) {
 	if err := gormDB.Raw("SELECT version FROM schema_migrations ORDER BY version").Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
-		t.Fatalf("expected versions [1 2 3 4], got %v", versions)
+	wantVersions := make([]int, len(schemaMigrations))
+	for i, m := range schemaMigrations {
+		wantVersions[i] = m.version
+	}
+	if !slices.Equal(versions, wantVersions) {
+		t.Fatalf("expected versions %v, got %v", wantVersions, versions)
 	}
 
 	var colDefault string
@@ -352,8 +320,32 @@ func TestMigrate_IdempotentAndForeignKeys(t *testing.T) {
 	).Scan(&colDefault).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !contains(colDefault, "manual") {
+	if !strings.Contains(colDefault, "manual") {
 		t.Fatalf("expected portfolio_records.source default to contain 'manual', got %q", colDefault)
+	}
+
+	var hiddenDefault string
+	if err := gormDB.Raw(
+		`SELECT column_default FROM information_schema.columns
+		 WHERE table_schema = ? AND table_name = 'holdings' AND column_name = 'hidden'`,
+		schema,
+	).Scan(&hiddenDefault).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToLower(hiddenDefault), "false") {
+		t.Fatalf("expected holdings.hidden default to be false, got %q", hiddenDefault)
+	}
+
+	var tableCount int64
+	if err := gormDB.Raw(
+		`SELECT COUNT(*) FROM information_schema.tables
+		 WHERE table_schema = ? AND table_name IN ('account_sync_configs', 'tags')`,
+		schema,
+	).Scan(&tableCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tableCount != 2 {
+		t.Fatalf("expected account_sync_configs and tags tables in schema %s, got %d", schema, tableCount)
 	}
 
 	// Verify the previously broken WebAuthn indexes actually exist in this schema.
@@ -368,7 +360,7 @@ func TestMigrate_IdempotentAndForeignKeys(t *testing.T) {
 		t.Fatalf("expected 2 webauthn indexes in schema %s, got %d", schema, webAuthnIdxCount)
 	}
 
-	// Verify all 10 FK constraints exist in this schema.
+	// Verify all 19 FK constraints exist in this schema (10 core + 3 account sync + 6 tags).
 	var fkCount int64
 	if err := gormDB.Raw(
 		`SELECT COUNT(*) FROM pg_constraint c
@@ -378,8 +370,8 @@ func TestMigrate_IdempotentAndForeignKeys(t *testing.T) {
 	).Scan(&fkCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fkCount != 10 {
-		t.Fatalf("expected 10 foreign key constraints in schema %s, got %d", schema, fkCount)
+	if fkCount != 19 {
+		t.Fatalf("expected 19 foreign key constraints in schema %s, got %d", schema, fkCount)
 	}
 
 	// Verify ON DELETE CASCADE works from holdings -> holding_lots even with NOT VALID FK.

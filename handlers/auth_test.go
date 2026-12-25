@@ -72,49 +72,31 @@ func TestRegister_Success(t *testing.T) {
 	}
 }
 
-func TestRegister_EmptyUsername(t *testing.T) {
-	db := setupTestDB(t)
-
-	c := authReq("POST", "/api/users", map[string]string{
-		"username": "",
-		"password": "password123",
-	})
-
-	Register(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestRegister_ShortPassword(t *testing.T) {
-	db := setupTestDB(t)
-
-	c := authReq("POST", "/api/users", map[string]string{
-		"username": "newuser",
-		"password": "12345",
-	})
-
-	Register(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestRegister_DuplicateUsername(t *testing.T) {
+func TestRegister_ValidationAndDuplicate(t *testing.T) {
 	db := setupTestDB(t)
 	createTestUser(t, db, "existing", "user")
 
-	c := authReq("POST", "/api/users", map[string]string{
-		"username": "existing",
-		"password": "password123",
-	})
-
-	Register(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 409 {
-		t.Errorf("expected 409, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
+	cases := []struct {
+		name     string
+		username string
+		password string
+		want     int
+	}{
+		{"empty username", "", "password123", 400},
+		{"short password", "newuser", "12345", 400},
+		{"duplicate username", "existing", "password123", 409},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := authReq("POST", "/api/users", map[string]string{
+				"username": tc.username,
+				"password": tc.password,
+			})
+			Register(db)(context.Background(), c)
+			if c.Response.StatusCode() != tc.want {
+				t.Errorf("expected %d, got %d: %s", tc.want, c.Response.StatusCode(), string(c.Response.Body()))
+			}
+		})
 	}
 }
 
@@ -148,93 +130,70 @@ func TestLogin_Success(t *testing.T) {
 	}
 }
 
-func TestLogin_WrongPassword(t *testing.T) {
+func TestLogin_ValidationAndAuthFailures(t *testing.T) {
 	db := setupTestDB(t)
 	createTestUser(t, db, "loginuser2", "user")
 
-	c := authReq("POST", "/api/auth/login", map[string]string{
-		"username": "loginuser2",
-		"password": "wrongpassword",
-	})
-
-	Login(db, nil)(context.Background(), c)
-
-	if c.Response.StatusCode() != 401 {
-		t.Errorf("expected 401, got %d", c.Response.StatusCode())
+	cases := []struct {
+		name     string
+		username string
+		password string
+		want     int
+	}{
+		{"wrong password", "loginuser2", "wrongpassword", 401},
+		{"nonexistent user", "nobody", "password123", 401},
+		{"empty credentials", "", "", 400},
 	}
-}
-
-func TestLogin_NonexistentUser(t *testing.T) {
-	db := setupTestDB(t)
-
-	c := authReq("POST", "/api/auth/login", map[string]string{
-		"username": "nobody",
-		"password": "password123",
-	})
-
-	Login(db, nil)(context.Background(), c)
-
-	if c.Response.StatusCode() != 401 {
-		t.Errorf("expected 401, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestLogin_EmptyCredentials(t *testing.T) {
-	db := setupTestDB(t)
-
-	c := authReq("POST", "/api/auth/login", map[string]string{
-		"username": "",
-		"password": "",
-	})
-
-	Login(db, nil)(context.Background(), c)
-
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400, got %d", c.Response.StatusCode())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := authReq("POST", "/api/auth/login", map[string]string{
+				"username": tc.username,
+				"password": tc.password,
+			})
+			Login(db, nil)(context.Background(), c)
+			if c.Response.StatusCode() != tc.want {
+				t.Errorf("expected %d, got %d", tc.want, c.Response.StatusCode())
+			}
+		})
 	}
 }
 
 // --- Me ---
 
-func TestMe_Authenticated(t *testing.T) {
+func TestMe_AuthStates(t *testing.T) {
 	db := setupTestDB(t)
 	uid := createTestUser(t, db, "meuser", "user")
 
-	c := app.NewContext(1)
-	c.Request.SetRequestURI("/api/auth/me")
-	c.Request.Header.SetMethod("GET")
-	c.Set(string(middleware.UserContextKey), &middleware.JWTClaims{
-		UserID:   uid,
-		Username: "meuser",
-		Role:     "user",
+	t.Run("authenticated", func(t *testing.T) {
+		c := app.NewContext(1)
+		c.Request.SetRequestURI("/api/auth/me")
+		c.Request.Header.SetMethod("GET")
+		c.Set(string(middleware.UserContextKey), &middleware.JWTClaims{
+			UserID:   uid,
+			Username: "meuser",
+			Role:     "user",
+		})
+		Me(db)(context.Background(), c)
+		if c.Response.StatusCode() != 200 {
+			t.Fatalf("expected 200, got %d", c.Response.StatusCode())
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(c.Response.Body(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp["username"] != "meuser" {
+			t.Errorf("expected 'meuser', got %v", resp["username"])
+		}
 	})
 
-	Me(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 200 {
-		t.Fatalf("expected 200, got %d", c.Response.StatusCode())
-	}
-
-	var resp map[string]any
-	if err := json.Unmarshal(c.Response.Body(), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if resp["username"] != "meuser" {
-		t.Errorf("expected 'meuser', got %v", resp["username"])
-	}
-}
-
-func TestMe_Unauthenticated(t *testing.T) {
-	db := setupTestDB(t)
-
-	c := app.NewContext(1)
-	c.Request.SetRequestURI("/api/auth/me")
-
-	Me(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 401 {
-		t.Errorf("expected 401, got %d", c.Response.StatusCode())
-	}
+	t.Run("unauthenticated", func(t *testing.T) {
+		c := app.NewContext(1)
+		c.Request.SetRequestURI("/api/auth/me")
+		Me(db)(context.Background(), c)
+		if c.Response.StatusCode() != 401 {
+			t.Errorf("expected 401, got %d", c.Response.StatusCode())
+		}
+	})
 }
 
 // --- ListUsers ---
@@ -324,45 +283,40 @@ func TestDeleteUser_CleansUpRelatedData(t *testing.T) {
 	}
 }
 
-func TestDeleteUser_CannotDeleteSelf(t *testing.T) {
-	db := setupTestDB(t)
-	uid := createTestUser(t, db, "selfdelete", "admin")
-
-	c := app.NewContext(1)
-	c.Params = param.Params{{Key: "id", Value: uid.String()}}
-	c.Request.SetRequestURI("/api/users/" + uid.String())
-	c.Request.Header.SetMethod("DELETE")
-	c.Set(string(middleware.UserContextKey), &middleware.JWTClaims{
-		UserID:   uid,
-		Username: "selfdelete",
-		Role:     "admin",
-	})
-
-	DeleteUser(db, nil)(context.Background(), c)
-
-	if c.Response.StatusCode() != 400 {
-		t.Errorf("expected 400, got %d", c.Response.StatusCode())
-	}
-}
-
-func TestDeleteUser_NotFound(t *testing.T) {
+func TestDeleteUser_EdgeCases(t *testing.T) {
 	db := setupTestDB(t)
 	adminID := createTestUser(t, db, "admin", "admin")
-	missingID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
-	c := app.NewContext(1)
-	c.Params = param.Params{{Key: "id", Value: missingID}}
-	c.Request.SetRequestURI("/api/users/" + missingID)
-	c.Request.Header.SetMethod("DELETE")
-	c.Set(string(middleware.UserContextKey), &middleware.JWTClaims{
-		UserID:   adminID,
-		Username: "admin",
-		Role:     "admin",
+	t.Run("cannot delete self", func(t *testing.T) {
+		c := app.NewContext(1)
+		c.Params = param.Params{{Key: "id", Value: adminID.String()}}
+		c.Request.SetRequestURI("/api/users/" + adminID.String())
+		c.Request.Header.SetMethod("DELETE")
+		c.Set(string(middleware.UserContextKey), &middleware.JWTClaims{
+			UserID:   adminID,
+			Username: "admin",
+			Role:     "admin",
+		})
+		DeleteUser(db, nil)(context.Background(), c)
+		if c.Response.StatusCode() != 400 {
+			t.Errorf("expected 400, got %d", c.Response.StatusCode())
+		}
 	})
 
-	DeleteUser(db, nil)(context.Background(), c)
-
-	if c.Response.StatusCode() != 404 {
-		t.Errorf("expected 404, got %d", c.Response.StatusCode())
-	}
+	t.Run("not found", func(t *testing.T) {
+		missingID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		c := app.NewContext(1)
+		c.Params = param.Params{{Key: "id", Value: missingID}}
+		c.Request.SetRequestURI("/api/users/" + missingID)
+		c.Request.Header.SetMethod("DELETE")
+		c.Set(string(middleware.UserContextKey), &middleware.JWTClaims{
+			UserID:   adminID,
+			Username: "admin",
+			Role:     "admin",
+		})
+		DeleteUser(db, nil)(context.Background(), c)
+		if c.Response.StatusCode() != 404 {
+			t.Errorf("expected 404, got %d", c.Response.StatusCode())
+		}
+	})
 }

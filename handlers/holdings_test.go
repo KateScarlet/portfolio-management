@@ -268,19 +268,6 @@ func TestListHoldings_OtherUserNotReturned(t *testing.T) {
 	}
 }
 
-func TestListHoldings_Unauthorized(t *testing.T) {
-	db := setupHoldingsTestDB(t)
-	c := app.NewContext(1)
-	c.Request.SetRequestURI("/api/holdings")
-	c.Request.Header.SetMethod("GET")
-
-	ListHoldings(db, testRouter())(context.Background(), c)
-
-	if c.Response.StatusCode() != 401 {
-		t.Errorf("expected 401, got %d", c.Response.StatusCode())
-	}
-}
-
 // --- CreateHolding ---
 
 func TestCreateHolding_NewStockHolding(t *testing.T) {
@@ -396,6 +383,10 @@ func TestCreateHolding_ValidationErrors(t *testing.T) {
 		{"negative cost", map[string]any{"assetId": "stocks", "cost": -1}, 400},
 		{"negative costPrice", map[string]any{"assetId": "stocks", "costPrice": -1}, 400},
 		{"negative fee", map[string]any{"assetId": "stocks", "fee": -1}, 400},
+		{"negative price", map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "1", "price": "-10", "cost": "10", "value": "10"}, 400},
+		{"negative value", map[string]any{"assetId": "cash", "name": "Cash", "cost": "10", "value": "-5"}, 400},
+		{"register only with positive value", map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "0", "price": "100", "cost": "0", "value": "100", "fee": "0"}, 400},
+		{"register only with positive fee", map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "0", "price": "100", "cost": "0", "value": "0", "fee": "5"}, 400},
 	}
 
 	for _, tt := range tests {
@@ -403,7 +394,7 @@ func TestCreateHolding_ValidationErrors(t *testing.T) {
 			c := newUserCtx("POST", "/api/holdings", tt.body)
 			CreateHolding(db)(context.Background(), c)
 			if c.Response.StatusCode() != tt.want {
-				t.Errorf("expected %d, got %d", tt.want, c.Response.StatusCode())
+				t.Errorf("expected %d, got %d: %s", tt.want, c.Response.StatusCode(), c.Response.Body())
 			}
 		})
 	}
@@ -546,6 +537,7 @@ func TestUpdateHolding_ManualValueUpdate(t *testing.T) {
 		ID:          id,
 		UserID:      testUserID,
 		PortfolioID: testPortfolioID,
+		AccountID:   ensureTestDefaultAccount(t, db),
 		AssetId:     "bonds",
 		Name:        "手工债券",
 		Value:       decimal.NewFromInt(5000),
@@ -724,28 +716,6 @@ func TestUpdateHolding_RejectsBulkLotReplacement(t *testing.T) {
 	}
 }
 
-func TestUpdateHolding_NotFound(t *testing.T) {
-	db := setupHoldingsTestDB(t)
-
-	c := app.NewContext(1)
-	c.Params = param.Params{{Key: "pid", Value: testPortfolioID.String()}, {Key: "id", Value: "nonexistent"}}
-	c.Request.SetRequestURI("/api/portfolios/" + testPortfolioID.String() + "/holdings/nonexistent")
-	c.Request.Header.SetMethod("PATCH")
-	c.Request.Header.SetContentTypeBytes([]byte("application/json"))
-	c.Request.SetBodyRaw([]byte(`{"name": "new"}`))
-	c.Set(string(middleware.UserContextKey), &middleware.JWTClaims{
-		UserID:   testUserID,
-		Username: "testuser",
-		Role:     "user",
-	})
-
-	UpdateHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 404 {
-		t.Errorf("expected 404, got %d", c.Response.StatusCode())
-	}
-}
-
 // --- DeleteHolding ---
 
 func TestDeleteHolding_Success(t *testing.T) {
@@ -772,27 +742,6 @@ func TestDeleteHolding_Success(t *testing.T) {
 	db.Model(&models.Holding{}).Where("id = ?", id).Count(&count)
 	if count != 0 {
 		t.Error("expected holding to be deleted")
-	}
-}
-
-func TestDeleteHolding_NotFound(t *testing.T) {
-	db := setupHoldingsTestDB(t)
-	missingID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
-
-	c := app.NewContext(1)
-	c.Params = param.Params{{Key: "pid", Value: testPortfolioID.String()}, {Key: "id", Value: missingID}}
-	c.Request.SetRequestURI("/api/portfolios/" + testPortfolioID.String() + "/holdings/" + missingID)
-	c.Request.Header.SetMethod("DELETE")
-	c.Set(string(middleware.UserContextKey), &middleware.JWTClaims{
-		UserID:   testUserID,
-		Username: "testuser",
-		Role:     "user",
-	})
-
-	DeleteHolding(db)(context.Background(), c)
-
-	if c.Response.StatusCode() != 404 {
-		t.Errorf("expected 404, got %d", c.Response.StatusCode())
 	}
 }
 
@@ -1065,6 +1014,7 @@ func TestConvertHoldingsCurrency_ConvertsPrice(t *testing.T) {
 	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{
 		"sina": fixedRateSource{rate: decimal.RequireFromString("7.2")},
 	})
+	t.Cleanup(router.Close)
 	hid := uuid.New()
 	holdings := []models.Holding{
 		{
@@ -1253,49 +1203,47 @@ func TestUpdateLotAndDeleteLot_RejectNegativeFieldsAndNegativeValue(t *testing.T
 	}
 }
 
-func TestDeleteHolding_InvalidUUID(t *testing.T) {
+func TestHoldings_UnauthorizedAndNotFound(t *testing.T) {
 	db := setupHoldingsTestDB(t)
-	c := newUserCtx("DELETE", "/api/portfolios/"+testPortfolioID.String()+"/holdings/not-a-uuid", nil)
-	c.Params = append(c.Params, param.Param{Key: "id", Value: "not-a-uuid"})
-	DeleteHolding(db)(context.Background(), c)
-	if c.Response.StatusCode() != 404 {
-		t.Fatalf("expected 404 for invalid holding UUID, got %d", c.Response.StatusCode())
-	}
-}
 
-func TestCreateHolding_ValidationEdgeCases(t *testing.T) {
-	db := setupHoldingsTestDB(t)
-	cases := []struct {
-		name string
-		body map[string]any
-	}{
-		{
-			name: "negative price",
-			body: map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "1", "price": "-10", "cost": "10", "value": "10"},
-		},
-		{
-			name: "negative value",
-			body: map[string]any{"assetId": "cash", "name": "Cash", "cost": "10", "value": "-5"},
-		},
-		{
-			name: "register only with positive value",
-			body: map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "0", "price": "100", "cost": "0", "value": "100", "fee": "0"},
-		},
-		{
-			name: "register only with positive fee",
-			body: map[string]any{"assetId": "stocks", "symbol": "AAPL", "shares": "0", "price": "100", "cost": "0", "value": "0", "fee": "5"},
-		},
-	}
+	t.Run("list unauthorized", func(t *testing.T) {
+		c := app.NewContext(1)
+		c.Request.SetRequestURI("/api/portfolios/" + testPortfolioID.String() + "/holdings")
+		c.Request.Header.SetMethod("GET")
+		c.Params = param.Params{{Key: "pid", Value: testPortfolioID.String()}}
+		ListHoldings(db, testRouter())(context.Background(), c)
+		if c.Response.StatusCode() != 401 {
+			t.Fatalf("expected 401, got %d", c.Response.StatusCode())
+		}
+	})
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c := newUserCtx("POST", "/api/holdings", tc.body)
-			CreateHolding(db)(context.Background(), c)
-			if c.Response.StatusCode() != 400 {
-				t.Fatalf("expected 400 for %s, got %d: %s", tc.name, c.Response.StatusCode(), c.Response.Body())
-			}
-		})
-	}
+	t.Run("update not found", func(t *testing.T) {
+		c := newUserCtx("PATCH", "/api/portfolios/"+testPortfolioID.String()+"/holdings/nonexistent", map[string]any{"name": "new"})
+		c.Params = append(c.Params, param.Param{Key: "id", Value: "nonexistent"})
+		UpdateHolding(db)(context.Background(), c)
+		if c.Response.StatusCode() != 404 {
+			t.Fatalf("expected 404, got %d", c.Response.StatusCode())
+		}
+	})
+
+	t.Run("delete not found", func(t *testing.T) {
+		missingID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		c := newUserCtx("DELETE", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+missingID, nil)
+		c.Params = append(c.Params, param.Param{Key: "id", Value: missingID})
+		DeleteHolding(db)(context.Background(), c)
+		if c.Response.StatusCode() != 404 {
+			t.Fatalf("expected 404, got %d", c.Response.StatusCode())
+		}
+	})
+
+	t.Run("delete invalid UUID", func(t *testing.T) {
+		c := newUserCtx("DELETE", "/api/portfolios/"+testPortfolioID.String()+"/holdings/not-a-uuid", nil)
+		c.Params = append(c.Params, param.Param{Key: "id", Value: "not-a-uuid"})
+		DeleteHolding(db)(context.Background(), c)
+		if c.Response.StatusCode() != 404 {
+			t.Fatalf("expected 404 for invalid holding UUID, got %d", c.Response.StatusCode())
+		}
+	})
 }
 
 func TestUpdateLot_SellFeeExceedsProceeds(t *testing.T) {

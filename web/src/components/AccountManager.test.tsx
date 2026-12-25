@@ -36,9 +36,10 @@ describe("AccountManager", () => {
     vi.mocked(api.fetchAccountProviders).mockResolvedValue([])
   })
 
-  it("explains and protects the default account", () => {
+  it("explains and protects the default account", async () => {
     render(<AccountManager accounts={accounts} onClose={vi.fn()} onRefresh={vi.fn()} />)
 
+    await waitFor(() => expect(api.fetchAccountProviders).toHaveBeenCalledOnce())
     expect(screen.getByText("2 个账户")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "默认账户不能删除" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "删除 股票账户" })).toBeEnabled()
