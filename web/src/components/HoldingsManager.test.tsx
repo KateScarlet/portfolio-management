@@ -339,4 +339,96 @@ describe("HoldingsManager responsive layouts", () => {
     fireEvent.click(screen.getByRole("button", { name: /全部/ }))
     expect(onAssetFilterChange).toHaveBeenCalledWith("all")
   })
+
+  it("displays tags, filters by tag, and allows editing tags on both manual and API holdings", async () => {
+    mockMatchMedia(true)
+    const onSaveHoldingTags = vi.fn().mockResolvedValue(undefined)
+    const sampleTags = [
+      {
+        id: "t-us",
+        userId: "u-1",
+        name: "美股核心",
+        groupName: "地区",
+        color: "#4F46E5",
+        sortOrder: 0,
+        createdAt: "",
+      },
+      {
+        id: "t-cash",
+        userId: "u-1",
+        name: "应急现金",
+        groupName: "策略",
+        color: "#10B981",
+        sortOrder: 0,
+        createdAt: "",
+      },
+    ]
+    const mixedAccounts: Account[] = [
+      ...ACCOUNTS,
+      {
+        id: "acc-api",
+        userId: "u-1",
+        name: "盈透 API",
+        managementType: "api",
+        isDefault: false,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+    ]
+    const taggedHoldings: MergedHolding[] = [
+      { ...SAMPLE_HOLDINGS[0], tags: [sampleTags[0]] },
+      {
+        ...SAMPLE_HOLDINGS[1],
+        id: "h-api",
+        accountId: "acc-api",
+        tags: [],
+        accounts: [
+          {
+            holdingId: "h-api",
+            accountId: "acc-api",
+            accountName: "盈透 API",
+            shares: "0",
+            cost: "5000",
+            value: "5000",
+            lots: [],
+          },
+        ],
+      },
+    ]
+
+    render(
+      <ToastContext.Provider value={{ showToast }}>
+        <HoldingsManager
+          portfolioId="p-1"
+          holdings={taggedHoldings}
+          setHoldings={vi.fn()}
+          total="9200"
+          onAddHolding={vi.fn()}
+          onUpdateHolding={vi.fn()}
+          onRemoveHolding={vi.fn()}
+          onSaveRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+          onRefreshAvailableFunds={vi.fn().mockResolvedValue(undefined)}
+          onSyncComplete={vi.fn()}
+          accounts={mixedAccounts}
+          tags={sampleTags}
+          onSaveHoldingTags={onSaveHoldingTags}
+        />
+      </ToastContext.Provider>
+    )
+
+    expect(screen.getByText("美股核心")).toBeInTheDocument()
+
+    // Filter to untagged -> only API holding remains
+    fireEvent.change(screen.getByLabelText("筛选标签"), { target: { value: "__untagged__" } })
+    expect(screen.queryByText("510300")).not.toBeInTheDocument()
+    expect(screen.getByText("货币基金")).toBeInTheDocument()
+
+    // Even API read-only holding exposes "标签" button
+    fireEvent.click(screen.getByRole("button", { name: "标签" }))
+    expect(screen.getByText("编辑持仓标签")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "应急现金" }))
+    fireEvent.click(screen.getByRole("button", { name: "保存标签" }))
+    await waitFor(() => expect(onSaveHoldingTags).toHaveBeenCalledWith(["h-api"], ["t-cash"]))
+  })
 })

@@ -18,10 +18,11 @@ func TestValidateBenchmark(t *testing.T) {
 	}
 
 	valid := map[string]string{
-		"csi300": "000300.SH",
-		"SP500":  "^GSPC",
-		"ndx":    "^NDX",
-		"Hsi":    "^HSI",
+		"csi300":  "000300.SH",
+		"csia500": "000510.SH",
+		"SP500":   "^GSPC",
+		"ndx":     "^NDX",
+		"Hsi":     "^HSI",
 	}
 	for raw, wantSym := range valid {
 		spec, ok, err := ValidateBenchmark(raw)

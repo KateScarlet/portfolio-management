@@ -17,6 +17,7 @@ import {
   toDecimal,
 } from "../../utils"
 import AssetIcon from "../AssetIcon"
+import TagBadge from "../tags/TagBadge"
 import { BADGE_CURRENCY, BADGE_NEUTRAL, BTN_SECONDARY } from "../ui/styles"
 import HoldingActions from "./HoldingActions"
 import { HoldingExpandedDetailContent } from "./HoldingExpandedDetail"
@@ -67,6 +68,8 @@ interface HoldingsMobileListProps {
   onSell: (h: MergedHolding) => void
   onDividend: (h: MergedHolding) => void
   onEditCost: (h: MergedHolding) => void
+  onEditTags?: (h: MergedHolding) => void
+  onSelectTag?: (tagId: string) => void
   onMove: (h: MergedHolding) => void
   onDelete: (h: MergedHolding) => void
 }
@@ -109,6 +112,8 @@ export default function HoldingsMobileList({
   onSell,
   onDividend,
   onEditCost,
+  onEditTags,
+  onSelectTag,
   onMove,
   onDelete,
 }: HoldingsMobileListProps) {
@@ -170,6 +175,17 @@ export default function HoldingsMobileList({
                     <p className="mt-0.5 truncate text-[11px] text-[#767E8F]">
                       {h.symbol ? `${h.name} · ${def.name}` : def.name}
                     </p>
+                    {h.tags && h.tags.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {h.tags.map((tg) => (
+                          <TagBadge
+                            key={tg.id}
+                            tag={tg}
+                            onClick={onSelectTag ? () => onSelectTag(tg.id) : undefined}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -293,6 +309,7 @@ export default function HoldingsMobileList({
                   onSell={onSell}
                   onDividend={onDividend}
                   onEditCost={onEditCost}
+                  onEditTags={onEditTags}
                   onMove={onMove}
                   onDelete={onDelete}
                 />

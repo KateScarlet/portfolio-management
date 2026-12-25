@@ -9,6 +9,7 @@ import {
   HoldingWithAccount,
   Portfolio,
   ColorScheme,
+  type Tag,
 } from "../types"
 import {
   cn,
@@ -26,6 +27,8 @@ import BuyModal from "./BuyModal"
 import SellModal from "./SellModal"
 import ConfirmDialog from "./ConfirmDialog"
 import AssetIcon from "./AssetIcon"
+import HoldingTagModal from "./tags/HoldingTagModal"
+import TagBadge from "./tags/TagBadge"
 import HoldingsToolbar from "./holdings/HoldingsToolbar"
 import {
   DEFAULT_HOLDINGS_FILTER,
@@ -63,6 +66,9 @@ interface Props {
   onHoldingsChange?: () => Promise<void>
   displayCurrency?: string
   exchangeRates?: Record<string, string>
+  tags?: Tag[]
+  onSaveHoldingTags?: (portfolioId: string, holdingId: string, tagIds: string[]) => Promise<void>
+  onQuickCreateTag?: (payload: { name: string; groupName?: string; color?: string }) => Promise<Tag>
 }
 
 export default function AccountView({
@@ -76,6 +82,9 @@ export default function AccountView({
   onHoldingsChange,
   displayCurrency = "CNY",
   exchangeRates = {},
+  tags = [],
+  onSaveHoldingTags,
+  onQuickCreateTag,
 }: Props) {
   const { showToast } = useToast()
   const isDesktop = useMediaQuery("(min-width: 768px)")
@@ -106,6 +115,7 @@ export default function AccountView({
   const [buyingHolding, setBuyingHolding] = useState<HoldingWithAccount | null>(null)
   const [sellingHolding, setSellingHolding] = useState<HoldingWithAccount | null>(null)
   const [deletingHolding, setDeletingHolding] = useState<HoldingWithAccount | null>(null)
+  const [taggingHolding, setTaggingHolding] = useState<HoldingWithAccount | null>(null)
 
   const selectedAccountId = selectedAccount?.id
 
@@ -175,8 +185,14 @@ export default function AccountView({
     () => ({
       ...filter,
       currency: filterOptions.currencies.includes(filter.currency) ? filter.currency : "all",
+      tagId:
+        filter.tagId === "all" ||
+        filter.tagId === "__untagged__" ||
+        tags.some((t) => t.id === filter.tagId)
+          ? filter.tagId
+          : "all",
     }),
-    [filter, filterOptions.currencies]
+    [filter, filterOptions.currencies, tags]
   )
   const filteredHoldings = useMemo(() => {
     const base = filterAndSortHoldings(
@@ -283,6 +299,25 @@ export default function AccountView({
                 <span className={BADGE_CURRENCY}>{h.currency || "CNY"}</span>
               </div>
             )}
+            {h.tags && h.tags.length > 0 && (
+              <div className="mt-1.5 flex max-w-60 flex-wrap gap-1">
+                {h.tags.map((tg) => (
+                  <TagBadge
+                    key={tg.id}
+                    tag={tg}
+                    onClick={
+                      tags.length > 0
+                        ? () =>
+                            setFilter((prev) => ({
+                              ...prev,
+                              tagId: prev.tagId === tg.id ? "all" : tg.id,
+                            }))
+                        : undefined
+                    }
+                  />
+                ))}
+              </div>
+            )}
           </td>
           {!selectedAccount && (
             <td className="px-6 py-4">
@@ -363,14 +398,34 @@ export default function AccountView({
             onClick={(e) => e.stopPropagation()}
           >
             {isHoldingAPIManaged(h) ? (
-              <span
-                className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
-                title="该账户由 API 自动同步管理，不支持手工修改"
-              >
-                <Lock className="h-3 w-3" /> API 只读
-              </span>
+              <div className="inline-flex items-center gap-1">
+                {onSaveHoldingTags && h.portfolioId && (
+                  <button
+                    type="button"
+                    onClick={() => setTaggingHolding(h)}
+                    className={cn(ACTION_PILL, "hover:bg-[#EEF2FF] hover:text-[#3730A3]")}
+                  >
+                    标签
+                  </button>
+                )}
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
+                  title="该账户由 API 自动同步管理，不支持手工修改"
+                >
+                  <Lock className="h-3 w-3" /> API 只读
+                </span>
+              </div>
             ) : (
               <div className="inline-flex items-center gap-0.5">
+                {onSaveHoldingTags && h.portfolioId && (
+                  <button
+                    type="button"
+                    onClick={() => setTaggingHolding(h)}
+                    className={cn(ACTION_PILL, "hover:bg-[#EEF2FF] hover:text-[#3730A3]")}
+                  >
+                    标签
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setBuyingHolding(h)}
@@ -494,6 +549,25 @@ export default function AccountView({
               <p className="mt-0.5 truncate text-[11px] text-[#767E8F]">
                 {h.symbol ? h.name || def.name : def.name}
               </p>
+              {h.tags && h.tags.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
+                  {h.tags.map((tg) => (
+                    <TagBadge
+                      key={tg.id}
+                      tag={tg}
+                      onClick={
+                        tags.length > 0
+                          ? () =>
+                              setFilter((prev) => ({
+                                ...prev,
+                                tagId: prev.tagId === tg.id ? "all" : tg.id,
+                              }))
+                          : undefined
+                      }
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -567,14 +641,34 @@ export default function AccountView({
           onClick={(e) => e.stopPropagation()}
         >
           {isHoldingAPIManaged(h) ? (
-            <span
-              className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
-              title="该账户由 API 自动同步管理，不支持手工修改"
-            >
-              <Lock className="h-3 w-3" /> API 托管只读
-            </span>
+            <>
+              {onSaveHoldingTags && h.portfolioId && (
+                <button
+                  type="button"
+                  onClick={() => setTaggingHolding(h)}
+                  className={cn(ACTION_PILL, "hover:bg-[#EEF2FF] hover:text-[#3730A3]")}
+                >
+                  标签
+                </button>
+              )}
+              <span
+                className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700"
+                title="该账户由 API 自动同步管理，不支持手工修改"
+              >
+                <Lock className="h-3 w-3" /> API 托管只读
+              </span>
+            </>
           ) : (
             <>
+              {onSaveHoldingTags && h.portfolioId && (
+                <button
+                  type="button"
+                  onClick={() => setTaggingHolding(h)}
+                  className={cn(ACTION_PILL, "hover:bg-[#EEF2FF] hover:text-[#3730A3]")}
+                >
+                  标签
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setBuyingHolding(h)}
@@ -721,6 +815,7 @@ export default function AccountView({
             onClose={() => setIsAdding(false)}
             accounts={accounts}
             accountId={selectedAccount?.id}
+            tags={tags}
           />
         )}
 
@@ -734,6 +829,9 @@ export default function AccountView({
             currencies={filterOptions.currencies}
             accountOptions={filterOptions.accountOptions}
             assetCounts={filterOptions.assetCounts}
+            tags={tags}
+            tagCounts={filterOptions.tagCounts}
+            untaggedCount={filterOptions.untaggedCount}
             showAccountFilter={false}
             displayCurrency={displayCurrency}
             filteredSummary={{
@@ -883,6 +981,18 @@ export default function AccountView({
             setDeletingHolding(null)
           }}
           onCancel={() => setDeletingHolding(null)}
+        />
+      )}
+      {taggingHolding && onSaveHoldingTags && taggingHolding.portfolioId && (
+        <HoldingTagModal
+          holding={taggingHolding}
+          allTags={tags}
+          onSave={async (tagIds) => {
+            await onSaveHoldingTags(taggingHolding.portfolioId!, taggingHolding.id, tagIds)
+            await loadHoldings()
+          }}
+          onQuickCreateTag={onQuickCreateTag}
+          onClose={() => setTaggingHolding(null)}
         />
       )}
     </div>

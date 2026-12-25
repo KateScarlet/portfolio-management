@@ -219,4 +219,99 @@ describe("SummaryDashboard", () => {
     unmount()
     expect(document.body.style.overflow).toBe("")
   })
+
+  it("renders global tag breakdown with group dimension switcher and preserves h4 headings", async () => {
+    const taggedSummary: PortfolioSummary = {
+      ...summary,
+      holdingsTotal: "150000",
+      tags: [
+        {
+          tag: {
+            id: "t-us",
+            userId: "u1",
+            name: "美股核心",
+            groupName: "地区",
+            color: "#4F46E5",
+            sortOrder: 0,
+            createdAt: "",
+          },
+          value: "100000",
+          cost: "80000",
+          profit: "20000",
+          returnRate: 0.25,
+          weight: 100000 / 150000,
+          holdingCount: 2,
+        },
+        {
+          tag: {
+            id: "t-tech",
+            userId: "u1",
+            name: "科技成长",
+            groupName: "行业",
+            color: "#0EA5E9",
+            sortOrder: 0,
+            createdAt: "",
+          },
+          value: "60000",
+          cost: "50000",
+          profit: "10000",
+          returnRate: 0.2,
+          weight: 0.4,
+          holdingCount: 1,
+        },
+      ],
+      untagged: {
+        value: "50000",
+        cost: "50000",
+        profit: "0",
+        returnRate: 0,
+        weight: 50000 / 150000,
+        holdingCount: 1,
+      },
+      groupUntagged: {
+        地区: {
+          value: "50000",
+          cost: "50000",
+          profit: "0",
+          returnRate: 0,
+          weight: 50000 / 150000,
+          holdingCount: 1,
+        },
+        行业: {
+          value: "90000",
+          cost: "90000",
+          profit: "0",
+          returnRate: 0,
+          weight: 0.6,
+          holdingCount: 2,
+        },
+      },
+    }
+
+    render(
+      <SummaryDashboard
+        summary={taggedSummary}
+        colorScheme="green-up"
+        displayCurrency="CNY"
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText("标签分布与盈亏透视")).toBeInTheDocument()
+    expect(screen.getByText("美股核心")).toBeInTheDocument()
+    expect(screen.getByText("科技成长")).toBeInTheDocument()
+
+    // Switch to 地区 dimension -> only 美股核心 and 未标注（地区） remain
+    fireEvent.click(screen.getByRole("button", { name: "地区" }))
+    expect(screen.getByText("美股核心")).toBeInTheDocument()
+    expect(screen.queryByText("科技成长")).not.toBeInTheDocument()
+    expect(screen.getByText("未标注（地区）")).toBeInTheDocument()
+
+    // Verify all <h4> elements are strictly portfolio names
+    expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+      "长期增长",
+      "稳健组合",
+    ])
+    await waitFor(() => expect(api.fetchSummaryAnalytics).toHaveBeenCalledOnce())
+  })
 })

@@ -18,6 +18,7 @@ import {
   toDecimal,
 } from "../../utils"
 import AssetIcon from "../AssetIcon"
+import TagBadge from "../tags/TagBadge"
 import {
   BADGE_CURRENCY,
   BADGE_NEUTRAL,
@@ -77,6 +78,8 @@ interface HoldingsTableProps {
   onSell: (h: MergedHolding) => void
   onDividend: (h: MergedHolding) => void
   onEditCost: (h: MergedHolding) => void
+  onEditTags?: (h: MergedHolding) => void
+  onSelectTag?: (tagId: string) => void
   onMove: (h: MergedHolding) => void
   onDelete: (h: MergedHolding) => void
 }
@@ -121,6 +124,8 @@ export default function HoldingsTable({
   onSell,
   onDividend,
   onEditCost,
+  onEditTags,
+  onSelectTag,
   onMove,
   onDelete,
 }: HoldingsTableProps) {
@@ -257,6 +262,17 @@ export default function HoldingsTable({
                           <span className={BADGE_CURRENCY}>{metrics.currency}</span>
                         </div>
                       )}
+                      {h.tags && h.tags.length > 0 && (
+                        <div className="mt-1.5 flex max-w-60 flex-wrap gap-1">
+                          {h.tags.map((tg) => (
+                            <TagBadge
+                              key={tg.id}
+                              tag={tg}
+                              onClick={onSelectTag ? () => onSelectTag(tg.id) : undefined}
+                            />
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-6 py-4 text-right font-mono text-sm text-[#4B5262]">
                       {h.symbol ? (
@@ -374,6 +390,7 @@ export default function HoldingsTable({
                         onSell={onSell}
                         onDividend={onDividend}
                         onEditCost={onEditCost}
+                        onEditTags={onEditTags}
                         onMove={onMove}
                         onDelete={onDelete}
                       />

@@ -188,6 +188,12 @@ func DeletePortfolio(db *gorm.DB, priceScheduler *scheduler.PriceScheduler) app.
 				return &httpError{status: consts.StatusConflict, msg: msg}
 			}
 
+			if _, delErr := gorm.G[models.HoldingTag](tx).Where("holding_id IN (SELECT id FROM holdings WHERE portfolio_id = ?)", id).Delete(ctx); delErr != nil {
+				return delErr
+			}
+			if _, delErr := gorm.G[models.PortfolioTagTarget](tx).Where("portfolio_id = ?", id).Delete(ctx); delErr != nil {
+				return delErr
+			}
 			if _, delErr := gorm.G[models.HoldingLot](tx).Where("holding_id IN (SELECT id FROM holdings WHERE portfolio_id = ?)", id).Delete(ctx); delErr != nil {
 				return delErr
 			}

@@ -116,6 +116,22 @@ func seedFullUserData(t *testing.T, gormDB *gorm.DB, username string) (uuid.UUID
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	tagID := uuid.New()
+	if err := gormDB.Create(&models.Tag{
+		ID: tagID, UserID: userID, Name: "美股核心", GroupName: "=地区", Color: "#4F46E5", SortOrder: 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.HoldingTag{
+		HoldingID: holdingID, TagID: tagID,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gormDB.Create(&models.PortfolioTagTarget{
+		PortfolioID: pfID, TagID: tagID, UserID: userID, TargetPct: decimal.NewFromInt(60),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 	return userID, pfID, accID
 }
 
@@ -399,8 +415,13 @@ func TestExportPortfolioCSV_AllKindsAndFormulaProtection(t *testing.T) {
 		if len(rows) < 2 {
 			t.Fatalf("expected header + data rows for %s, got %d", kind, len(rows))
 		}
-		if kind == CSVKindHoldings && rows[1][2] != "'=沪深300ETF" {
-			t.Errorf("expected formula neutralization prefix on name, got %q", rows[1][2])
+		if kind == CSVKindHoldings {
+			if rows[1][2] != "'=沪深300ETF" {
+				t.Errorf("expected formula neutralization prefix on name, got %q", rows[1][2])
+			}
+			if rows[0][13] != "标签" || rows[1][13] != "'=地区:美股核心" {
+				t.Errorf("expected header 标签 and neutralized label '=地区:美股核心, got header=%q val=%q", rows[0][13], rows[1][13])
+			}
 		}
 		if kind == CSVKindTransactions && rows[1][7] != "'+入金测试" {
 			t.Errorf("expected formula neutralization prefix on note, got %q", rows[1][7])
@@ -483,5 +504,53 @@ func TestImportHoldingsCSV_DryRunMergeAutoCreateAndAtomicRollback(t *testing.T) 
 	}
 	if tplRes.ErrorCount != 0 || tplRes.TotalRows != 2 {
 		t.Fatalf("expected valid 2-row template preview, got %+v", tplRes)
+	}
+}
+
+func TestBackup_TagsReplaceMergeAndLegacyArchive(t *testing.T) {
+	ctx := context.Background()
+	gormDB := setupBackupTestDB(t)
+	srcUser, _, _ := seedFullUserData(t, gormDB, "tag_src")
+	dstUser := uuid.New()
+	if err := gormDB.Create(&models.User{ID: dstUser, Username: "tag_dst", Role: "user"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	archive, err := ExportUserBackup(ctx, gormDB, srcUser, "tag_src", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archive.Data.Tags) != 1 || len(archive.Data.HoldingTags) != 1 || len(archive.Data.PortfolioTagTargets) != 1 {
+		t.Fatalf("expected 1 tag/link/target in archive, got %d/%d/%d", len(archive.Data.Tags), len(archive.Data.HoldingTags), len(archive.Data.PortfolioTagTargets))
+	}
+
+	// Replace restore remaps tag IDs cleanly into dstUser
+	replaceRes, err := RestoreUserBackup(ctx, gormDB, dstUser, archive, RestoreModeReplace, false)
+	if err != nil {
+		t.Fatalf("replace restore failed: %v", err)
+	}
+	if replaceRes.Counts.Tags != 1 || replaceRes.Counts.HoldingTags != 1 || replaceRes.Counts.PortfolioTagTargets != 1 {
+		t.Fatalf("unexpected tag counts: %+v", replaceRes.Counts)
+	}
+
+	// Merge restore reuses existing tag with same group+name (no duplicate tag row)
+	if _, err := RestoreUserBackup(ctx, gormDB, dstUser, archive, RestoreModeMerge, false); err != nil {
+		t.Fatalf("merge restore failed: %v", err)
+	}
+	var tagCount, htCount, ttCount int64
+	gormDB.Model(&models.Tag{}).Where("user_id = ?", dstUser).Count(&tagCount)
+	gormDB.Model(&models.HoldingTag{}).Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?)", dstUser).Count(&htCount)
+	gormDB.Model(&models.PortfolioTagTarget{}).Where("user_id = ?", dstUser).Count(&ttCount)
+	if tagCount != 1 || htCount != 2 || ttCount != 2 {
+		t.Fatalf("expected 1 reused tag, 2 holding_tags, 2 targets after merge; got %d/%d/%d", tagCount, htCount, ttCount)
+	}
+
+	// Legacy v1 archive without tag slices stays valid
+	legacy := *archive
+	legacy.Data.Tags = nil
+	legacy.Data.HoldingTags = nil
+	legacy.Data.PortfolioTagTargets = nil
+	if _, _, err := ValidateBackup(&legacy, RestoreModeMerge); err != nil {
+		t.Fatalf("expected legacy archive without tags to validate, got %v", err)
 	}
 }

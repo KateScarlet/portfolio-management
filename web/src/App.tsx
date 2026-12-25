@@ -9,6 +9,7 @@ import { useSSE } from "./hooks/useSSE"
 import type { PortfolioCardId } from "./lib/cardLayout"
 import { formatAutoSnapshotLabel, parseSettings, serializeSettings } from "./lib/settingsCodec"
 import { applyPriceUpdatesToHoldings } from "./lib/sseHoldings"
+import { computePortfolioTagBreakdown } from "./lib/tagAnalytics"
 import {
   DEFAULT_SETTINGS,
   type Account,
@@ -17,8 +18,10 @@ import {
   type Holding,
   type Portfolio,
   type PortfolioSummary,
+  type PortfolioTagTarget,
   type Settings,
   type SyncStatus,
+  type Tag,
   type UserInfo,
 } from "./types"
 import type {
@@ -43,6 +46,7 @@ import PortfolioManager from "./components/PortfolioManager"
 import RebalancePanel from "./components/RebalancePanel"
 import SetupWizard from "./components/SetupWizard"
 import SummaryDashboard from "./components/SummaryDashboard"
+import TagManagerModal from "./components/tags/TagManagerModal"
 
 const STORAGE_KEY = "selectedPortfolioId"
 const ACCOUNT_STORAGE_KEY = "selectedAccountId"
@@ -100,6 +104,13 @@ export default function App() {
   const [availableFunds, setAvailableFunds] = useState<AvailableFund[]>([])
   const [fundPrincipal, setFundPrincipal] = useState<AvailableFund[]>([])
   const [holdingsAssetFilter, setHoldingsAssetFilter] = useState<AssetId | "all">("all")
+  const [holdingsTagFilter, setHoldingsTagFilter] = useState<string>("all")
+  const [tags, setTags] = useState<Tag[]>([])
+  const [tagTargets, setTagTargets] = useState<PortfolioTagTarget[]>([])
+  const [tagManagerState, setTagManagerState] = useState<{
+    open: boolean
+    initialTab: "tags" | "targets"
+  }>({ open: false, initialTab: "tags" })
   const [settingsReloadNonce, setSettingsReloadNonce] = useState(0)
   const holdingsSectionRef = useRef<HTMLDivElement>(null)
 
@@ -409,10 +420,27 @@ export default function App() {
       .catch((e) => {
         console.error("Failed to load accounts", e)
       })
+    api
+      .fetchTags()
+      .then((list) => {
+        if (!cancelled) setTags(list)
+      })
+      .catch((e) => {
+        console.error("Failed to load tags", e)
+      })
     return () => {
       cancelled = true
     }
   }, [user, applyAccounts])
+
+  const loadTags = useCallback(async () => {
+    try {
+      const list = await api.fetchTags()
+      setTags(list)
+    } catch (e) {
+      console.error("Failed to load tags", e)
+    }
+  }, [])
 
   useEffect(() => {
     if (!currentPortfolio) return
@@ -433,6 +461,12 @@ export default function App() {
       .fetchFundPrincipal(currentPortfolio.id)
       .then((items) => {
         if (!cancelled) setFundPrincipal(items)
+      })
+      .catch(console.error)
+    api
+      .fetchPortfolioTagTargets(currentPortfolio.id)
+      .then((items) => {
+        if (!cancelled) setTagTargets(items)
       })
       .catch(console.error)
     return () => {
@@ -469,27 +503,93 @@ export default function App() {
   }, [currentPortfolio])
 
   const handleDataChanged = useCallback(async () => {
-    const [ps] = await Promise.all([loadPortfolios(), loadAccounts()])
+    const [ps] = await Promise.all([loadPortfolios(), loadAccounts(), loadTags()])
     if (currentPortfolio && ps.some((p) => p.id === currentPortfolio.id)) {
       await Promise.all([refetchAll(), handleRefreshAvailableFunds()])
       setSettingsReloadNonce((n) => n + 1)
     }
-  }, [currentPortfolio, loadPortfolios, loadAccounts, refetchAll, handleRefreshAvailableFunds])
+  }, [
+    currentPortfolio,
+    loadPortfolios,
+    loadAccounts,
+    loadTags,
+    refetchAll,
+    handleRefreshAvailableFunds,
+  ])
+
+  const handleCreateTag = useCallback(
+    async (payload: { name: string; groupName?: string; color?: string; sortOrder?: number }) => {
+      const created = await api.createTag(payload)
+      await loadTags()
+      return created
+    },
+    [loadTags]
+  )
+
+  const handleUpdateTag = useCallback(
+    async (
+      id: string,
+      updates: { name?: string; groupName?: string; color?: string; sortOrder?: number }
+    ) => {
+      const updated = await api.updateTag(id, updates)
+      await Promise.all([loadTags(), refetchHoldings()])
+      return updated
+    },
+    [loadTags, refetchHoldings]
+  )
+
+  const handleDeleteTag = useCallback(
+    async (id: string) => {
+      await api.deleteTag(id)
+      setHoldingsTagFilter((prev) => (prev === id ? "all" : prev))
+      setTagTargets((prev) => prev.filter((t) => t.tagId !== id))
+      await Promise.all([loadTags(), refetchHoldings()])
+    },
+    [loadTags, refetchHoldings]
+  )
+
+  const handleSaveTagTargets = useCallback(
+    async (targets: { tagId: string; targetPct: string }[]) => {
+      if (!currentPortfolio) return
+      const saved = await api.savePortfolioTagTargets(currentPortfolio.id, targets)
+      setTagTargets(saved)
+    },
+    [currentPortfolio]
+  )
+
+  const handleSaveHoldingTags = useCallback(
+    async (holdingIds: string[], tagIds: string[]) => {
+      if (!currentPortfolio) return
+      for (const hid of holdingIds) {
+        await api.setHoldingTags(currentPortfolio.id, hid, tagIds)
+      }
+      await Promise.all([refetchHoldings(), loadTags()])
+    },
+    [currentPortfolio, refetchHoldings, loadTags]
+  )
+
+  const handleSaveAccountHoldingTags = useCallback(
+    async (portfolioId: string, holdingId: string, tagIds: string[]) => {
+      await api.setHoldingTags(portfolioId, holdingId, tagIds)
+      await Promise.all([refetchHoldings(), loadTags()])
+    },
+    [refetchHoldings, loadTags]
+  )
 
   const handleAddHolding = useCallback(
     async (holding: Omit<Holding, "id">) => {
       await addHolding(holding)
-      await handleRefreshAvailableFunds()
+      await Promise.all([handleRefreshAvailableFunds(), loadTags()])
     },
-    [addHolding, handleRefreshAvailableFunds]
+    [addHolding, handleRefreshAvailableFunds, loadTags]
   )
 
   const handleRemoveHolding = useCallback(
     async (id: string) => {
       await removeHolding(id)
-      await handleRefreshAvailableFunds()
+      await Promise.all([handleRefreshAvailableFunds(), loadTags()])
     },
-    [removeHolding, handleRefreshAvailableFunds]
+    [removeHolding, handleRefreshAvailableFunds, loadTags]
   )
 
   const handleTriggerSync = useCallback(async () => {
@@ -531,6 +631,19 @@ export default function App() {
       setSummaryLoading(false)
     }
   }, [settings.displayCurrency])
+
+  const portfolioTagBreakdown = useMemo(
+    () =>
+      computePortfolioTagBreakdown(
+        holdings,
+        tags,
+        tagTargets,
+        settings.displayCurrency,
+        exchangeRates,
+        settings.driftThreshold
+      ),
+    [holdings, tags, tagTargets, settings.displayCurrency, exchangeRates, settings.driftThreshold]
+  )
 
   const renderLoading = (label: string) => (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#F4F5F7]">
@@ -595,6 +708,16 @@ export default function App() {
               setHoldingsAssetFilter((prev) => (prev === assetId ? "all" : assetId))
               holdingsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
             }}
+            holdings={holdings}
+            tags={tags}
+            tagTargets={tagTargets}
+            driftThreshold={settings.driftThreshold}
+            activeTagFilter={holdingsTagFilter}
+            onSelectTag={(tagId) => {
+              setHoldingsTagFilter((prev) => (prev === tagId ? "all" : tagId))
+              holdingsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }}
+            onManageTags={(initialTab = "tags") => setTagManagerState({ open: true, initialTab })}
           />
         )
       case "rebalance":
@@ -652,6 +775,12 @@ export default function App() {
               exchangeRates={exchangeRates}
               assetFilter={holdingsAssetFilter}
               onAssetFilterChange={setHoldingsAssetFilter}
+              tags={tags}
+              tagFilter={holdingsTagFilter}
+              onTagFilterChange={setHoldingsTagFilter}
+              onManageTags={(initialTab = "tags") => setTagManagerState({ open: true, initialTab })}
+              onSaveHoldingTags={handleSaveHoldingTags}
+              onQuickCreateTag={handleCreateTag}
             />
           </div>
         )
@@ -715,6 +844,9 @@ export default function App() {
               onHoldingsChange={refetchHoldings}
               displayCurrency={settings.displayCurrency}
               exchangeRates={exchangeRates}
+              tags={tags}
+              onSaveHoldingTags={handleSaveAccountHoldingTags}
+              onQuickCreateTag={handleCreateTag}
             />
           </div>
         ) : (
@@ -753,6 +885,21 @@ export default function App() {
             await loadAccounts()
             await refetchAll()
           }}
+        />
+      )}
+      {tagManagerState.open && (
+        <TagManagerModal
+          tags={tags}
+          initialTab={tagManagerState.initialTab}
+          portfolioId={currentPortfolio.id}
+          portfolioName={currentPortfolio.name}
+          tagTargets={tagTargets}
+          breakdown={portfolioTagBreakdown}
+          onCreateTag={handleCreateTag}
+          onUpdateTag={handleUpdateTag}
+          onDeleteTag={handleDeleteTag}
+          onSaveTargets={handleSaveTagTargets}
+          onClose={() => setTagManagerState((prev) => ({ ...prev, open: false }))}
         />
       )}
       {showSummary && (

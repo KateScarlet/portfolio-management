@@ -228,6 +228,15 @@ func DeleteUser(db *gorm.DB, priceScheduler *scheduler.PriceScheduler, syncSched
 
 		var removedSyncAccountIDs []uuid.UUID
 		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if _, err := gorm.G[models.HoldingTag](tx).Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?) OR tag_id IN (SELECT id FROM tags WHERE user_id = ?)", id, id).Delete(ctx); err != nil {
+				return err
+			}
+			if _, err := gorm.G[models.PortfolioTagTarget](tx).Where("user_id = ?", id).Delete(ctx); err != nil {
+				return err
+			}
+			if _, err := gorm.G[models.Tag](tx).Where("user_id = ?", id).Delete(ctx); err != nil {
+				return err
+			}
 			if _, err := gorm.G[models.HoldingLot](tx).Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?)", id).Delete(ctx); err != nil {
 				return err
 			}

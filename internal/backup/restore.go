@@ -8,7 +8,9 @@ import (
 
 	"portfolio-management/models"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func validationErr(format string, args ...any) error {
@@ -222,16 +224,81 @@ func ValidateBackup(file *BackupFile, mode RestoreMode) (BackupCounts, []string,
 		settingKeys[sk] = true
 	}
 
+	tagIDs := make(map[uuid.UUID]bool, len(d.Tags))
+	tagKeys := make(map[string]bool, len(d.Tags))
+	for i, tg := range d.Tags {
+		if tg.ID == uuid.Nil() {
+			return BackupCounts{}, nil, validationErr("第 %d 个标签缺少有效 ID", i+1)
+		}
+		if tagIDs[tg.ID] {
+			return BackupCounts{}, nil, validationErr("备份中存在重复的标签 ID: %s", tg.ID)
+		}
+		name, err := models.ValidateTagName(tg.Name)
+		if err != nil {
+			return BackupCounts{}, nil, validationErr("第 %d 个标签名称无效: %s", i+1, err.Error())
+		}
+		groupName, err := models.ValidateTagGroupName(tg.GroupName)
+		if err != nil {
+			return BackupCounts{}, nil, validationErr("第 %d 个标签分组无效: %s", i+1, err.Error())
+		}
+		if _, err := models.NormalizeTagColor(tg.Color); err != nil {
+			return BackupCounts{}, nil, validationErr("第 %d 个标签颜色无效: %s", i+1, err.Error())
+		}
+		tk := strings.ToLower(groupName) + "\x00" + strings.ToLower(name)
+		if tagKeys[tk] {
+			return BackupCounts{}, nil, validationErr("备份中存在重复的标签: %s", models.FormatTagCSVLabel(models.Tag{GroupName: groupName, Name: name}))
+		}
+		tagIDs[tg.ID] = true
+		tagKeys[tk] = true
+	}
+
+	holdingTagKeys := make(map[string]bool, len(d.HoldingTags))
+	for i, ht := range d.HoldingTags {
+		if !holdingIDs[ht.HoldingID] {
+			return BackupCounts{}, nil, validationErr("第 %d 条持仓标签关联引用了不存在的持仓 ID: %s", i+1, ht.HoldingID)
+		}
+		if !tagIDs[ht.TagID] {
+			return BackupCounts{}, nil, validationErr("第 %d 条持仓标签关联引用了不存在的标签 ID: %s", i+1, ht.TagID)
+		}
+		hk := ht.HoldingID.String() + "|" + ht.TagID.String()
+		if holdingTagKeys[hk] {
+			return BackupCounts{}, nil, validationErr("备份中存在重复的持仓标签关联")
+		}
+		holdingTagKeys[hk] = true
+	}
+
+	hundred := decimal.NewFromInt(100)
+	targetKeys := make(map[string]bool, len(d.PortfolioTagTargets))
+	for i, tt := range d.PortfolioTagTargets {
+		if !portfolioIDs[tt.PortfolioID] {
+			return BackupCounts{}, nil, validationErr("第 %d 条标签目标占比引用了不存在的组合 ID: %s", i+1, tt.PortfolioID)
+		}
+		if !tagIDs[tt.TagID] {
+			return BackupCounts{}, nil, validationErr("第 %d 条标签目标占比引用了不存在的标签 ID: %s", i+1, tt.TagID)
+		}
+		if tt.TargetPct.IsNegative() || tt.TargetPct.GreaterThan(hundred) {
+			return BackupCounts{}, nil, validationErr("第 %d 条标签目标占比必须在 0 到 100 之间", i+1)
+		}
+		tk := tt.PortfolioID.String() + "|" + tt.TagID.String()
+		if targetKeys[tk] {
+			return BackupCounts{}, nil, validationErr("备份中存在重复的组合标签目标配置")
+		}
+		targetKeys[tk] = true
+	}
+
 	counts := BackupCounts{
-		Portfolios:       len(d.Portfolios),
-		Accounts:         len(d.Accounts),
-		Holdings:         len(d.Holdings),
-		HoldingLots:      len(d.HoldingLots),
-		Dividends:        len(d.Dividends),
-		AvailableFunds:   len(d.AvailableFunds),
-		FundTransactions: len(d.FundTransactions),
-		Records:          len(d.Records),
-		Settings:         len(d.Settings),
+		Portfolios:          len(d.Portfolios),
+		Accounts:            len(d.Accounts),
+		Holdings:            len(d.Holdings),
+		HoldingLots:         len(d.HoldingLots),
+		Dividends:           len(d.Dividends),
+		AvailableFunds:      len(d.AvailableFunds),
+		FundTransactions:    len(d.FundTransactions),
+		Records:             len(d.Records),
+		Settings:            len(d.Settings),
+		Tags:                len(d.Tags),
+		HoldingTags:         len(d.HoldingTags),
+		PortfolioTagTargets: len(d.PortfolioTagTargets),
 	}
 
 	if mode == RestoreModeReplace && !file.Metadata.IncludesSecrets {
@@ -268,6 +335,7 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 	holdingIDMap := make(map[uuid.UUID]uuid.UUID, len(d.Holdings))
 	lotIDMap := make(map[uuid.UUID]uuid.UUID, len(d.HoldingLots))
 	txIDMap := make(map[uuid.UUID]uuid.UUID, len(d.FundTransactions))
+	tagIDMap := make(map[uuid.UUID]uuid.UUID, len(d.Tags))
 
 	restoredPortfolioIDs := make([]uuid.UUID, 0, len(d.Portfolios))
 	var removedSyncAccountIDs []uuid.UUID
@@ -276,9 +344,19 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 		existingPortfolioNames := make(map[string]bool)
 		existingAccountNames := make(map[string]bool)
 		existingUserSettings := make(map[string]bool)
+		existingTagsByKey := make(map[string]uuid.UUID)
 		var fallbackAccountID uuid.UUID
 
 		if mode == RestoreModeReplace {
+			if err := tx.Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?) OR tag_id IN (SELECT id FROM tags WHERE user_id = ?)", userID, userID).Delete(&models.HoldingTag{}).Error; err != nil {
+				return err
+			}
+			if _, err := gorm.G[models.PortfolioTagTarget](tx).Where("user_id = ?", userID).Delete(ctx); err != nil {
+				return err
+			}
+			if _, err := gorm.G[models.Tag](tx).Where("user_id = ?", userID).Delete(ctx); err != nil {
+				return err
+			}
 			if err := tx.Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?)", userID).Delete(&models.HoldingLot{}).Error; err != nil {
 				return err
 			}
@@ -340,6 +418,14 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 			}
 			for _, st := range userSettings {
 				existingUserSettings[st.Key] = true
+			}
+			existingTags, err := gorm.G[models.Tag](tx).Where("user_id = ?", userID).Find(ctx)
+			if err != nil {
+				return err
+			}
+			for _, tg := range existingTags {
+				tk := strings.ToLower(tg.GroupName) + "\x00" + strings.ToLower(tg.Name)
+				existingTagsByKey[tk] = tg.ID
 			}
 		}
 
@@ -676,6 +762,98 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 		}
 		if len(newSettings) > 0 {
 			if err := tx.Create(&newSettings).Error; err != nil {
+				return err
+			}
+		}
+
+		// 10. Tags
+		newTags := make([]models.Tag, 0, len(d.Tags))
+		for _, tg := range d.Tags {
+			name, _ := models.ValidateTagName(tg.Name)
+			groupName, _ := models.ValidateTagGroupName(tg.GroupName)
+			color, _ := models.NormalizeTagColor(tg.Color)
+			tk := strings.ToLower(groupName) + "\x00" + strings.ToLower(name)
+			if mode == RestoreModeMerge {
+				if existingID, ok := existingTagsByKey[tk]; ok {
+					tagIDMap[tg.ID] = existingID
+					continue
+				}
+			}
+			newID := uuid.New()
+			tagIDMap[tg.ID] = newID
+			existingTagsByKey[tk] = newID
+			newTags = append(newTags, models.Tag{
+				ID:        newID,
+				UserID:    userID,
+				Name:      name,
+				GroupName: groupName,
+				Color:     color,
+				SortOrder: tg.SortOrder,
+				CreatedAt: tg.CreatedAt,
+			})
+		}
+		if len(newTags) > 0 {
+			if err := tx.Create(&newTags).Error; err != nil {
+				return err
+			}
+		}
+
+		// 11. Holding Tags
+		newHoldingTags := make([]models.HoldingTag, 0, len(d.HoldingTags))
+		seenHT := make(map[string]bool, len(d.HoldingTags))
+		for _, ht := range d.HoldingTags {
+			hid := holdingIDMap[ht.HoldingID]
+			tid := tagIDMap[ht.TagID]
+			if hid == uuid.Nil() || tid == uuid.Nil() {
+				continue
+			}
+			k := hid.String() + "|" + tid.String()
+			if seenHT[k] {
+				continue
+			}
+			seenHT[k] = true
+			newHoldingTags = append(newHoldingTags, models.HoldingTag{
+				HoldingID: hid,
+				TagID:     tid,
+				CreatedAt: ht.CreatedAt,
+			})
+		}
+		if len(newHoldingTags) > 0 {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&newHoldingTags).Error; err != nil {
+				return err
+			}
+		}
+
+		// 12. Portfolio Tag Targets
+		newTargets := make([]models.PortfolioTagTarget, 0, len(d.PortfolioTagTargets))
+		seenTT := make(map[string]bool, len(d.PortfolioTagTargets))
+		for _, tt := range d.PortfolioTagTargets {
+			if tt.TargetPct.IsZero() {
+				continue
+			}
+			pid := portfolioIDMap[tt.PortfolioID]
+			tid := tagIDMap[tt.TagID]
+			if pid == uuid.Nil() || tid == uuid.Nil() {
+				continue
+			}
+			k := pid.String() + "|" + tid.String()
+			if seenTT[k] {
+				continue
+			}
+			seenTT[k] = true
+			newTargets = append(newTargets, models.PortfolioTagTarget{
+				PortfolioID: pid,
+				TagID:       tid,
+				UserID:      userID,
+				TargetPct:   tt.TargetPct,
+				UpdatedAt:   tt.UpdatedAt,
+			})
+		}
+		if len(newTargets) > 0 {
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "portfolio_id"}, {Name: "tag_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"target_pct", "updated_at"}),
+			}).Create(&newTargets).Error; err != nil {
 				return err
 			}
 		}

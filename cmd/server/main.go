@@ -180,6 +180,11 @@ func main() {
 	api.GET("/summary", handlers.GetSummary(database, router))
 	api.GET("/summary/analytics", handlers.GetSummaryAnalytics(database, router))
 
+	api.GET("/tags", handlers.ListTags(database))
+	api.POST("/tags", handlers.CreateTag(database))
+	api.PATCH("/tags/:id", handlers.UpdateTag(database))
+	api.DELETE("/tags/:id", handlers.DeleteTag(database))
+
 	api.POST("/telegram/test", handlers.TestTelegramMessage(database, router))
 	api.POST("/bark/test", handlers.TestBarkNotification(database, router))
 
@@ -199,9 +204,12 @@ func main() {
 	pf.POST("/holdings", handlers.CreateHolding(database))
 	pf.PATCH("/holdings/:id", handlers.UpdateHolding(database))
 	pf.DELETE("/holdings/:id", handlers.DeleteHolding(database))
+	pf.PUT("/holdings/:id/tags", handlers.SetHoldingTags(database))
 	pf.POST("/holdings/:id/sell", handlers.SellHolding(database))
 	pf.PATCH("/holdings/:hid/lots/:lid", handlers.UpdateLot(database))
 	pf.DELETE("/holdings/:hid/lots/:lid", handlers.DeleteLot(database))
+	pf.GET("/tag-targets", handlers.GetPortfolioTagTargets(database))
+	pf.PUT("/tag-targets", handlers.SavePortfolioTagTargets(database))
 
 	pf.GET("/records", handlers.ListRecords(database))
 	pf.POST("/records", handlers.CreateRecord(database, router))

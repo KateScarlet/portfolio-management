@@ -487,6 +487,9 @@ func DeleteAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 					for i := range apiHoldings {
 						ids[i] = apiHoldings[i].ID
 					}
+					if err := models.DeleteHoldingTagsByHoldingIDs(tx, ids); err != nil {
+						return err
+					}
 					if err := tx.Where("holding_id IN ?", ids).Delete(&models.HoldingLot{}).Error; err != nil {
 						return err
 					}
@@ -561,6 +564,9 @@ func DeleteAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 				if err := tx.Model(&models.FundTransaction{}).Where("holding_id = ?", src.ID).Update("holding_id", dst.ID).Error; err != nil {
 					return err
 				}
+				if err := models.MergeHoldingTags(tx, src.ID, dst.ID); err != nil {
+					return err
+				}
 
 				dst.TotalDividends = dst.TotalDividends.Add(src.TotalDividends)
 				if dst.Price.IsZero() && src.Price.IsPositive() {
@@ -614,6 +620,7 @@ type HoldingWithAccount struct {
 	AccountName           string              `json:"accountName"`
 	AccountManagementType string              `json:"accountManagementType"`
 	Lots                  []models.HoldingLot `json:"lots"`
+	Tags                  []models.Tag        `json:"tags,omitempty"`
 }
 
 // ListAllAccountHoldings returns all holdings across all portfolios with account names.
@@ -650,6 +657,11 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 			writeInternalError(c, err)
 			return
 		}
+		tagsMap, err := models.LoadTagsByHoldingIDs(db.WithContext(ctx), holdingIDs)
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
 
 		filterAccountID := c.Query("account_id")
 		if filterAccountID != "" {
@@ -681,6 +693,7 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 				AccountName:           acc.Name,
 				AccountManagementType: mgmtType,
 				Lots:                  lotsMap[holdings[i].ID],
+				Tags:                  tagsMap[holdings[i].ID],
 			}
 		}
 
@@ -720,6 +733,11 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			writeInternalError(c, err)
 			return
 		}
+		tagsMap, err := models.LoadTagsByHoldingIDs(db.WithContext(ctx), holdingIDs)
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
 
 		if displayCurrency := c.Query("currency"); displayCurrency != "" {
 			if err := convertHoldingsCurrency(holdings, lotsMap, displayCurrency, router, user.UserID); err != nil {
@@ -731,10 +749,15 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 		type HoldingWithLots struct {
 			models.Holding
 			Lots []models.HoldingLot `json:"lots"`
+			Tags []models.Tag        `json:"tags,omitempty"`
 		}
 		result := make([]HoldingWithLots, len(holdings))
 		for i := range holdings {
-			result[i] = HoldingWithLots{Holding: holdings[i], Lots: lotsMap[holdings[i].ID]}
+			result[i] = HoldingWithLots{
+				Holding: holdings[i],
+				Lots:    lotsMap[holdings[i].ID],
+				Tags:    tagsMap[holdings[i].ID],
+			}
 		}
 
 		c.JSON(consts.StatusOK, result)

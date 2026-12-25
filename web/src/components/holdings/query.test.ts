@@ -281,4 +281,70 @@ describe("holdings query engine", () => {
     expect(fallbackMetrics.hasDisplayRate).toBe(false)
     expect(fallbackMetrics.valueDisplay.toString()).toBe("2000")
   })
+
+  it("filters and searches by custom tags and untagged holdings", () => {
+    const taggedHoldings: QueryableHolding[] = [
+      {
+        ...HOLDINGS[0],
+        tags: [
+          {
+            id: "t-us",
+            userId: "u1",
+            name: "美股",
+            groupName: "地区",
+            color: "#4F46E5",
+            sortOrder: 0,
+            createdAt: "",
+          },
+        ],
+      },
+      {
+        ...HOLDINGS[1],
+        tags: [
+          {
+            id: "t-cn",
+            userId: "u1",
+            name: "利率债",
+            groupName: "策略",
+            color: "#10B981",
+            sortOrder: 0,
+            createdAt: "",
+          },
+        ],
+      },
+      HOLDINGS[2],
+    ]
+
+    const opts = extractHoldingsFilterOptions(taggedHoldings, ACCOUNTS)
+    expect(opts.tagCounts).toEqual({ "t-us": 1, "t-cn": 1 })
+    expect(opts.untaggedCount).toBe(1)
+
+    expect(hasActiveHoldingsFilter({ ...DEFAULT_HOLDINGS_FILTER, tagId: "t-us" })).toBe(true)
+    expect(
+      filterAndSortHoldings(
+        taggedHoldings,
+        { ...DEFAULT_HOLDINGS_FILTER, tagId: "t-us" },
+        "CNY",
+        FX
+      ).map((h) => h.id)
+    ).toEqual(["h-aapl"])
+
+    expect(
+      filterAndSortHoldings(
+        taggedHoldings,
+        { ...DEFAULT_HOLDINGS_FILTER, tagId: "__untagged__" },
+        "CNY",
+        FX
+      ).map((h) => h.id)
+    ).toEqual(["h-recouped"])
+
+    expect(
+      filterAndSortHoldings(
+        taggedHoldings,
+        { ...DEFAULT_HOLDINGS_FILTER, search: "策略" },
+        "CNY",
+        FX
+      ).map((h) => h.id)
+    ).toEqual(["h-bond"])
+  })
 })

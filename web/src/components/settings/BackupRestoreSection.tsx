@@ -119,6 +119,15 @@ export default function BackupRestoreSection({ onRestored }: BackupRestoreSectio
         { label: "资金流水", value: preview.counts.fundTransactions },
         { label: "历史快照", value: preview.counts.records },
         { label: "设置项", value: preview.counts.settings },
+        ...(preview.counts.tags !== undefined
+          ? [{ label: "自定义标签", value: preview.counts.tags }]
+          : []),
+        ...(preview.counts.holdingTags !== undefined
+          ? [{ label: "持仓标签", value: preview.counts.holdingTags }]
+          : []),
+        ...(preview.counts.portfolioTagTargets !== undefined
+          ? [{ label: "标签目标占比", value: preview.counts.portfolioTagTargets }]
+          : []),
       ]
     : []
 
@@ -137,7 +146,7 @@ export default function BackupRestoreSection({ onRestored }: BackupRestoreSectio
           <span>完整数据备份</span>
         </div>
         <p className="text-xs text-[#767E8F]">
-          导出当前用户的全部组合、账户、持仓、批次、分红、资金流水、历史快照及设置（不含密码与
+          导出当前用户的全部组合、账户、持仓、批次、分红、资金流水、历史快照、自定义标签（含目标占比）及设置（不含密码与
           Passkey 凭据）。
         </p>
 

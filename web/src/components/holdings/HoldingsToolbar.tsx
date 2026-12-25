@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, RotateCcw, Search, X } from "lucide-react"
-import { ASSET_DEFINITIONS, AssetId } from "../../types"
+import { ASSET_DEFINITIONS, AssetId, type Tag } from "../../types"
+import { groupLabel, sortTags } from "../../lib/tagAnalytics"
 import { cn, formatCurrencyByCode } from "../../utils"
 import { INPUT_COMPACT_CLASS } from "../ui/styles"
 import { HoldingsFilterState, HoldingsSortField, PnlFilter, hasActiveHoldingsFilter } from "./query"
@@ -13,6 +14,9 @@ interface HoldingsToolbarProps {
   currencies: string[]
   accountOptions: { id: string; name: string }[]
   assetCounts: Record<AssetId, number>
+  tags?: Tag[]
+  tagCounts?: Record<string, number>
+  untaggedCount?: number
   showAccountFilter?: boolean
   displayCurrency?: string
   filteredSummary?: { totalDisplay: string; allRatesAvailable: boolean }
@@ -39,12 +43,27 @@ export default function HoldingsToolbar({
   currencies,
   accountOptions,
   assetCounts,
+  tags = [],
+  tagCounts = {},
+  untaggedCount = 0,
   showAccountFilter = true,
   displayCurrency = "CNY",
   filteredSummary,
 }: HoldingsToolbarProps) {
   const isFiltered = hasActiveHoldingsFilter(filter)
   const isDefaultSort = filter.sortBy === "default"
+
+  const groupedTagOptions: [string, Tag[]][] = []
+  if (tags.length > 0) {
+    const map = new Map<string, Tag[]>()
+    for (const tg of sortTags(tags)) {
+      const grp = tg.groupName || ""
+      const list = map.get(grp) ?? []
+      list.push(tg)
+      map.set(grp, list)
+    }
+    groupedTagOptions.push(...map.entries())
+  }
 
   const handleToggleSortDir = () => {
     if (isDefaultSort) {
@@ -76,7 +95,7 @@ export default function HoldingsToolbar({
             aria-label="搜索持仓"
             value={filter.search}
             onChange={(e) => onChange({ search: e.target.value })}
-            placeholder="搜索代码、名称、账户..."
+            placeholder="搜索代码、名称、账户、标签..."
             className={cn(INPUT_COMPACT_CLASS, "w-full pl-8", filter.search && "pr-8")}
           />
           {filter.search && (
@@ -170,6 +189,27 @@ export default function HoldingsToolbar({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {tags.length > 0 && (
+            <select
+              aria-label="筛选标签"
+              value={filter.tagId}
+              onChange={(e) => onChange({ tagId: e.target.value })}
+              className={cn(INPUT_COMPACT_CLASS, "h-8 min-w-26 max-w-44 text-xs sm:text-xs")}
+            >
+              <option value="all">全部标签</option>
+              <option value="__untagged__">未标注 ({untaggedCount})</option>
+              {groupedTagOptions.map(([grp, list]) => (
+                <optgroup key={grp || "__ungrouped__"} label={groupLabel(grp)}>
+                  {list.map((tg) => (
+                    <option key={tg.id} value={tg.id}>
+                      {tg.name} ({tagCounts[tg.id] ?? 0})
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          )}
+
           {currencies.length > 1 && (
             <select
               aria-label="筛选币种"

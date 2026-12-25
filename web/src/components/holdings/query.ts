@@ -25,6 +25,7 @@ export interface HoldingsFilterState {
   assetId: AssetId | "all"
   currency: string
   accountId: string
+  tagId: string
   pnlFilter: PnlFilter
   sortBy: HoldingsSortField
   sortDir: SortDirection
@@ -35,6 +36,7 @@ export const DEFAULT_HOLDINGS_FILTER: HoldingsFilterState = {
   assetId: "all",
   currency: "all",
   accountId: "all",
+  tagId: "all",
   pnlFilter: "all",
   sortBy: "default",
   sortDir: "desc",
@@ -115,6 +117,7 @@ export function hasActiveHoldingsFilter(filter: HoldingsFilterState): boolean {
     filter.assetId !== "all" ||
     filter.currency !== "all" ||
     filter.accountId !== "all" ||
+    filter.tagId !== "all" ||
     filter.pnlFilter !== "all"
   )
 }
@@ -126,6 +129,8 @@ export function extractHoldingsFilterOptions(
   currencies: string[]
   accountOptions: { id: string; name: string }[]
   assetCounts: Record<AssetId, number>
+  tagCounts: Record<string, number>
+  untaggedCount: number
 } {
   const currencySet = new Set<string>()
   const accountMap = new Map<string, string>()
@@ -135,6 +140,8 @@ export function extractHoldingsFilterOptions(
     cash: 0,
     commodities: 0,
   }
+  const tagCounts: Record<string, number> = {}
+  let untaggedCount = 0
 
   for (const acc of accounts) {
     if (acc.id) {
@@ -146,6 +153,17 @@ export function extractHoldingsFilterOptions(
     currencySet.add(h.currency || "CNY")
     if (h.assetId in assetCounts) {
       assetCounts[h.assetId] += 1
+    }
+    const hTags = h.tags ?? []
+    if (hTags.length === 0) {
+      untaggedCount += 1
+    } else {
+      const seen = new Set<string>()
+      for (const tg of hTags) {
+        if (seen.has(tg.id)) continue
+        seen.add(tg.id)
+        tagCounts[tg.id] = (tagCounts[tg.id] ?? 0) + 1
+      }
     }
     if (h.accounts && h.accounts.length > 0) {
       for (const acc of h.accounts) {
@@ -162,7 +180,7 @@ export function extractHoldingsFilterOptions(
   const currencies = Array.from(currencySet).sort((a, b) => a.localeCompare(b))
   const accountOptions = Array.from(accountMap.entries()).map(([id, name]) => ({ id, name }))
 
-  return { currencies, accountOptions, assetCounts }
+  return { currencies, accountOptions, assetCounts, tagCounts, untaggedCount }
 }
 
 export function filterAndSortHoldings<T extends QueryableHolding>(
@@ -196,6 +214,15 @@ export function filterAndSortHoldings<T extends QueryableHolding>(
       }
     }
 
+    if (filter.tagId && filter.tagId !== "all") {
+      const hTags = item.tags ?? []
+      if (filter.tagId === "__untagged__") {
+        if (hTags.length > 0) continue
+      } else if (!hTags.some((tg) => tg.id === filter.tagId)) {
+        continue
+      }
+    }
+
     const metrics = computeHoldingMetrics(item, displayCurrency, exchangeRates)
 
     if (filter.pnlFilter === "profit" && !metrics.profitNative.gt(0)) {
@@ -214,6 +241,7 @@ export function filterAndSortHoldings<T extends QueryableHolding>(
         ASSET_DEFINITIONS[item.assetId]?.name,
         item.accountName,
         ...(item.accounts?.map((acc) => acc.accountName) || []),
+        ...(item.tags?.flatMap((tg) => [tg.name, tg.groupName]) || []),
       ]
         .filter(Boolean)
         .join(" ")

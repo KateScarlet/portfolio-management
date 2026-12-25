@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useMemo, useState } from "react"
 import Decimal from "decimal.js"
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts"
 import {
@@ -10,9 +10,20 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react"
-import { AssetId, ASSET_DEFINITIONS, AvailableFund, ColorScheme, Portfolio } from "../types"
+import {
+  AssetId,
+  ASSET_DEFINITIONS,
+  AvailableFund,
+  ColorScheme,
+  type Holding,
+  Portfolio,
+  type PortfolioTagTarget,
+  type Tag,
+} from "../types"
+import { computePortfolioTagBreakdown } from "../lib/tagAnalytics"
 import { cn, formatCurrencyByCode, formatPercent, getProfitColor, toDecimal } from "../utils"
 import FundOperationDialog from "./FundOperationDialog"
+import TagBreakdownView from "./tags/TagBreakdownView"
 import { CARD_CLASS } from "./ui/styles"
 
 type OperationType = "transfer_in" | "transfer_out" | "transfer" | "convert"
@@ -32,6 +43,13 @@ interface DashboardProps {
   displayCurrency: string
   activeAssetFilter?: AssetId | "all"
   onSelectAsset?: (assetId: AssetId) => void
+  holdings?: Holding[]
+  tags?: Tag[]
+  tagTargets?: PortfolioTagTarget[]
+  driftThreshold?: number
+  activeTagFilter?: string
+  onSelectTag?: (tagId: string) => void
+  onManageTags?: (initialTab?: "tags" | "targets") => void
 }
 
 const FUND_BTN_CLASS =
@@ -52,13 +70,36 @@ export default function Dashboard({
   displayCurrency,
   activeAssetFilter = "all",
   onSelectAsset,
+  holdings = [],
+  tags,
+  tagTargets = [],
+  driftThreshold = 5,
+  activeTagFilter = "all",
+  onSelectTag,
+  onManageTags,
 }: DashboardProps) {
   const [showDetails, setShowDetails] = useState(false)
   const [hoveredAsset, setHoveredAsset] = useState<AssetId | null>(null)
+  const [viewMode, setViewMode] = useState<"assets" | "tags">("assets")
   const [fundOperation, setFundOperation] = useState<{
     type: OperationType
     currency?: string
   } | null>(null)
+
+  const tagBreakdown = useMemo(
+    () =>
+      tags
+        ? computePortfolioTagBreakdown(
+            holdings,
+            tags,
+            tagTargets,
+            displayCurrency,
+            exchangeRates,
+            driftThreshold
+          )
+        : null,
+    [holdings, tags, tagTargets, displayCurrency, exchangeRates, driftThreshold]
+  )
 
   const chartData = Object.keys(assets)
     .map((key) => {
@@ -111,7 +152,7 @@ export default function Dashboard({
         {formatCurrencyByCode(total, displayCurrency)}
       </h2>
 
-      <div className="mb-6">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
         <div
           className={cn(
             "inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-[#EEF0F4] bg-[#F8F9FB] px-2.5 py-1 font-mono text-xs font-medium",
@@ -132,162 +173,216 @@ export default function Dashboard({
             </span>
           </span>
         </div>
-      </div>
 
-      <div className="relative flex h-52 w-full justify-center sm:h-60">
-        {totalD.gt(0) ? (
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              <Pie
-                data={chartData}
-                cx="50%"
-                cy="50%"
-                innerRadius="60%"
-                outerRadius="80%"
-                cornerRadius={3}
-                paddingAngle={2}
-                dataKey="value"
-                stroke="none"
-                onMouseEnter={(_, index) => setHoveredAsset(chartData[index]?.id ?? null)}
-                onMouseLeave={() => setHoveredAsset(null)}
-              >
-                {chartData.map((entry) => (
-                  <Cell
-                    key={entry.id}
-                    fill={entry.color}
-                    fillOpacity={hoveredAsset && hoveredAsset !== entry.id ? 0.35 : 1}
-                    style={{
-                      transition: "fill-opacity 180ms ease",
-                      cursor: onSelectAsset ? "pointer" : "default",
-                    }}
-                    onClick={onSelectAsset ? () => onSelectAsset(entry.id) : undefined}
-                  />
-                ))}
-              </Pie>
-              <Tooltip
-                wrapperStyle={{ zIndex: 10 }}
-                content={({ active, payload }) => {
-                  if (!active || !payload || payload.length === 0) return null
-                  const item = payload[0]
-                  return (
-                    <div className="rounded-xl border border-[#E6E9EF] bg-white px-3 py-2 text-xs shadow-[0_8px_24px_-6px_rgba(15,23,42,0.1)]">
-                      <span className="text-[#5A6272]">{item.name}：</span>
-                      <span className="privacy-sensitive font-mono font-medium text-[#14161A]">
-                        {formatCurrencyByCode(String(item.value ?? 0), displayCurrency)}
-                      </span>
-                    </div>
-                  )
-                }}
-              />
-            </PieChart>
-          </ResponsiveContainer>
-        ) : (
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <div className="flex h-36 w-36 flex-col items-center justify-center rounded-full border-16 border-[#F1F3F6] sm:h-44 sm:w-44">
-              <p className="font-mono text-2xl font-medium text-[#14161A]">0.00</p>
-              <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">暂无数据</p>
-            </div>
-          </div>
-        )}
-        {totalD.gt(0) && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
-            {hoveredAsset ? (
-              <>
-                <p className="font-mono text-2xl font-semibold tracking-tight text-[#14161A]">
-                  {formatPercent(
-                    toDecimal(totalAssets).gt(0)
-                      ? toDecimal(assets[hoveredAsset] || "0")
-                          .div(totalAssets)
-                          .toNumber()
-                      : 0
-                  )}
-                </p>
-                <p className="mt-0.5 text-[11px] font-medium text-[#5A6272]">
-                  {ASSET_DEFINITIONS[hoveredAsset].name}
-                </p>
-                <p className="privacy-sensitive mt-0.5 max-w-28 truncate font-mono text-[10px] text-[#9AA2B1]">
-                  {formatCurrencyByCode(assets[hoveredAsset] || "0", displayCurrency)}
-                </p>
-              </>
-            ) : (
-              <>
-                <p
-                  className={cn(
-                    "font-mono text-2xl font-semibold tracking-tight",
-                    getProfitColor(isPositive, colorScheme)
-                  )}
-                >
-                  {isPositive ? "+" : ""}
-                  {formatPercent(returnRate)}
-                </p>
-                <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">
-                  累计收益
-                </p>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="mt-6 grid grid-cols-2 gap-2.5">
-        {Object.keys(ASSET_DEFINITIONS).map((key) => {
-          const id = key as AssetId
-          const value = assets[id] || "0"
-          const percentage = toDecimal(totalAssets).gt(0)
-            ? toDecimal(value).div(totalAssets).toNumber()
-            : 0
-          const def = ASSET_DEFINITIONS[id]
-          const isSelected = activeAssetFilter === id
-          const isHovered = hoveredAsset === id
-
-          return (
+        {tags !== undefined && (
+          <div
+            role="tablist"
+            aria-label="分布维度切换"
+            className="inline-flex rounded-lg bg-[#EFF1F5] p-0.5 text-[11px] font-medium"
+          >
             <button
-              key={id}
               type="button"
-              onClick={onSelectAsset ? () => onSelectAsset(id) : undefined}
-              onMouseEnter={() => setHoveredAsset(id)}
-              onMouseLeave={() => setHoveredAsset(null)}
-              aria-pressed={onSelectAsset ? isSelected : undefined}
-              title={onSelectAsset ? `点击筛选${def.name}持仓` : undefined}
+              role="tab"
+              aria-selected={viewMode === "assets"}
+              onClick={() => setViewMode("assets")}
               className={cn(
-                "w-full rounded-xl border px-3 py-2.5 text-left transition-all",
-                isSelected
-                  ? "border-[#14161A] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
-                  : isHovered
-                    ? "border-[#CFD5DF] bg-white"
-                    : "border-[#EEF0F4] bg-[#FAFBFD] hover:border-[#DCE0E8] hover:bg-white",
-                !onSelectAsset && "cursor-default"
+                "rounded-md px-2.5 py-1 transition-colors",
+                viewMode === "assets"
+                  ? "bg-white text-[#14161A] shadow-xs"
+                  : "text-[#5A6272] hover:text-[#14161A]"
               )}
             >
-              <div className="flex items-center gap-2">
-                <div
-                  className={cn(
-                    "h-2 w-2 shrink-0 rounded-full",
-                    id === "cash" ? "border border-[#BFC6D2]" : ""
-                  )}
-                  style={{ backgroundColor: def.color }}
-                />
-                <span className="truncate text-xs text-[#5A6272]">{def.name}</span>
-                <span className="ml-auto font-mono text-xs font-semibold text-[#14161A]">
-                  {formatPercent(percentage)}
-                </span>
-              </div>
-              <p className="privacy-sensitive mt-1 truncate pl-4 font-mono text-[11px] text-[#767E8F]">
-                {formatCurrencyByCode(value, displayCurrency)}
-              </p>
-              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#EEF0F4]">
-                <div
-                  className="h-full rounded-full transition-all duration-300"
-                  style={{
-                    width: `${Math.min(100, Math.max(0, percentage * 100))}%`,
-                    backgroundColor: def.color === "#E9ECEF" ? "#BFC6D2" : def.color,
-                  }}
-                />
-              </div>
+              资产大类
             </button>
-          )
-        })}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "tags"}
+              onClick={() => setViewMode("tags")}
+              className={cn(
+                "rounded-md px-2.5 py-1 transition-colors",
+                viewMode === "tags"
+                  ? "bg-white text-[#14161A] shadow-xs"
+                  : "text-[#5A6272] hover:text-[#14161A]"
+              )}
+            >
+              标签透视
+            </button>
+          </div>
+        )}
       </div>
+
+      {viewMode === "tags" && tags !== undefined && tagBreakdown ? (
+        <TagBreakdownView
+          variant="compact"
+          displayCurrency={displayCurrency}
+          colorScheme={colorScheme}
+          breakdown={tagBreakdown}
+          tags={tags}
+          activeTagFilter={activeTagFilter}
+          onSelectTag={onSelectTag}
+          onManageTags={onManageTags}
+        />
+      ) : (
+        <>
+          <div className="relative flex h-52 w-full justify-center sm:h-60">
+            {totalD.gt(0) ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={chartData}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius="60%"
+                    outerRadius="80%"
+                    cornerRadius={3}
+                    paddingAngle={2}
+                    dataKey="value"
+                    stroke="none"
+                    onMouseEnter={(_, index) => setHoveredAsset(chartData[index]?.id ?? null)}
+                    onMouseLeave={() => setHoveredAsset(null)}
+                  >
+                    {chartData.map((entry) => (
+                      <Cell
+                        key={entry.id}
+                        fill={entry.color}
+                        fillOpacity={hoveredAsset && hoveredAsset !== entry.id ? 0.35 : 1}
+                        style={{
+                          transition: "fill-opacity 180ms ease",
+                          cursor: onSelectAsset ? "pointer" : "default",
+                        }}
+                        onClick={onSelectAsset ? () => onSelectAsset(entry.id) : undefined}
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    wrapperStyle={{ zIndex: 10 }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null
+                      const item = payload[0]
+                      return (
+                        <div className="rounded-xl border border-[#E6E9EF] bg-white px-3 py-2 text-xs shadow-[0_8px_24px_-6px_rgba(15,23,42,0.1)]">
+                          <span className="text-[#5A6272]">{item.name}：</span>
+                          <span className="privacy-sensitive font-mono font-medium text-[#14161A]">
+                            {formatCurrencyByCode(String(item.value ?? 0), displayCurrency)}
+                          </span>
+                        </div>
+                      )
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <div className="flex h-36 w-36 flex-col items-center justify-center rounded-full border-16 border-[#F1F3F6] sm:h-44 sm:w-44">
+                  <p className="font-mono text-2xl font-medium text-[#14161A]">0.00</p>
+                  <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">
+                    暂无数据
+                  </p>
+                </div>
+              </div>
+            )}
+            {totalD.gt(0) && (
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
+                {hoveredAsset ? (
+                  <>
+                    <p className="font-mono text-2xl font-semibold tracking-tight text-[#14161A]">
+                      {formatPercent(
+                        toDecimal(totalAssets).gt(0)
+                          ? toDecimal(assets[hoveredAsset] || "0")
+                              .div(totalAssets)
+                              .toNumber()
+                          : 0
+                      )}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-medium text-[#5A6272]">
+                      {ASSET_DEFINITIONS[hoveredAsset].name}
+                    </p>
+                    <p className="privacy-sensitive mt-0.5 max-w-28 truncate font-mono text-[10px] text-[#9AA2B1]">
+                      {formatCurrencyByCode(assets[hoveredAsset] || "0", displayCurrency)}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p
+                      className={cn(
+                        "font-mono text-2xl font-semibold tracking-tight",
+                        getProfitColor(isPositive, colorScheme)
+                      )}
+                    >
+                      {isPositive ? "+" : ""}
+                      {formatPercent(returnRate)}
+                    </p>
+                    <p className="mt-1 text-[11px] font-medium tracking-wider text-[#9AA2B1]">
+                      累计收益
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-6 grid grid-cols-2 gap-2.5">
+            {Object.keys(ASSET_DEFINITIONS).map((key) => {
+              const id = key as AssetId
+              const value = assets[id] || "0"
+              const percentage = toDecimal(totalAssets).gt(0)
+                ? toDecimal(value).div(totalAssets).toNumber()
+                : 0
+              const def = ASSET_DEFINITIONS[id]
+              const isSelected = activeAssetFilter === id
+              const isHovered = hoveredAsset === id
+
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={onSelectAsset ? () => onSelectAsset(id) : undefined}
+                  onMouseEnter={() => setHoveredAsset(id)}
+                  onMouseLeave={() => setHoveredAsset(null)}
+                  aria-pressed={onSelectAsset ? isSelected : undefined}
+                  title={onSelectAsset ? `点击筛选${def.name}持仓` : undefined}
+                  className={cn(
+                    "w-full rounded-xl border px-3 py-2.5 text-left transition-all",
+                    isSelected
+                      ? "border-[#14161A] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                      : isHovered
+                        ? "border-[#CFD5DF] bg-white"
+                        : "border-[#EEF0F4] bg-[#FAFBFD] hover:border-[#DCE0E8] hover:bg-white",
+                    !onSelectAsset && "cursor-default"
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    <div
+                      className={cn(
+                        "h-2 w-2 shrink-0 rounded-full",
+                        id === "cash" ? "border border-[#BFC6D2]" : ""
+                      )}
+                      style={{ backgroundColor: def.color }}
+                    />
+                    <span className="truncate text-xs text-[#5A6272]">{def.name}</span>
+                    <span className="ml-auto font-mono text-xs font-semibold text-[#14161A]">
+                      {formatPercent(percentage)}
+                    </span>
+                  </div>
+                  <p className="privacy-sensitive mt-1 truncate pl-4 font-mono text-[11px] text-[#767E8F]">
+                    {formatCurrencyByCode(value, displayCurrency)}
+                  </p>
+                  <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#EEF0F4]">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, percentage * 100))}%`,
+                        backgroundColor: def.color === "#E9ECEF" ? "#BFC6D2" : def.color,
+                      }}
+                    />
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
 
       <div className="mt-5 rounded-xl border border-[#EEF0F4] bg-[#FAFBFD] p-3.5">
         <div className="flex items-center justify-between">

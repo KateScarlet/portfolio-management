@@ -113,6 +113,7 @@ export interface MergedHoldingAccount {
   cost: string
   value: string
   lots?: HoldingLot[]
+  tags?: Tag[]
 }
 
 export interface MergedHolding extends Holding {
@@ -130,8 +131,12 @@ export interface PortfolioSummaryItem {
 export interface PortfolioSummary {
   total: string
   principal: string
+  holdingsTotal?: string
   assets: Record<AssetId, string>
   portfolios: PortfolioSummaryItem[]
+  tags?: TagSummaryItem[]
+  untagged?: TagUntaggedSummary
+  groupUntagged?: Record<string, TagUntaggedSummary>
 }
 
 export interface AssetInfo {
@@ -172,6 +177,8 @@ export interface Holding {
   date?: string // Original purchase date for the lot being added
   fee?: string // 手续费（仅用于创建时传递）
   lots?: HoldingLot[]
+  tags?: Tag[]
+  tagIds?: string[] // 仅用于创建时传递初始标签
   accountId: string // 所属账户ID
 }
 
@@ -309,6 +316,9 @@ export interface BackupCounts {
   fundTransactions: number
   records: number
   settings: number
+  tags?: number
+  holdingTags?: number
+  portfolioTagTargets?: number
 }
 
 export interface RestoreResult {
@@ -475,7 +485,7 @@ export interface Dividend {
 
 export type AnalyticsRange = "1M" | "3M" | "6M" | "YTD" | "1Y" | "ALL"
 
-export type BenchmarkId = "CSI300" | "SP500" | "NDX" | "HSI"
+export type BenchmarkId = "CSI300" | "CSIA500" | "SP500" | "NDX" | "HSI"
 
 export const BENCHMARK_OPTIONS: ReadonlyArray<{
   id: BenchmarkId
@@ -483,6 +493,7 @@ export const BENCHMARK_OPTIONS: ReadonlyArray<{
   shortLabel: string
 }> = [
   { id: "CSI300", label: "沪深 300", shortLabel: "CSI 300" },
+  { id: "CSIA500", label: "中证 A500", shortLabel: "CSI A500" },
   { id: "SP500", label: "标普 500", shortLabel: "S&P 500" },
   { id: "NDX", label: "纳斯达克 100", shortLabel: "NDX 100" },
   { id: "HSI", label: "恒生指数", shortLabel: "HSI" },
@@ -551,3 +562,52 @@ export interface PortfolioAnalytics {
   metrics: AnalyticsMetrics
   benchmark?: AnalyticsBenchmark
 }
+
+export interface Tag {
+  id: string
+  userId: string
+  name: string
+  groupName: string
+  color: string
+  sortOrder: number
+  createdAt: string
+  holdingCount?: number
+}
+
+export interface PortfolioTagTarget {
+  portfolioId: string
+  tagId: string
+  userId: string
+  targetPct: string
+  updatedAt: string
+}
+
+export interface TagUntaggedSummary {
+  value: string
+  cost: string
+  profit: string
+  returnRate: number | null
+  weight: number
+  holdingCount: number
+}
+
+export interface TagSummaryItem extends TagUntaggedSummary {
+  tag: Tag
+}
+
+export const TAG_COLOR_PRESETS = [
+  "#4F46E5",
+  "#0EA5E9",
+  "#10B981",
+  "#F59E0B",
+  "#EF4444",
+  "#EC4899",
+  "#8B5CF6",
+  "#14B8A6",
+  "#F97316",
+  "#6366F1",
+  "#64748B",
+  "#84CC16",
+] as const
+
+export const TAG_GROUP_PRESETS = ["地区", "行业", "策略", "风格"] as const

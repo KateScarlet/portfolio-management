@@ -14,6 +14,7 @@ interface HoldingActionsProps {
   onSell: (h: MergedHolding) => void
   onDividend: (h: MergedHolding) => void
   onEditCost: (h: MergedHolding) => void
+  onEditTags?: (h: MergedHolding) => void
   onMove: (h: MergedHolding) => void
   onDelete: (h: MergedHolding) => void
 }
@@ -29,6 +30,7 @@ export default function HoldingActions({
   onSell,
   onDividend,
   onEditCost,
+  onEditTags,
   onMove,
   onDelete,
 }: HoldingActionsProps) {
@@ -36,7 +38,9 @@ export default function HoldingActions({
     return (
       <div
         className={
-          variant === "table" ? "inline-flex items-center gap-1" : "flex items-center gap-1.5"
+          variant === "table"
+            ? "inline-flex items-center gap-1"
+            : "flex flex-wrap items-center gap-1.5"
         }
       >
         <span
@@ -45,6 +49,16 @@ export default function HoldingActions({
         >
           <Lock className="h-3 w-3" /> {variant === "table" ? "API 只读" : "API 托管只读"}
         </span>
+        {onEditTags && (
+          <button
+            type="button"
+            onClick={() => onEditTags(holding)}
+            className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+            title="编辑持仓标签"
+          >
+            标签
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onEditCost(holding)}
@@ -103,6 +117,16 @@ export default function HoldingActions({
       >
         分红
       </button>
+      {onEditTags && (
+        <button
+          type="button"
+          onClick={() => onEditTags(holding)}
+          className={cn(ACTION_PILL, "hover:bg-indigo-50 hover:text-indigo-700")}
+          title="编辑持仓标签"
+        >
+          标签
+        </button>
+      )}
       {canMoveHoldings && (
         <button
           type="button"

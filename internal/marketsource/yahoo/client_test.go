@@ -15,6 +15,7 @@ func TestResolveHistorySymbol(t *testing.T) {
 		want   string
 	}{
 		{"000300.SH", "CN", "000300.SS"},
+		{"000510.SH", "CN", "000510.SS"},
 		{"^GSPC", "US", "^GSPC"},
 		{"^NDX", "US", "^NDX"},
 		{"^HSI", "HK", "^HSI"},

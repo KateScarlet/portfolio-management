@@ -69,7 +69,7 @@ func parseAnalyticsParams(c *app.RequestContext) (rng string, displayCurrency st
 
 	benchSpec, hasBenchmark, err = analytics.ValidateBenchmark(c.Query("benchmark"))
 	if err != nil {
-		c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 benchmark 参数，支持 CSI300/SP500/NDX/HSI"})
+		c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 benchmark 参数，支持 CSI300/CSIA500/SP500/NDX/HSI"})
 		return "", "", analytics.BenchmarkSpec{}, false, false
 	}
 

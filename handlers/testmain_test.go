@@ -20,10 +20,14 @@ var (
 			&models.Setting{}, &models.PortfolioRecord{}, &models.AvailableFund{},
 			&models.FundTransaction{}, &models.User{}, &models.WebAuthnCredential{},
 			&models.WebAuthnSession{}, &models.Dividend{},
+			&models.Tag{}, &models.HoldingTag{}, &models.PortfolioTagTarget{},
 		); err != nil {
 			return err
 		}
 		if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_available_funds_unique ON available_funds(user_id, portfolio_id, currency)").Error; err != nil {
+			return err
+		}
+		if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_user_group_name ON tags(user_id, LOWER(group_name), LOWER(name))").Error; err != nil {
 			return err
 		}
 		return db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_holdings_portfolio_symbol_account ON holdings(portfolio_id, symbol, account_id) WHERE symbol != ''").Error

@@ -15,6 +15,27 @@ import (
 	"gorm.io/gorm"
 )
 
+// TagSummaryItem aggregates holdings across all portfolios for a single tag.
+type TagSummaryItem struct {
+	Tag          models.Tag      `json:"tag"`
+	Value        decimal.Decimal `json:"value"`
+	Cost         decimal.Decimal `json:"cost"`
+	Profit       decimal.Decimal `json:"profit"`
+	ReturnRate   *float64        `json:"returnRate"`
+	Weight       float64         `json:"weight"`
+	HoldingCount int             `json:"holdingCount"`
+}
+
+// TagUntaggedSummary aggregates holdings without tags (globally or within a group dimension).
+type TagUntaggedSummary struct {
+	Value        decimal.Decimal `json:"value"`
+	Cost         decimal.Decimal `json:"cost"`
+	Profit       decimal.Decimal `json:"profit"`
+	ReturnRate   *float64        `json:"returnRate"`
+	Weight       float64         `json:"weight"`
+	HoldingCount int             `json:"holdingCount"`
+}
+
 type PortfolioSummaryItem struct {
 	ID        string                `json:"id"`
 	Name      string                `json:"name"`
@@ -24,10 +45,29 @@ type PortfolioSummaryItem struct {
 }
 
 type SummaryResponse struct {
-	Total      decimal.Decimal        `json:"total"`
-	Principal  decimal.Decimal        `json:"principal"`
-	Assets     models.AssetMapColumn  `json:"assets"`
-	Portfolios []PortfolioSummaryItem `json:"portfolios"`
+	Total         decimal.Decimal               `json:"total"`
+	Principal     decimal.Decimal               `json:"principal"`
+	HoldingsTotal decimal.Decimal               `json:"holdingsTotal,omitempty"`
+	Assets        models.AssetMapColumn         `json:"assets"`
+	Portfolios    []PortfolioSummaryItem        `json:"portfolios"`
+	Tags          []TagSummaryItem              `json:"tags,omitempty"`
+	Untagged      *TagUntaggedSummary           `json:"untagged,omitempty"`
+	GroupUntagged map[string]TagUntaggedSummary `json:"groupUntagged,omitempty"`
+}
+
+func computeReturnRate(profit, cost decimal.Decimal) *float64 {
+	if !cost.IsPositive() {
+		return nil
+	}
+	r := profit.Div(cost).InexactFloat64()
+	return &r
+}
+
+func computeWeight(val, total decimal.Decimal) float64 {
+	if !total.IsPositive() {
+		return 0
+	}
+	return val.Div(total).InexactFloat64()
 }
 
 func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
@@ -63,11 +103,13 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			portfolioIDs[i] = p.ID
 		}
 
-		type holdingAgg struct {
+		type holdingRow struct {
+			ID          uuid.UUID       `gorm:"column:id"`
 			PortfolioID uuid.UUID       `gorm:"column:portfolio_id"`
 			AssetID     string          `gorm:"column:asset_id"`
 			Currency    string          `gorm:"column:currency"`
 			Value       decimal.Decimal `gorm:"column:value"`
+			Cost        decimal.Decimal `gorm:"column:cost"`
 		}
 		type principalAgg struct {
 			PortfolioID uuid.UUID       `gorm:"column:portfolio_id"`
@@ -76,19 +118,20 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 		}
 
 		var (
-			holdingAggs   []holdingAgg
+			holdingRows   []holdingRow
 			allFunds      []models.AvailableFund
 			principalAggs []principalAgg
+			userTags      []models.Tag
+			holdingTags   []models.HoldingTag
 		)
 
 		g, gctx := errgroup.WithContext(ctx)
 		g.Go(func() error {
 			return db.WithContext(gctx).Raw(`
-				SELECT portfolio_id, asset_id, currency, COALESCE(SUM(value), 0) AS value
+				SELECT id, portfolio_id, asset_id, currency, value, cost
 				FROM holdings
 				WHERE portfolio_id IN ?
-				GROUP BY portfolio_id, asset_id, currency
-			`, portfolioIDs).Scan(&holdingAggs).Error
+			`, portfolioIDs).Scan(&holdingRows).Error
 		})
 		g.Go(func() error {
 			var qErr error
@@ -112,15 +155,28 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				GROUP BY portfolio_id, currency
 			`, portfolioIDs, portfolioIDs, models.AccountManagementAPI).Scan(&principalAggs).Error
 		})
+		g.Go(func() error {
+			var qErr error
+			userTags, qErr = gorm.G[models.Tag](db).Where("user_id = ?", user.UserID).Find(gctx)
+			return qErr
+		})
+		g.Go(func() error {
+			return db.WithContext(gctx).Raw(`
+				SELECT ht.holding_id, ht.tag_id
+				FROM holding_tags ht
+				INNER JOIN holdings h ON h.id = ht.holding_id
+				WHERE h.portfolio_id IN ?
+			`, portfolioIDs).Scan(&holdingTags).Error
+		})
 		if err := g.Wait(); err != nil {
 			writeInternalError(c, err)
 			return
 		}
 
-		holdingsByPortfolio := make(map[uuid.UUID][]holdingAgg, len(portfolios))
-		for i := range holdingAggs {
-			pid := holdingAggs[i].PortfolioID
-			holdingsByPortfolio[pid] = append(holdingsByPortfolio[pid], holdingAggs[i])
+		holdingsByPortfolio := make(map[uuid.UUID][]holdingRow, len(portfolios))
+		for i := range holdingRows {
+			pid := holdingRows[i].PortfolioID
+			holdingsByPortfolio[pid] = append(holdingsByPortfolio[pid], holdingRows[i])
 		}
 
 		fundsByPortfolio := make(map[uuid.UUID][]models.AvailableFund, len(portfolios))
@@ -135,7 +191,38 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			principalByPortfolio[pid] = append(principalByPortfolio[pid], principalAggs[i])
 		}
 
+		tagByID := make(map[uuid.UUID]models.Tag, len(userTags))
+		groupSet := make(map[string]bool)
+		models.SortTags(userTags)
+		for _, tg := range userTags {
+			tagByID[tg.ID] = tg
+			groupSet[tg.GroupName] = true
+		}
+
+		tagsByHolding := make(map[uuid.UUID][]models.Tag, len(holdingRows))
+		for _, ht := range holdingTags {
+			if tg, ok := tagByID[ht.TagID]; ok {
+				tagsByHolding[ht.HoldingID] = append(tagsByHolding[ht.HoldingID], tg)
+			}
+		}
+
+		type bucket struct {
+			value decimal.Decimal
+			cost  decimal.Decimal
+			count int
+		}
+		tagBuckets := make(map[uuid.UUID]*bucket, len(userTags))
+		for _, tg := range userTags {
+			tagBuckets[tg.ID] = &bucket{}
+		}
+		var untaggedBucket bucket
+		groupUntaggedBuckets := make(map[string]*bucket, len(groupSet))
+		for grp := range groupSet {
+			groupUntaggedBuckets[grp] = &bucket{}
+		}
+
 		conv := router.NewRateConverter(user.UserID, displayCurrency)
+		holdingsTotal := decimal.Zero
 
 		for _, p := range portfolios {
 			assets := models.NewZeroAssetMapColumn()
@@ -146,8 +233,44 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 					writeInternalError(c, err)
 					return
 				}
+				cost, err := conv.Convert(h.Cost, h.Currency)
+				if err != nil {
+					writeInternalError(c, err)
+					return
+				}
 				assets[h.AssetID] = assets[h.AssetID].Add(val)
 				total = total.Add(val)
+				holdingsTotal = holdingsTotal.Add(val)
+
+				if len(userTags) > 0 {
+					hTags := tagsByHolding[h.ID]
+					if len(hTags) == 0 {
+						untaggedBucket.value = untaggedBucket.value.Add(val)
+						untaggedBucket.cost = untaggedBucket.cost.Add(cost)
+						untaggedBucket.count++
+					}
+					presentGroups := make(map[string]bool, len(hTags))
+					seenTagIDs := make(map[uuid.UUID]bool, len(hTags))
+					for _, tg := range hTags {
+						if seenTagIDs[tg.ID] {
+							continue
+						}
+						seenTagIDs[tg.ID] = true
+						b := tagBuckets[tg.ID]
+						b.value = b.value.Add(val)
+						b.cost = b.cost.Add(cost)
+						b.count++
+						presentGroups[tg.GroupName] = true
+					}
+					for grp := range groupSet {
+						if !presentGroups[grp] {
+							gb := groupUntaggedBuckets[grp]
+							gb.value = gb.value.Add(val)
+							gb.cost = gb.cost.Add(cost)
+							gb.count++
+						}
+					}
+				}
 			}
 
 			fundsTotal := decimal.Zero
@@ -184,6 +307,49 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				Principal: principal,
 				Assets:    assets,
 			})
+		}
+
+		summary.HoldingsTotal = holdingsTotal
+		if len(userTags) > 0 {
+			items := make([]TagSummaryItem, 0, len(userTags))
+			for _, tg := range userTags {
+				b := tagBuckets[tg.ID]
+				profit := b.value.Sub(b.cost)
+				items = append(items, TagSummaryItem{
+					Tag:          tg,
+					Value:        b.value,
+					Cost:         b.cost,
+					Profit:       profit,
+					ReturnRate:   computeReturnRate(profit, b.cost),
+					Weight:       computeWeight(b.value, holdingsTotal),
+					HoldingCount: b.count,
+				})
+			}
+			summary.Tags = items
+
+			uProfit := untaggedBucket.value.Sub(untaggedBucket.cost)
+			summary.Untagged = &TagUntaggedSummary{
+				Value:        untaggedBucket.value,
+				Cost:         untaggedBucket.cost,
+				Profit:       uProfit,
+				ReturnRate:   computeReturnRate(uProfit, untaggedBucket.cost),
+				Weight:       computeWeight(untaggedBucket.value, holdingsTotal),
+				HoldingCount: untaggedBucket.count,
+			}
+
+			groupUntagged := make(map[string]TagUntaggedSummary, len(groupUntaggedBuckets))
+			for grp, gb := range groupUntaggedBuckets {
+				gProfit := gb.value.Sub(gb.cost)
+				groupUntagged[grp] = TagUntaggedSummary{
+					Value:        gb.value,
+					Cost:         gb.cost,
+					Profit:       gProfit,
+					ReturnRate:   computeReturnRate(gProfit, gb.cost),
+					Weight:       computeWeight(gb.value, holdingsTotal),
+					HoldingCount: gb.count,
+				}
+			}
+			summary.GroupUntagged = groupUntagged
 		}
 
 		c.JSON(consts.StatusOK, summary)

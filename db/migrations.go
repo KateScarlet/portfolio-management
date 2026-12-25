@@ -191,6 +191,58 @@ var schemaMigrations = []migration{
 			return nil
 		},
 	},
+	{
+		version: 7,
+		name:    "007_tags_and_targets",
+		up: func(tx *gorm.DB) error {
+			if err := tx.AutoMigrate(
+				&models.Tag{},
+				&models.HoldingTag{},
+				&models.PortfolioTagTarget{},
+			); err != nil {
+				return fmt.Errorf("automigrate tag tables: %w", err)
+			}
+			indexStmts := []string{
+				`CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_user_group_name ON tags(user_id, LOWER(group_name), LOWER(name))`,
+				`CREATE INDEX IF NOT EXISTS idx_holding_tags_tag_id ON holding_tags(tag_id)`,
+				`CREATE INDEX IF NOT EXISTS idx_portfolio_tag_targets_user_portfolio ON portfolio_tag_targets(user_id, portfolio_id)`,
+			}
+			for _, stmt := range indexStmts {
+				if err := tx.Exec(stmt).Error; err != nil {
+					return fmt.Errorf("create tag index (%s): %w", stmt, err)
+				}
+			}
+			type fkSpec struct {
+				name     string
+				table    string
+				column   string
+				refTable string
+				refCol   string
+			}
+			fks := []fkSpec{
+				{"fk_tags_user", "tags", "user_id", "users", "id"},
+				{"fk_holding_tags_holding", "holding_tags", "holding_id", "holdings", "id"},
+				{"fk_holding_tags_tag", "holding_tags", "tag_id", "tags", "id"},
+				{"fk_portfolio_tag_targets_portfolio", "portfolio_tag_targets", "portfolio_id", "portfolios", "id"},
+				{"fk_portfolio_tag_targets_tag", "portfolio_tag_targets", "tag_id", "tags", "id"},
+				{"fk_portfolio_tag_targets_user", "portfolio_tag_targets", "user_id", "users", "id"},
+			}
+			for _, fk := range fks {
+				stmt := fmt.Sprintf(`DO $$ BEGIN
+					IF NOT EXISTS (
+						SELECT 1 FROM pg_constraint
+						WHERE conname = '%s' AND conrelid = '%s'::regclass
+					) THEN
+						ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s(%s) ON DELETE CASCADE NOT VALID;
+					END IF;
+				END $$;`, fk.name, fk.table, fk.table, fk.name, fk.column, fk.refTable, fk.refCol)
+				if err := tx.Exec(stmt).Error; err != nil {
+					return fmt.Errorf("add foreign key %s: %w", fk.name, err)
+				}
+			}
+			return nil
+		},
+	},
 }
 
 // Migrate applies all pending versioned schema migrations transactionally.

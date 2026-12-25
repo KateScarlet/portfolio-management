@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useMemo } from "react"
-import { BookmarkPlus, Plus, RefreshCw, X } from "lucide-react"
+import { BookmarkPlus, Plus, RefreshCw, Tag as TagIcon, X } from "lucide-react"
 import type {
   Account,
   AssetId,
@@ -9,6 +9,7 @@ import type {
   HoldingLot,
   MergedHolding,
   Portfolio,
+  Tag,
 } from "../types"
 import { cn, toDecimal } from "../utils"
 import * as api from "../api"
@@ -17,6 +18,7 @@ import BuyModal from "./BuyModal"
 import SellModal from "./SellModal"
 import DividendModal from "./DividendModal"
 import ConfirmDialog from "./ConfirmDialog"
+import HoldingTagModal from "./tags/HoldingTagModal"
 import { useToast } from "./toast-context"
 import { useMediaQuery } from "../hooks/useMediaQuery"
 import EditCostModal from "./holdings/EditCostModal"
@@ -62,6 +64,12 @@ interface HoldingsManagerProps {
   exchangeRates?: Record<string, string>
   assetFilter?: AssetId | "all"
   onAssetFilterChange?: (next: AssetId | "all") => void
+  tags?: Tag[]
+  tagFilter?: string
+  onTagFilterChange?: (next: string) => void
+  onManageTags?: (initialTab?: "tags" | "targets") => void
+  onSaveHoldingTags?: (holdingIds: string[], tagIds: string[]) => Promise<void>
+  onQuickCreateTag?: (payload: { name: string; groupName?: string; color?: string }) => Promise<Tag>
 }
 
 export default function HoldingsManager({
@@ -82,6 +90,12 @@ export default function HoldingsManager({
   exchangeRates = {},
   assetFilter,
   onAssetFilterChange,
+  tags = [],
+  tagFilter,
+  onTagFilterChange,
+  onManageTags,
+  onSaveHoldingTags,
+  onQuickCreateTag,
 }: HoldingsManagerProps) {
   const { showToast } = useToast()
   const isDesktop = useMediaQuery("(min-width: 768px)")
@@ -103,6 +117,7 @@ export default function HoldingsManager({
   const [deletingDividend, setDeletingDividend] = useState<Dividend | null>(null)
   const [editingCostHolding, setEditingCostHolding] = useState<MergedHolding | null>(null)
   const [movingHolding, setMovingHolding] = useState<MergedHolding | null>(null)
+  const [taggingHolding, setTaggingHolding] = useState<MergedHolding | null>(null)
   const [deletingLot, setDeletingLot] = useState<{
     holdingId: string
     holding: Holding
@@ -342,12 +357,13 @@ export default function HoldingsManager({
     () => ({
       ...filter,
       assetId: assetFilter ?? filter.assetId,
+      tagId: tagFilter ?? filter.tagId,
       currency: filterOptions.currencies.includes(filter.currency) ? filter.currency : "all",
       accountId: filterOptions.accountOptions.some((a) => a.id === filter.accountId)
         ? filter.accountId
         : "all",
     }),
-    [filter, assetFilter, filterOptions.currencies, filterOptions.accountOptions]
+    [filter, assetFilter, tagFilter, filterOptions.currencies, filterOptions.accountOptions]
   )
   const filteredHoldings = useMemo(
     () => filterAndSortHoldings(holdings, effectiveFilter, displayCurrency, exchangeRates),
@@ -366,17 +382,32 @@ export default function HoldingsManager({
       if (patch.assetId !== undefined && onAssetFilterChange) {
         onAssetFilterChange(patch.assetId)
       }
+      if (patch.tagId !== undefined && onTagFilterChange) {
+        onTagFilterChange(patch.tagId)
+      }
       setFilter((prev) => ({ ...prev, ...patch }))
     },
-    [onAssetFilterChange]
+    [onAssetFilterChange, onTagFilterChange]
   )
 
   const handleResetFilter = useCallback(() => {
     if (onAssetFilterChange) {
       onAssetFilterChange("all")
     }
+    if (onTagFilterChange) {
+      onTagFilterChange("all")
+    }
     setFilter(DEFAULT_HOLDINGS_FILTER)
-  }, [onAssetFilterChange])
+  }, [onAssetFilterChange, onTagFilterChange])
+
+  const handleSelectTag = useCallback(
+    (tagId: string) => {
+      const next = effectiveFilter.tagId === tagId ? "all" : tagId
+      if (onTagFilterChange) onTagFilterChange(next)
+      setFilter((prev) => ({ ...prev, tagId: next }))
+    },
+    [effectiveFilter.tagId, onTagFilterChange]
+  )
 
   const handleHeaderSort = useCallback((field: HoldingsSortField) => {
     setFilter((prev) => {
@@ -435,6 +466,8 @@ export default function HoldingsManager({
     onSell: setSellingHolding,
     onDividend: setDividendHolding,
     onEditCost: setEditingCostHolding,
+    onEditTags: onSaveHoldingTags ? setTaggingHolding : undefined,
+    onSelectTag: tags.length > 0 ? handleSelectTag : undefined,
     onMove: setMovingHolding,
     onDelete: setDeletingHolding,
   }
@@ -453,6 +486,19 @@ export default function HoldingsManager({
           )}
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          {onManageTags && (
+            <button
+              type="button"
+              onClick={() => onManageTags("tags")}
+              className={cn(
+                BTN_SECONDARY,
+                "h-9 flex-1 whitespace-nowrap px-2.5 text-xs sm:h-8 sm:flex-none sm:px-3"
+              )}
+            >
+              <TagIcon className="h-3.5 w-3.5" />
+              标签管理
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void syncAllPrices()}
@@ -501,6 +547,7 @@ export default function HoldingsManager({
           onAddHolding={onAddHolding}
           onClose={() => setIsAdding(false)}
           accounts={accounts}
+          tags={tags}
         />
       )}
 
@@ -514,6 +561,9 @@ export default function HoldingsManager({
           currencies={filterOptions.currencies}
           accountOptions={filterOptions.accountOptions}
           assetCounts={filterOptions.assetCounts}
+          tags={tags}
+          tagCounts={filterOptions.tagCounts}
+          untaggedCount={filterOptions.untaggedCount}
           showAccountFilter={true}
           displayCurrency={displayCurrency}
           filteredSummary={{
@@ -614,6 +664,19 @@ export default function HoldingsManager({
           onSave={handleSaveCostOverride}
           onClose={() => setEditingCostHolding(null)}
           onInvalidInput={(msg) => showToast(msg, "error")}
+        />
+      )}
+
+      {taggingHolding && onSaveHoldingTags && (
+        <HoldingTagModal
+          key={taggingHolding.id}
+          holding={taggingHolding}
+          allTags={tags}
+          onSave={async (tagIds) => {
+            await onSaveHoldingTags(getHoldingIds(taggingHolding), tagIds)
+          }}
+          onQuickCreateTag={onQuickCreateTag}
+          onClose={() => setTaggingHolding(null)}
         />
       )}
 

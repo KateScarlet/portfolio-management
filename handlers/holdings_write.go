@@ -22,6 +22,7 @@ import (
 
 type CreateHoldingInput struct {
 	models.Holding
+	TagIDs []string `json:"tagIds"`
 }
 
 func CreateHolding(db *gorm.DB) app.HandlerFunc {
@@ -35,6 +36,16 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 		if err := c.BindJSON(&input); err != nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
+		}
+
+		var parsedTagIDs []uuid.UUID
+		if len(input.TagIDs) > 0 {
+			var parseErr error
+			parsedTagIDs, parseErr = parseTagIDList(input.TagIDs)
+			if parseErr != nil {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": parseErr.Error()})
+				return
+			}
 		}
 
 		if input.Symbol != "" && input.Market != "" {
@@ -84,6 +95,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 		var created bool
 		var result models.Holding
 		var resultLots []models.HoldingLot
+		var resultTags []models.Tag
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if input.AccountID == uuid.Nil() {
 				var defaultAccount models.Account
@@ -175,6 +187,24 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 					}
 				}
 				resultLots = existingLots
+				tagsMap, err := models.LoadTagsByHoldingIDs(tx, []uuid.UUID{existing.ID})
+				if err != nil {
+					return err
+				}
+				if len(parsedTagIDs) > 0 {
+					mergedIDs := make([]uuid.UUID, 0, len(tagsMap[existing.ID])+len(parsedTagIDs))
+					for _, tg := range tagsMap[existing.ID] {
+						mergedIDs = append(mergedIDs, tg.ID)
+					}
+					mergedIDs = append(mergedIDs, parsedTagIDs...)
+					resolved, err := models.ReplaceHoldingTags(tx, user.UserID, existing.ID, mergedIDs)
+					if err != nil {
+						return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
+					}
+					resultTags = resolved
+				} else {
+					resultTags = tagsMap[existing.ID]
+				}
 			} else {
 				if !errors.Is(res.Error, gorm.ErrRecordNotFound) {
 					return res.Error
@@ -213,6 +243,13 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				} else {
 					resultLots = nil
 				}
+				if len(parsedTagIDs) > 0 {
+					resolved, err := models.ReplaceHoldingTags(tx, user.UserID, input.ID, parsedTagIDs)
+					if err != nil {
+						return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
+					}
+					resultTags = resolved
+				}
 			}
 
 			if !isRegisterOnly {
@@ -248,9 +285,9 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 		if created {
-			c.JSON(consts.StatusCreated, HoldingResponse{Holding: result, Lots: resultLots})
+			c.JSON(consts.StatusCreated, HoldingResponse{Holding: result, Lots: resultLots, Tags: resultTags})
 		} else {
-			c.JSON(consts.StatusOK, HoldingResponse{Holding: result, Lots: resultLots})
+			c.JSON(consts.StatusOK, HoldingResponse{Holding: result, Lots: resultLots, Tags: resultTags})
 		}
 	}
 }
@@ -361,6 +398,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 
 		var holding models.Holding
 		var lots []models.HoldingLot
+		var tags []models.Tag
 		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("portfolio_id = ? AND user_id = ?", portfolioID, user.UserID).
@@ -586,6 +624,11 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 			lots = loadedLots
+			tagsMap, err := models.LoadTagsByHoldingIDs(tx, []uuid.UUID{holding.ID})
+			if err != nil {
+				return err
+			}
+			tags = tagsMap[holding.ID]
 			return nil
 		})
 		if err != nil {
@@ -593,7 +636,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		c.JSON(consts.StatusOK, HoldingResponse{Holding: holding, Lots: lots})
+		c.JSON(consts.StatusOK, HoldingResponse{Holding: holding, Lots: lots, Tags: tags})
 	}
 }
 
@@ -683,6 +726,9 @@ func DeleteHolding(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 
+			if err := models.DeleteHoldingTagsByHoldingID(tx, holding.ID); err != nil {
+				return err
+			}
 			if err := models.DeleteLotsByHoldingID(tx, holding.ID); err != nil {
 				return err
 			}

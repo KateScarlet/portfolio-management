@@ -46,28 +46,34 @@ type Metadata struct {
 
 // BackupCounts summarizes entity counts inside a backup archive.
 type BackupCounts struct {
-	Portfolios       int `json:"portfolios"`
-	Accounts         int `json:"accounts"`
-	Holdings         int `json:"holdings"`
-	HoldingLots      int `json:"holdingLots"`
-	Dividends        int `json:"dividends"`
-	AvailableFunds   int `json:"availableFunds"`
-	FundTransactions int `json:"fundTransactions"`
-	Records          int `json:"records"`
-	Settings         int `json:"settings"`
+	Portfolios          int `json:"portfolios"`
+	Accounts            int `json:"accounts"`
+	Holdings            int `json:"holdings"`
+	HoldingLots         int `json:"holdingLots"`
+	Dividends           int `json:"dividends"`
+	AvailableFunds      int `json:"availableFunds"`
+	FundTransactions    int `json:"fundTransactions"`
+	Records             int `json:"records"`
+	Settings            int `json:"settings"`
+	Tags                int `json:"tags,omitempty"`
+	HoldingTags         int `json:"holdingTags,omitempty"`
+	PortfolioTagTargets int `json:"portfolioTagTargets,omitempty"`
 }
 
 // BackupData stores all user-scoped records included in a full backup.
 type BackupData struct {
-	Portfolios       []models.Portfolio       `json:"portfolios"`
-	Accounts         []models.Account         `json:"accounts"`
-	Holdings         []models.Holding         `json:"holdings"`
-	HoldingLots      []models.HoldingLot      `json:"holdingLots"`
-	Dividends        []models.Dividend        `json:"dividends"`
-	AvailableFunds   []models.AvailableFund   `json:"availableFunds"`
-	FundTransactions []models.FundTransaction `json:"fundTransactions"`
-	Records          []models.PortfolioRecord `json:"records"`
-	Settings         []models.Setting         `json:"settings"`
+	Portfolios          []models.Portfolio          `json:"portfolios"`
+	Accounts            []models.Account            `json:"accounts"`
+	Holdings            []models.Holding            `json:"holdings"`
+	HoldingLots         []models.HoldingLot         `json:"holdingLots"`
+	Dividends           []models.Dividend           `json:"dividends"`
+	AvailableFunds      []models.AvailableFund      `json:"availableFunds"`
+	FundTransactions    []models.FundTransaction    `json:"fundTransactions"`
+	Records             []models.PortfolioRecord    `json:"records"`
+	Settings            []models.Setting            `json:"settings"`
+	Tags                []models.Tag                `json:"tags,omitempty"`
+	HoldingTags         []models.HoldingTag         `json:"holdingTags,omitempty"`
+	PortfolioTagTargets []models.PortfolioTagTarget `json:"portfolioTagTargets,omitempty"`
 }
 
 // BackupFile is the versioned JSON payload for full user backups.
@@ -78,10 +84,10 @@ type BackupFile struct {
 
 // RestoreResult reports validation/preview details or committed restore outcome.
 type RestoreResult struct {
-	DryRun               bool         `json:"dryRun"`
-	Mode                 RestoreMode  `json:"mode"`
-	Metadata             Metadata     `json:"metadata"`
-	Counts               BackupCounts `json:"counts"`
+	DryRun                bool         `json:"dryRun"`
+	Mode                  RestoreMode  `json:"mode"`
+	Metadata              Metadata     `json:"metadata"`
+	Counts                BackupCounts `json:"counts"`
 	Warnings              []string     `json:"warnings"`
 	RestoredPortfolioIDs  []uuid.UUID  `json:"-"`
 	RemovedSyncAccountIDs []uuid.UUID  `json:"-"`

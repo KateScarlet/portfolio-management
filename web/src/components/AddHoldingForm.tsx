@@ -6,9 +6,11 @@ import {
   COMMODITY_CN_SYMBOLS,
   COMMODITY_INTL_SYMBOLS,
   CRYPTO_SYMBOLS,
+  type Tag,
 } from "../types"
 import * as api from "../api"
 import { cn } from "../utils"
+import TagBadge from "./tags/TagBadge"
 import { useToast } from "./toast-context"
 import { BTN_PRIMARY, INPUT_CLASS, LABEL_CLASS } from "./ui/styles"
 
@@ -17,6 +19,7 @@ interface AddHoldingFormProps {
   onClose: () => void
   accounts: import("../types").Account[]
   accountId?: string
+  tags?: Tag[]
 }
 
 export default function AddHoldingForm({
@@ -24,6 +27,7 @@ export default function AddHoldingForm({
   onClose,
   accounts,
   accountId,
+  tags = [],
 }: AddHoldingFormProps) {
   const manualAccounts = accounts.filter((a) => a.managementType !== "api")
   const [selectedAccountId, setSelectedAccountId] = useState(
@@ -38,8 +42,13 @@ export default function AddHoldingForm({
   const [isManual, setIsManual] = useState(false)
   const [isFetching, setIsFetching] = useState(false)
   const [currency, setCurrency] = useState("CNY")
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([])
 
   const { showToast } = useToast()
+
+  const toggleTag = (id: string) => {
+    setSelectedTagIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
 
   const handleAdd = async () => {
     if (isManual) {
@@ -54,6 +63,7 @@ export default function AddHoldingForm({
           price: "0",
           value: "0",
           accountId: selectedAccountId,
+          ...(selectedTagIds.length > 0 ? { tagIds: selectedTagIds } : {}),
         })
       } catch (e) {
         showToast(e instanceof Error ? e.message : "录入失败", "error")
@@ -100,6 +110,7 @@ export default function AddHoldingForm({
           price: String(data.price),
           value: "0",
           accountId: selectedAccountId,
+          ...(selectedTagIds.length > 0 ? { tagIds: selectedTagIds } : {}),
         })
       } catch (e) {
         showToast(e instanceof Error ? e.message : "添加持仓失败", "error")
@@ -339,6 +350,22 @@ export default function AddHoldingForm({
           </button>
         </div>
       </div>
+
+      {tags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <span className="text-xs text-[#767E8F]">初始标签（可选）：</span>
+          {tags.map((tg) => (
+            <TagBadge
+              key={tg.id}
+              tag={tg}
+              showGroup
+              size="sm"
+              active={selectedTagIds.includes(tg.id)}
+              onClick={() => toggleTag(tg.id)}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }

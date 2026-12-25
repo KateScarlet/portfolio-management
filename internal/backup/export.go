@@ -88,6 +88,19 @@ func ExportUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, userna
 	if err != nil {
 		return nil, err
 	}
+	tags, err := gorm.G[models.Tag](db).Where("user_id = ?", userID).Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	models.SortTags(tags)
+	holdingTags, err := gorm.G[models.HoldingTag](db).Where("holding_id IN (SELECT id FROM holdings WHERE user_id = ?)", userID).Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tagTargets, err := gorm.G[models.PortfolioTagTarget](db).Where("user_id = ?", userID).Order("portfolio_id ASC, tag_id ASC").Find(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	settings := make([]models.Setting, 0, len(rawSettings))
 	for _, st := range rawSettings {
@@ -121,6 +134,15 @@ func ExportUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, userna
 	if records == nil {
 		records = []models.PortfolioRecord{}
 	}
+	if tags == nil {
+		tags = []models.Tag{}
+	}
+	if holdingTags == nil {
+		holdingTags = []models.HoldingTag{}
+	}
+	if tagTargets == nil {
+		tagTargets = []models.PortfolioTagTarget{}
+	}
 
 	return &BackupFile{
 		Metadata: Metadata{
@@ -131,15 +153,18 @@ func ExportUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, userna
 			IncludesSecrets: includeSecrets,
 		},
 		Data: BackupData{
-			Portfolios:       portfolios,
-			Accounts:         accounts,
-			Holdings:         holdings,
-			HoldingLots:      lots,
-			Dividends:        dividends,
-			AvailableFunds:   funds,
-			FundTransactions: txs,
-			Records:          records,
-			Settings:         settings,
+			Portfolios:          portfolios,
+			Accounts:            accounts,
+			Holdings:            holdings,
+			HoldingLots:         lots,
+			Dividends:           dividends,
+			AvailableFunds:      funds,
+			FundTransactions:    txs,
+			Records:             records,
+			Settings:            settings,
+			Tags:                tags,
+			HoldingTags:         holdingTags,
+			PortfolioTagTargets: tagTargets,
 		},
 	}, nil
 }
@@ -185,10 +210,23 @@ func ExportPortfolioCSV(ctx context.Context, db *gorm.DB, userID, portfolioID uu
 		if err != nil {
 			return "", nil, err
 		}
-		if err := w.Write([]string{"资产大类", "代码", "名称", "市场", "账户", "币种", "份额", "现价", "成本单价", "市值", "净投入", "累计分红", "建仓日期"}); err != nil {
+		holdingIDs := make([]uuid.UUID, len(holdings))
+		for i := range holdings {
+			holdingIDs[i] = holdings[i].ID
+		}
+		tagsMap, err := models.LoadTagsByHoldingIDs(db.WithContext(ctx), holdingIDs)
+		if err != nil {
+			return "", nil, err
+		}
+		if err := w.Write([]string{"资产大类", "代码", "名称", "市场", "账户", "币种", "份额", "现价", "成本单价", "市值", "净投入", "累计分红", "建仓日期", "标签"}); err != nil {
 			return "", nil, err
 		}
 		for _, h := range holdings {
+			hTags := tagsMap[h.ID]
+			tagLabels := make([]string, len(hTags))
+			for i, tg := range hTags {
+				tagLabels[i] = models.FormatTagCSVLabel(tg)
+			}
 			if err := w.Write([]string{
 				models.AssetLabel(h.AssetId),
 				sanitizeCSVCell(h.Symbol),
@@ -203,6 +241,7 @@ func ExportPortfolioCSV(ctx context.Context, db *gorm.DB, userID, portfolioID uu
 				h.Cost.String(),
 				h.TotalDividends.String(),
 				formatDate(h.Date),
+				sanitizeCSVCell(strings.Join(tagLabels, ";")),
 			}); err != nil {
 				return "", nil, err
 			}

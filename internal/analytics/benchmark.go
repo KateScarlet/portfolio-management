@@ -44,10 +44,11 @@ type BenchmarkComparison struct {
 }
 
 var builtinBenchmarks = map[string]BenchmarkSpec{
-	"CSI300": {ID: "CSI300", Name: "沪深 300", Symbol: "000300.SH", Market: "CN", Currency: "CNY"},
-	"SP500":  {ID: "SP500", Name: "标普 500", Symbol: "^GSPC", Market: "US", Currency: "USD"},
-	"NDX":    {ID: "NDX", Name: "纳斯达克 100", Symbol: "^NDX", Market: "US", Currency: "USD"},
-	"HSI":    {ID: "HSI", Name: "恒生指数", Symbol: "^HSI", Market: "HK", Currency: "HKD"},
+	"CSI300":  {ID: "CSI300", Name: "沪深 300", Symbol: "000300.SH", Market: "CN", Currency: "CNY"},
+	"CSIA500": {ID: "CSIA500", Name: "中证 A500", Symbol: "000510.SH", Market: "CN", Currency: "CNY"},
+	"SP500":   {ID: "SP500", Name: "标普 500", Symbol: "^GSPC", Market: "US", Currency: "USD"},
+	"NDX":     {ID: "NDX", Name: "纳斯达克 100", Symbol: "^NDX", Market: "US", Currency: "USD"},
+	"HSI":     {ID: "HSI", Name: "恒生指数", Symbol: "^HSI", Market: "HK", Currency: "HKD"},
 }
 
 // ValidateBenchmark normalizes and validates a benchmark query parameter.

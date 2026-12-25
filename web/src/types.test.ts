@@ -2,6 +2,7 @@ import { describe, it, expect } from "vite-plus/test"
 import {
   AssetId,
   ASSET_DEFINITIONS,
+  BENCHMARK_OPTIONS,
   COMMODITY_SYMBOLS,
   CRYPTO_SYMBOLS,
   MARKET_OPTIONS,
@@ -89,5 +90,19 @@ describe("MARKET_OPTIONS", () => {
     const codes = MARKET_OPTIONS.map((m) => m.code)
     const uniqueCodes = new Set(codes)
     expect(codes.length).toBe(uniqueCodes.size)
+  })
+})
+
+describe("BENCHMARK_OPTIONS", () => {
+  it("includes CSIA500 with expected label", () => {
+    const csiA500 = BENCHMARK_OPTIONS.find((b) => b.id === "CSIA500")
+    expect(csiA500).toBeDefined()
+    expect(csiA500?.label).toBe("中证 A500")
+  })
+
+  it("has unique ids", () => {
+    const ids = BENCHMARK_OPTIONS.map((b) => b.id)
+    const uniqueIds = new Set(ids)
+    expect(ids.length).toBe(uniqueIds.size)
   })
 })

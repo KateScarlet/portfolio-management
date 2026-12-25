@@ -80,8 +80,8 @@ type yahooHistoryResponse struct {
 
 func resolveHistorySymbol(symbol, market string) string {
 	trimmed := strings.TrimSpace(symbol)
-	if strings.EqualFold(trimmed, "000300.SH") {
-		return "000300.SS"
+	if before, ok := strings.CutSuffix(strings.ToUpper(trimmed), ".SH"); ok {
+		return before + ".SS"
 	}
 	if strings.HasPrefix(trimmed, "^") {
 		return trimmed

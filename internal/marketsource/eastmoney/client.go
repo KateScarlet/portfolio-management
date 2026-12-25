@@ -545,6 +545,12 @@ func resolveHistorySecid(symbol, market string) (string, error) {
 		if mkt == "" || mkt == "CN" {
 			return "1.000300", nil
 		}
+	case "000510.SH", "000510.SS":
+		return "1.000510", nil
+	case "000510":
+		if mkt == "" || mkt == "CN" {
+			return "1.000510", nil
+		}
 	case "^GSPC", "SPX":
 		return "100.SPX", nil
 	case "^NDX", "NDX":

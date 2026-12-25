@@ -53,6 +53,7 @@ type MergedHoldingAccount struct {
 	Cost        decimal.Decimal     `json:"cost"`
 	Value       decimal.Decimal     `json:"value"`
 	Lots        []models.HoldingLot `json:"lots"`
+	Tags        []models.Tag        `json:"tags,omitempty"`
 }
 
 // MergedHolding is a holding merged across accounts by symbol.
@@ -60,12 +61,14 @@ type MergedHolding struct {
 	models.Holding
 	Accounts []MergedHoldingAccount `json:"accounts"`
 	Lots     []models.HoldingLot    `json:"lots"`
+	Tags     []models.Tag           `json:"tags,omitempty"`
 }
 
-// HoldingResponse is a holding with lots attached for API responses.
+// HoldingResponse is a holding with lots and tags attached for API responses.
 type HoldingResponse struct {
 	models.Holding
 	Lots []models.HoldingLot `json:"lots"`
+	Tags []models.Tag        `json:"tags,omitempty"`
 }
 
 func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
@@ -81,12 +84,17 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return
 		}
 
-		// Load lots for all holdings
+		// Load lots and tags for all holdings
 		holdingIDs := make([]uuid.UUID, len(holdings))
 		for i := range holdings {
 			holdingIDs[i] = holdings[i].ID
 		}
 		lotsMap, err := models.LoadLotsByHoldingIDs(db.WithContext(ctx), holdingIDs)
+		if err != nil {
+			writeInternalError(c, err)
+			return
+		}
+		tagsMap, err := models.LoadTagsByHoldingIDs(db.WithContext(ctx), holdingIDs)
 		if err != nil {
 			writeInternalError(c, err)
 			return
@@ -120,6 +128,7 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				Currency string
 			}
 			merged := make(map[mergeKey]*MergedHolding)
+			mergedTagSets := make(map[mergeKey]map[uuid.UUID]models.Tag)
 
 			for i := range holdings {
 				h := &holdings[i]
@@ -148,6 +157,12 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 						Accounts:    make([]MergedHoldingAccount, 0),
 					}
 					merged[key] = mh
+					mergedTagSets[key] = make(map[uuid.UUID]models.Tag)
+				}
+
+				hTags := tagsMap[h.ID]
+				for _, tg := range hTags {
+					mergedTagSets[key][tg.ID] = tg
 				}
 
 				accountName := accountNameMap[h.AccountID]
@@ -159,6 +174,7 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 					Cost:        h.Cost,
 					Value:       h.Value,
 					Lots:        lotsMap[h.ID],
+					Tags:        hTags,
 				})
 
 				mh.Shares = mh.Shares.Add(h.Shares)
@@ -167,9 +183,9 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				mh.TotalDividends = mh.TotalDividends.Add(h.TotalDividends)
 			}
 
-			// Compute merged CostPrice and append all lots
+			// Compute merged CostPrice and append all lots & deduplicated tags
 			result := make([]MergedHolding, 0, len(merged))
-			for _, mh := range merged {
+			for key, mh := range merged {
 				if mh.Shares.IsPositive() {
 					mh.CostPrice = mh.Cost.Div(mh.Shares)
 				}
@@ -179,6 +195,14 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 					allLots = append(allLots, acc.Lots...)
 				}
 				mh.Lots = allLots
+				if tagSet := mergedTagSets[key]; len(tagSet) > 0 {
+					allTags := make([]models.Tag, 0, len(tagSet))
+					for _, tg := range tagSet {
+						allTags = append(allTags, tg)
+					}
+					models.SortTags(allTags)
+					mh.Tags = allTags
+				}
 				result = append(result, *mh)
 			}
 			slices.SortFunc(result, func(a, b MergedHolding) int {
@@ -192,10 +216,14 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return
 		}
 
-		// Non-merge mode: attach lots to each holding
+		// Non-merge mode: attach lots and tags to each holding
 		resp := make([]HoldingResponse, len(holdings))
 		for i := range holdings {
-			resp[i] = HoldingResponse{Holding: holdings[i], Lots: lotsMap[holdings[i].ID]}
+			resp[i] = HoldingResponse{
+				Holding: holdings[i],
+				Lots:    lotsMap[holdings[i].ID],
+				Tags:    tagsMap[holdings[i].ID],
+			}
 		}
 		c.JSON(consts.StatusOK, resp)
 	}

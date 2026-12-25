@@ -13,6 +13,7 @@ import {
 import { PortfolioSummary, ASSET_DEFINITIONS, AssetId, ColorScheme } from "../types"
 import { cn, formatCurrencyByCode, toDecimal } from "../utils"
 import SummaryAnalyticsSection from "./performance/SummaryAnalyticsSection"
+import TagBreakdownView from "./tags/TagBreakdownView"
 import { Modal, ModalHeader } from "./ui/Modal"
 import { BADGE_NEUTRAL, BTN_PRIMARY, CARD_CLASS } from "./ui/styles"
 
@@ -331,6 +332,18 @@ export default function SummaryDashboard({
             )}
           </section>
         </div>
+
+        {summary.tags && summary.tags.length > 0 && (
+          <TagBreakdownView
+            variant="full"
+            displayCurrency={displayCurrency}
+            colorScheme={colorScheme}
+            holdingsTotal={summary.holdingsTotal ?? summary.total}
+            items={summary.tags}
+            untagged={summary.untagged}
+            groupUntagged={summary.groupUntagged}
+          />
+        )}
 
         {summary.portfolios.length > 0 && (
           <SummaryAnalyticsSection displayCurrency={displayCurrency} colorScheme={colorScheme} />
