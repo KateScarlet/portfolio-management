@@ -138,11 +138,11 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 			return err
 		}
 
-		ensureHolding := func(symbol, name, market, assetID, currency string, price decimal.Decimal, date time.Time, overwriteName bool) (*models.Holding, string, bool, error) {
+		ensureHolding := func(symbol, name, market, assetID, currency string, price decimal.Decimal, date time.Time, fromLivePosition bool) (*models.Holding, string, bool, error) {
 			symbol, name, market, assetID, currency = normalizePositionIdentity(symbol, name, market, assetID, currency)
 			key := holdingKey(symbol, name, assetID)
 			if h, ok := byKey[key]; ok {
-				if name != "" && (overwriteName || h.Name == "" || h.Name == h.Symbol) {
+				if name != "" && (fromLivePosition || h.Name == "" || h.Name == h.Symbol) {
 					h.Name = name
 				}
 				if market != "" {
@@ -151,7 +151,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 				if currency != "" {
 					h.Currency = currency
 				}
-				if price.IsPositive() {
+				if price.IsPositive() && (fromLivePosition || !h.Price.IsPositive()) {
 					h.Price = price
 				}
 				return h, key, false, nil

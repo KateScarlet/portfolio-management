@@ -675,3 +675,55 @@ func TestReconcile_ReinvestDividendDoesNotReduceCost(t *testing.T) {
 		t.Fatalf("expected Cost=8955 preserved on subsequent sync, got %s", h.Cost)
 	}
 }
+
+func TestReconcile_TradesDoNotOverwriteLivePositionPrice(t *testing.T) {
+	db := setupReconcileDB(t)
+	cfg := newTestSyncConfig(t, db)
+	buyDate := time.Date(2026, 7, 15, 14, 30, 0, 0, time.UTC)
+
+	_, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId:  models.AssetStocks,
+				Symbol:   "QQQM",
+				Name:     "QQQM",
+				Market:   "US",
+				Currency: "USD",
+				Shares:   decimal.NewFromInt(4),
+				Price:    decimal.RequireFromString("279.865"),
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "binance:eq_trade:qqqm-july",
+				AssetId:    models.AssetStocks,
+				Symbol:     "QQQM",
+				Name:       "QQQM",
+				Market:     "US",
+				Currency:   "USD",
+				Type:       "buy",
+				Date:       buyDate,
+				Shares:     decimal.NewFromInt(4),
+				Price:      decimal.RequireFromString("295.20"),
+				Fee:        decimal.RequireFromString("0.59"),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "QQQM.US").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Price.Equal(decimal.RequireFromString("279.865")) {
+		t.Fatalf("expected live market price 279.865 preserved, got %s", h.Price)
+	}
+	if !h.Value.Equal(decimal.RequireFromString("1119.46")) {
+		t.Fatalf("expected market value 1119.46, got %s", h.Value)
+	}
+	if !h.Cost.Equal(decimal.RequireFromString("1181.39")) {
+		t.Fatalf("expected cost 1181.39, got %s", h.Cost)
+	}
+}

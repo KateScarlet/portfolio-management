@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"portfolio-management/internal/accountsync"
+	"portfolio-management/internal/marketsource"
 	"portfolio-management/models"
 
 	"gorm.io/gorm"
@@ -40,12 +41,24 @@ type accountSyncEntry struct {
 	scheduleVersion uint64
 }
 
+// AccountSyncOption configures optional dependencies on AccountSyncScheduler.
+type AccountSyncOption func(*AccountSyncScheduler)
+
+// WithAccountSyncRouter attaches a market quote router used to enrich synced
+// holdings whose broker API only returns raw tickers (e.g. Binance EQ_QQQM).
+func WithAccountSyncRouter(router *marketsource.Router) AccountSyncOption {
+	return func(s *AccountSyncScheduler) {
+		s.router = router
+	}
+}
+
 // AccountSyncScheduler manages periodic and on-demand synchronization for API-managed accounts.
 type AccountSyncScheduler struct {
 	db       *gorm.DB
 	registry *accountsync.Registry
 	cipher   *accountsync.Cipher
 	eventBus *EventBus
+	router   *marketsource.Router
 
 	mu      sync.RWMutex
 	entries map[uuid.UUID]*accountSyncEntry
@@ -58,6 +71,7 @@ func NewAccountSyncScheduler(
 	registry *accountsync.Registry,
 	cipher *accountsync.Cipher,
 	eventBus *EventBus,
+	opts ...AccountSyncOption,
 ) *AccountSyncScheduler {
 	s := &AccountSyncScheduler{
 		db:       db,
@@ -66,6 +80,11 @@ func NewAccountSyncScheduler(
 		eventBus: eventBus,
 		entries:  make(map[uuid.UUID]*accountSyncEntry),
 		stopCh:   make(chan struct{}),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
 	}
 	s.Start()
 	return s
@@ -306,6 +325,7 @@ func (s *AccountSyncScheduler) SyncNow(ctx context.Context, userID, accountID uu
 	if err != nil {
 		return nil, s.recordFailure(ctx, userID, cfg, err)
 	}
+	s.enrichPayloadMetadata(userID, payload)
 
 	var encryptedCreds []byte
 	var credHint string
@@ -449,4 +469,102 @@ func (s *AccountSyncScheduler) publish(userID, portfolioID uuid.UUID, data Accou
 		Data:        data,
 		Timestamp:   time.Now(),
 	})
+}
+
+const tokenizedDisplaySuffix = "（含代币化）"
+
+func splitDisplayNameForEnrichment(name, symbol string) (needsEnrich bool, suffix string) {
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		return true, ""
+	}
+	if baseName, hasSuffix := strings.CutSuffix(trimmedName, tokenizedDisplaySuffix); hasSuffix {
+		trimmedName = strings.TrimSpace(baseName)
+		suffix = tokenizedDisplaySuffix
+		if trimmedName == "" {
+			return true, suffix
+		}
+	}
+	trimmedSym := strings.TrimSpace(symbol)
+	if trimmedSym == "" {
+		return false, ""
+	}
+	if strings.EqualFold(trimmedName, trimmedSym) {
+		return true, suffix
+	}
+	baseSym := strings.TrimSpace(marketsource.ExtractBaseSymbol(trimmedSym))
+	if baseSym != "" && strings.EqualFold(trimmedName, baseSym) {
+		return true, suffix
+	}
+	return false, ""
+}
+
+// enrichPayloadMetadata resolves human-readable asset names (and missing live prices,
+// e.g. HK equities on Binance) via the market quote router whenever a broker API only
+// supplies raw ticker symbols like "QQQM".
+func (s *AccountSyncScheduler) enrichPayloadMetadata(userID uuid.UUID, payload *accountsync.SyncPayload) {
+	if s == nil || s.router == nil || payload == nil {
+		return
+	}
+
+	type cacheEntry struct {
+		quote *marketsource.Quote
+	}
+	fetched := make(map[string]cacheEntry)
+	lookupQuote := func(symbol, market string) *marketsource.Quote {
+		sym := strings.TrimSpace(symbol)
+		mkt := strings.ToUpper(strings.TrimSpace(market))
+		if sym == "" || mkt == "" || mkt == "CRYPTO" {
+			return nil
+		}
+		normSym := marketsource.NormalizeSymbol(sym, mkt)
+		key := mkt + "|" + normSym
+		if cached, ok := fetched[key]; ok {
+			return cached.quote
+		}
+		q, err := s.router.FetchQuote(userID, normSym, mkt)
+		if err != nil {
+			slog.Debug("account sync metadata lookup skipped", "symbol", normSym, "market", mkt, "error", err)
+			fetched[key] = cacheEntry{}
+			return nil
+		}
+		fetched[key] = cacheEntry{quote: q}
+		return q
+	}
+
+	for i := range payload.Positions {
+		pos := &payload.Positions[i]
+		needName, suffix := splitDisplayNameForEnrichment(pos.Name, pos.Symbol)
+		needPrice := !pos.Price.IsPositive()
+		if !needName && !needPrice {
+			continue
+		}
+		q := lookupQuote(pos.Symbol, pos.Market)
+		if q == nil {
+			continue
+		}
+		if needName {
+			if qName := strings.TrimSpace(q.Name); qName != "" {
+				pos.Name = qName + suffix
+			}
+		}
+		if needPrice && q.Price.IsPositive() {
+			pos.Price = q.Price
+		}
+	}
+
+	for i := range payload.Trades {
+		tr := &payload.Trades[i]
+		needName, suffix := splitDisplayNameForEnrichment(tr.Name, tr.Symbol)
+		if !needName {
+			continue
+		}
+		q := lookupQuote(tr.Symbol, tr.Market)
+		if q == nil {
+			continue
+		}
+		if qName := strings.TrimSpace(q.Name); qName != "" {
+			tr.Name = qName + suffix
+		}
+	}
 }

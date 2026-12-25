@@ -145,6 +145,7 @@ func main() {
 		accountSyncRegistry,
 		syncCipher,
 		eventBus,
+		scheduler.WithAccountSyncRouter(router),
 	)
 	defer accountSyncScheduler.Stop()
 

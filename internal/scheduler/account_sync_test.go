@@ -8,6 +8,7 @@ import (
 	"uuid"
 
 	"portfolio-management/internal/accountsync"
+	"portfolio-management/internal/marketsource"
 	"portfolio-management/models"
 
 	"github.com/shopspring/decimal"
@@ -305,5 +306,74 @@ func TestAccountSyncScheduler_UninitializedAndStopIdempotent(t *testing.T) {
 	// Missing config returns error cleanly.
 	if _, err := sched.SyncNow(context.Background(), uuid.New(), uuid.New()); err == nil {
 		t.Fatal("expected error for missing account sync config")
+	}
+}
+
+type stubSyncQuoteSource struct {
+	quotes map[string]*marketsource.Quote
+}
+
+func (s *stubSyncQuoteSource) Name() string               { return "stub" }
+func (s *stubSyncQuoteSource) SupportedMarkets() []string { return []string{"US", "HK"} }
+func (s *stubSyncQuoteSource) FetchQuote(symbol, market string) (*marketsource.Quote, error) {
+	if q, ok := s.quotes[market+"|"+symbol]; ok {
+		return q, nil
+	}
+	return nil, errors.New("not found")
+}
+func (s *stubSyncQuoteSource) FetchExchangeRate(string) (decimal.Decimal, error) {
+	return decimal.Zero, marketsource.ErrNotSupported
+}
+
+func TestAccountSyncScheduler_EnrichesRawTickerNameFromRouter(t *testing.T) {
+	db := setupTestDB(t)
+	cipher := mustTestCipher(t)
+	userID, _, accID := seedAPIAccount(t, db, cipher, "binance", models.AccountSyncModeTransactions)
+
+	router := marketsource.NewRouter(nil, map[string]marketsource.MarketSource{
+		"stub": &stubSyncQuoteSource{
+			quotes: map[string]*marketsource.Quote{
+				"US|QQQM.US": {
+					Symbol: "QQQM.US",
+					Name:   "纳指100ETF-Invesco",
+					Price:  decimal.RequireFromString("279.865"),
+				},
+			},
+		},
+	})
+	defer router.Close()
+
+	provider := &mockSyncProvider{
+		id: "binance",
+		syncFn: func(context.Context, string, accountsync.Credentials, string) (*accountsync.SyncPayload, error) {
+			return &accountsync.SyncPayload{
+				Positions: []accountsync.SyncedPosition{
+					{
+						AssetId:  models.AssetStocks,
+						Symbol:   "QQQM.US",
+						Name:     "QQQM",
+						Market:   "US",
+						Currency: "USD",
+						Shares:   decimal.NewFromInt(4),
+						Price:    decimal.RequireFromString("279.865"),
+					},
+				},
+			}, nil
+		},
+	}
+
+	sched := NewAccountSyncScheduler(db, accountsync.NewRegistry(provider), cipher, nil, WithAccountSyncRouter(router))
+	defer sched.Stop()
+
+	if _, err := sched.SyncNow(context.Background(), userID, accID); err != nil {
+		t.Fatalf("SyncNow failed: %v", err)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", accID, "QQQM.US").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if h.Name != "纳指100ETF-Invesco" {
+		t.Fatalf("expected enriched display name, got %q", h.Name)
 	}
 }
