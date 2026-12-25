@@ -16,6 +16,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -346,20 +347,60 @@ func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 					cfg.TargetPortfolioID = *body.SyncConfig.TargetPortfolioID
 				}
 				if cfg.TargetPortfolioID != prevTargetPortfolioID {
-					var apiHoldings []models.Holding
+					var accountHoldings []models.Holding
 					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-						Where("user_id = ? AND account_id = ? AND portfolio_id = ?", user.UserID, account.ID, prevTargetPortfolioID).
-						Find(&apiHoldings).Error; err != nil {
+						Where("user_id = ? AND account_id = ? AND portfolio_id IN ?", user.UserID, account.ID, []uuid.UUID{prevTargetPortfolioID, cfg.TargetPortfolioID}).
+						Order("id ASC").
+						Find(&accountHoldings).Error; err != nil {
 						return err
+					}
+					var apiHoldings []models.Holding
+					existingSymbols := make(map[string]struct{})
+					existingNoSym := make(map[[2]string]struct{})
+					for i := range accountHoldings {
+						h := accountHoldings[i]
+						switch h.PortfolioID {
+						case prevTargetPortfolioID:
+							apiHoldings = append(apiHoldings, h)
+						case cfg.TargetPortfolioID:
+							if h.Symbol != "" {
+								existingSymbols[h.Symbol] = struct{}{}
+							} else {
+								existingNoSym[[2]string{h.AssetId, h.Name}] = struct{}{}
+							}
+						}
 					}
 					if len(apiHoldings) > 0 {
 						ids := make([]uuid.UUID, len(apiHoldings))
 						for i := range apiHoldings {
-							ids[i] = apiHoldings[i].ID
+							h := apiHoldings[i]
+							var conflict bool
+							if h.Symbol != "" {
+								_, conflict = existingSymbols[h.Symbol]
+							} else {
+								_, conflict = existingNoSym[[2]string{h.AssetId, h.Name}]
+							}
+							if conflict {
+								label := h.Symbol
+								if label == "" {
+									label = h.Name
+								}
+								if label != "" {
+									return &httpError{status: consts.StatusConflict, msg: fmt.Sprintf("目标组合中该账户已存在相同持仓（%s），无法批量切换默认组合", label)}
+								}
+								return &httpError{status: consts.StatusConflict, msg: "目标组合中该账户已存在相同持仓，无法批量切换默认组合"}
+							}
+							ids[i] = h.ID
 						}
 						if err := tx.Model(&models.Holding{}).
 							Where("id IN ?", ids).
 							Update("portfolio_id", cfg.TargetPortfolioID).Error; err != nil {
+							if errors.Is(err, gorm.ErrDuplicatedKey) {
+								return &httpError{status: consts.StatusConflict, msg: "目标组合中该账户已存在相同持仓，无法批量切换默认组合"}
+							}
+							if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+								return &httpError{status: consts.StatusConflict, msg: "目标组合中该账户已存在相同持仓，无法批量切换默认组合"}
+							}
 							return err
 						}
 						if err := tx.Model(&models.Dividend{}).

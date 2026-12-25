@@ -162,6 +162,83 @@ func TestListHoldings_MergeDoesNotCombineDifferentMarketsOrCurrencies(t *testing
 	}
 }
 
+func TestListHoldings_MergePriceFallbackAndHiddenPassthrough(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	acc1 := models.Account{ID: uuid.New(), UserID: testUserID, Name: "账户A", ManagementType: models.AccountManagementAPI}
+	acc2 := models.Account{ID: uuid.New(), UserID: testUserID, Name: "账户B", ManagementType: models.AccountManagementManual}
+	if err := db.Create(&acc1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&acc2).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Deterministic UUID order so the zero-price holding is visited first by ORDER BY asset_id, id.
+	idFirst := uuid.MustParse("00000000-0000-0000-0000-000000000010")
+	idSecond := uuid.MustParse("00000000-0000-0000-0000-000000000020")
+	idAllHidden := uuid.MustParse("00000000-0000-0000-0000-000000000030")
+
+	for _, h := range []models.Holding{
+		{
+			ID: idFirst, UserID: testUserID, PortfolioID: testPortfolioID, AccountID: acc1.ID,
+			AssetId: "stocks", Symbol: "AAPL.US", Name: "Apple", Market: "US", Currency: "USD",
+			Shares: decimal.NewFromInt(0), Price: decimal.Zero, Value: decimal.Zero, Cost: decimal.Zero,
+			Hidden: true,
+		},
+		{
+			ID: idSecond, UserID: testUserID, PortfolioID: testPortfolioID, AccountID: acc2.ID,
+			AssetId: "stocks", Symbol: "AAPL.US", Name: "Apple", Market: "US", Currency: "USD",
+			Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(210), Value: decimal.NewFromInt(2100), Cost: decimal.NewFromInt(1800),
+			Hidden: false,
+		},
+		{
+			ID: idAllHidden, UserID: testUserID, PortfolioID: testPortfolioID, AccountID: acc1.ID,
+			AssetId: "stocks", Symbol: "ETH.CC", Name: "ETH", Market: "CRYPTO", Currency: "USD",
+			Shares: decimal.NewFromInt(2), Price: decimal.NewFromInt(3000), Value: decimal.NewFromInt(6000), Cost: decimal.NewFromInt(5000),
+			Hidden: true,
+		},
+	} {
+		if err := db.Create(&h).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := newUserCtx("GET", "/api/holdings?merge=true&include_hidden=true", nil)
+	ListHoldings(db, testRouter())(context.Background(), c)
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+
+	var result []MergedHolding
+	if err := json.Unmarshal(c.Response.Body(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result) != 2 {
+		t.Fatalf("expected 2 merged holdings, got %d", len(result))
+	}
+
+	bySymbol := make(map[string]MergedHolding, len(result))
+	for _, item := range result {
+		bySymbol[item.Symbol] = item
+	}
+
+	aapl := bySymbol["AAPL.US"]
+	if !aapl.Price.Equal(decimal.NewFromInt(210)) {
+		t.Fatalf("expected merged AAPL price=210 when first row price=0, got %s", aapl.Price)
+	}
+	if aapl.Hidden {
+		t.Fatalf("expected mixed hidden/visible merged AAPL to have hidden=false")
+	}
+	if len(aapl.Accounts) != 2 || !aapl.Accounts[0].Hidden || aapl.Accounts[1].Hidden {
+		t.Fatalf("expected per-account hidden flags [true, false], got %+v", aapl.Accounts)
+	}
+
+	eth := bySymbol["ETH.CC"]
+	if !eth.Hidden || len(eth.Accounts) != 1 || !eth.Accounts[0].Hidden {
+		t.Fatalf("expected all-hidden merged ETH to preserve hidden=true, got %+v", eth)
+	}
+}
+
 func TestListHoldings_OtherUserNotReturned(t *testing.T) {
 	db := setupHoldingsTestDB(t)
 	createTestHolding(t, db, 10, 100, 900)
@@ -1412,5 +1489,163 @@ func TestUpdateHolding_ChangeAccountAndPortfolio(t *testing.T) {
 	}
 	if movedAPIDiv.PortfolioID != secondPortfolio.ID {
 		t.Fatalf("expected API dividend portfolioId to cascade to %s, got %s", secondPortfolio.ID, movedAPIDiv.PortfolioID)
+	}
+}
+
+func TestUpdateHolding_CrossPortfolioMoveBalancesPrincipal(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	var defaultAccount models.Account
+	if err := db.Where("user_id = ? AND is_default = ?", testUserID, true).First(&defaultAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	apiAccount := models.Account{
+		ID: uuid.New(), UserID: testUserID, Name: "API账户", ManagementType: models.AccountManagementAPI,
+	}
+	secondPortfolio := models.Portfolio{
+		ID: uuid.New(), UserID: testUserID, Name: "目标组合",
+	}
+	if err := db.Create(&apiAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&secondPortfolio).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed 2000 USD initial deposit in source portfolio.
+	if err := db.Create(&models.FundTransaction{
+		ID:          uuid.New(),
+		UserID:      testUserID,
+		PortfolioID: testPortfolioID,
+		Type:        "transfer_in",
+		Amount:      decimal.NewFromInt(2000),
+		Currency:    "USD",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Positive-cost manual holding (Cost = 1800 USD) moved from source -> target.
+	manualPos := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "stocks", Symbol: "MSFT.US", Market: "US", Currency: "USD",
+		Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(210), Value: decimal.NewFromInt(2100), Cost: decimal.NewFromInt(1800),
+	}
+	if err := db.Create(&manualPos).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	cMovePos := newUserCtx("PUT", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+manualPos.ID.String(), map[string]any{
+		"portfolioId": secondPortfolio.ID.String(),
+	})
+	cMovePos.Params = append(cMovePos.Params, param.Param{Key: "id", Value: manualPos.ID.String()})
+	UpdateHolding(db)(context.Background(), cMovePos)
+	if cMovePos.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 moving positive-cost manual holding, got %d: %s", cMovePos.Response.StatusCode(), cMovePos.Response.Body())
+	}
+
+	var srcOut models.FundTransaction
+	if err := db.Where("portfolio_id = ? AND holding_id = ? AND type = ?", testPortfolioID, manualPos.ID, "transfer_out").First(&srcOut).Error; err != nil {
+		t.Fatalf("expected transfer_out on source portfolio: %v", err)
+	}
+	if !srcOut.Amount.Equal(decimal.NewFromInt(1800)) || srcOut.Currency != "USD" || srcOut.TargetPortfolioID == nil || *srcOut.TargetPortfolioID != secondPortfolio.ID {
+		t.Fatalf("unexpected source transfer_out tx: %+v", srcOut)
+	}
+	var dstIn models.FundTransaction
+	if err := db.Where("portfolio_id = ? AND holding_id = ? AND type = ?", secondPortfolio.ID, manualPos.ID, "transfer_in").First(&dstIn).Error; err != nil {
+		t.Fatalf("expected transfer_in on target portfolio: %v", err)
+	}
+	if !dstIn.Amount.Equal(decimal.NewFromInt(1800)) || dstIn.Currency != "USD" || dstIn.TargetPortfolioID == nil || *dstIn.TargetPortfolioID != testPortfolioID {
+		t.Fatalf("unexpected target transfer_in tx: %+v", dstIn)
+	}
+
+	getPrincipalByCurrency := func(pid uuid.UUID) map[string]decimal.Decimal {
+		t.Helper()
+		c := newUserCtx("GET", "/api/portfolios/"+pid.String()+"/funds/principal", nil)
+		c.Params = param.Params{{Key: "pid", Value: pid.String()}}
+		GetFundPrincipal(db)(context.Background(), c)
+		if c.Response.StatusCode() != 200 {
+			t.Fatalf("GetFundPrincipal failed: %d %s", c.Response.StatusCode(), c.Response.Body())
+		}
+		var rows []struct {
+			Currency string          `json:"currency"`
+			Amount   decimal.Decimal `json:"amount"`
+		}
+		if err := json.Unmarshal(c.Response.Body(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		res := make(map[string]decimal.Decimal, len(rows))
+		for _, r := range rows {
+			res[r.Currency] = r.Amount
+		}
+		return res
+	}
+
+	srcPrincipals := getPrincipalByCurrency(testPortfolioID)
+	dstPrincipals := getPrincipalByCurrency(secondPortfolio.ID)
+	if !srcPrincipals["USD"].Equal(decimal.NewFromInt(200)) {
+		t.Fatalf("expected source USD principal 200, got %s", srcPrincipals["USD"])
+	}
+	if !dstPrincipals["USD"].Equal(decimal.NewFromInt(1800)) {
+		t.Fatalf("expected target USD principal 1800, got %s", dstPrincipals["USD"])
+	}
+
+	// 2. Negative-cost manual holding (net cash already recovered > buy cost, Cost = -500 CNY)
+	//    records transfer_in on source and transfer_out on target.
+	manualNeg := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: defaultAccount.ID,
+		AssetId: "stocks", Symbol: "510300.SH", Market: "CN", Currency: "CNY",
+		Shares: decimal.NewFromInt(100), Price: decimal.NewFromInt(4), Value: decimal.NewFromInt(400), Cost: decimal.NewFromInt(-500),
+	}
+	if err := db.Create(&manualNeg).Error; err != nil {
+		t.Fatal(err)
+	}
+	cMoveNeg := newUserCtx("PUT", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+manualNeg.ID.String(), map[string]any{
+		"portfolioId": secondPortfolio.ID.String(),
+	})
+	cMoveNeg.Params = append(cMoveNeg.Params, param.Param{Key: "id", Value: manualNeg.ID.String()})
+	UpdateHolding(db)(context.Background(), cMoveNeg)
+	if cMoveNeg.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 moving negative-cost manual holding, got %d: %s", cMoveNeg.Response.StatusCode(), cMoveNeg.Response.Body())
+	}
+
+	var negSrcIn models.FundTransaction
+	if err := db.Where("portfolio_id = ? AND holding_id = ? AND type = ?", testPortfolioID, manualNeg.ID, "transfer_in").First(&negSrcIn).Error; err != nil {
+		t.Fatalf("expected transfer_in on source for negative-cost holding: %v", err)
+	}
+	if !negSrcIn.Amount.Equal(decimal.NewFromInt(500)) || negSrcIn.Currency != "CNY" {
+		t.Fatalf("unexpected source transfer_in tx for negative-cost holding: %+v", negSrcIn)
+	}
+	var negDstOut models.FundTransaction
+	if err := db.Where("portfolio_id = ? AND holding_id = ? AND type = ?", secondPortfolio.ID, manualNeg.ID, "transfer_out").First(&negDstOut).Error; err != nil {
+		t.Fatalf("expected transfer_out on target for negative-cost holding: %v", err)
+	}
+	if !negDstOut.Amount.Equal(decimal.NewFromInt(500)) || negDstOut.Currency != "CNY" {
+		t.Fatalf("unexpected target transfer_out tx for negative-cost holding: %+v", negDstOut)
+	}
+
+	// 3. API-managed holding moved across portfolios must NOT create fund_transactions
+	//    (its principal is already derived dynamically from holdings.cost).
+	apiHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: apiAccount.ID,
+		AssetId: "stocks", Symbol: "001811.CNOF", Market: "FUND", Currency: "CNY",
+		Shares: decimal.NewFromInt(100), Price: decimal.NewFromInt(2), Value: decimal.NewFromInt(200), Cost: decimal.NewFromInt(180),
+	}
+	if err := db.Create(&apiHolding).Error; err != nil {
+		t.Fatal(err)
+	}
+	cMoveAPI := newUserCtx("PUT", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+apiHolding.ID.String(), map[string]any{
+		"portfolioId": secondPortfolio.ID.String(),
+	})
+	cMoveAPI.Params = append(cMoveAPI.Params, param.Param{Key: "id", Value: apiHolding.ID.String()})
+	UpdateHolding(db)(context.Background(), cMoveAPI)
+	if cMoveAPI.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 moving API holding, got %d: %s", cMoveAPI.Response.StatusCode(), cMoveAPI.Response.Body())
+	}
+
+	var apiTxCount int64
+	if err := db.Model(&models.FundTransaction{}).Where("holding_id = ?", apiHolding.ID).Count(&apiTxCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if apiTxCount != 0 {
+		t.Fatalf("expected 0 fund_transactions for API holding cross-portfolio move, got %d", apiTxCount)
 	}
 }

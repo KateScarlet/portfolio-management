@@ -113,6 +113,7 @@ export default function App() {
     initialTab: "tags" | "targets"
   }>({ open: false, initialTab: "tags" })
   const [settingsReloadNonce, setSettingsReloadNonce] = useState(0)
+  const [accountViewRefreshNonce, setAccountViewRefreshNonce] = useState(0)
   const holdingsSectionRef = useRef<HTMLDivElement>(null)
 
   const userId = user?.id
@@ -230,8 +231,45 @@ export default function App() {
     [availableFunds, exchangeRates]
   )
 
+  const loadTags = useCallback(async () => {
+    try {
+      const list = await api.fetchTags()
+      setTags(list)
+    } catch (e) {
+      console.error("Failed to load tags", e)
+    }
+  }, [])
+
+  const handleRefreshAvailableFunds = useCallback(async () => {
+    if (!currentPortfolio) return
+    try {
+      const [funds, principalItems] = await Promise.all([
+        api.fetchAvailableFunds(currentPortfolio.id),
+        api.fetchFundPrincipal(currentPortfolio.id),
+      ])
+      setAvailableFunds(funds)
+      setFundPrincipal(principalItems)
+    } catch (e) {
+      console.error("Failed to refresh available funds", e)
+    }
+  }, [currentPortfolio])
+
   const handleSSEEvent = useCallback(
     (event: SSEEvent) => {
+      if (event.type === "account.sync.updated") {
+        api
+          .fetchAccounts()
+          .then((accs) => setAccounts(accs))
+          .catch(() => {})
+        setAccountViewRefreshNonce((n) => n + 1)
+        void loadTags()
+        if (event.portfolioId === currentPortfolio?.id) {
+          void refetchAll()
+          void handleRefreshAvailableFunds()
+        }
+        return
+      }
+
       if (event.portfolioId !== currentPortfolio?.id) return
 
       switch (event.type) {
@@ -285,20 +323,16 @@ export default function App() {
           }
           break
         }
-
-        case "account.sync.updated": {
-          api
-            .fetchAccounts()
-            .then((accs) => setAccounts(accs))
-            .catch(() => {})
-          if (event.portfolioId === currentPortfolio?.id) {
-            void refetchAll()
-          }
-          break
-        }
       }
     },
-    [currentPortfolio?.id, setHoldings, prependRecord, refetchAll]
+    [
+      currentPortfolio?.id,
+      setHoldings,
+      prependRecord,
+      refetchAll,
+      handleRefreshAvailableFunds,
+      loadTags,
+    ]
   )
 
   useSSE({
@@ -430,14 +464,6 @@ export default function App() {
     }
   }, [user, applyAccounts])
 
-  const loadTags = useCallback(async () => {
-    try {
-      const list = await api.fetchTags()
-      setTags(list)
-    } catch (e) {
-      console.error("Failed to load tags", e)
-    }
-  }, [])
 
   useEffect(() => {
     if (!currentPortfolio) return
@@ -485,26 +511,13 @@ export default function App() {
     [currentPortfolio]
   )
 
-  const handleRefreshAvailableFunds = useCallback(async () => {
-    if (!currentPortfolio) return
-    try {
-      const [funds, principalItems] = await Promise.all([
-        api.fetchAvailableFunds(currentPortfolio.id),
-        api.fetchFundPrincipal(currentPortfolio.id),
-      ])
-      setAvailableFunds(funds)
-      setFundPrincipal(principalItems)
-    } catch (e) {
-      console.error("Failed to refresh available funds", e)
-    }
-  }, [currentPortfolio])
-
   const handleDataChanged = useCallback(async () => {
     const [ps] = await Promise.all([loadPortfolios(), loadAccounts(), loadTags()])
     if (currentPortfolio && ps.some((p) => p.id === currentPortfolio.id)) {
       await Promise.all([refetchAll(), handleRefreshAvailableFunds()])
       setSettingsReloadNonce((n) => n + 1)
     }
+    setAccountViewRefreshNonce((n) => n + 1)
   }, [
     currentPortfolio,
     loadPortfolios,
@@ -581,6 +594,16 @@ export default function App() {
     [addHolding, handleRefreshAvailableFunds, loadTags]
   )
 
+  const handleUpdateHolding = useCallback(
+    async (id: string, updates: Partial<Holding>) => {
+      await updateHolding(id, updates)
+      if (updates.hidden !== undefined) {
+        await loadTags()
+      }
+    },
+    [updateHolding, loadTags]
+  )
+
   const handleRemoveHolding = useCallback(
     async (id: string) => {
       await removeHolding(id)
@@ -588,6 +611,10 @@ export default function App() {
     },
     [removeHolding, handleRefreshAvailableFunds, loadTags]
   )
+
+  const handleAccountViewHoldingsChange = useCallback(async () => {
+    await Promise.all([refetchHoldings(), loadTags()])
+  }, [refetchHoldings, loadTags])
 
   const handleTriggerSync = useCallback(async () => {
     if (!currentPortfolio) return
@@ -766,7 +793,7 @@ export default function App() {
               setHoldings={setHoldings}
               total={total.toString()}
               onAddHolding={handleAddHolding}
-              onUpdateHolding={updateHolding}
+              onUpdateHolding={handleUpdateHolding}
               onRemoveHolding={handleRemoveHolding}
               colorScheme={settings.colorScheme}
               displayCurrency={settings.displayCurrency}
@@ -843,7 +870,8 @@ export default function App() {
               accounts={accounts}
               onAddHolding={handleAddHolding}
               onRefreshAvailableFunds={handleRefreshAvailableFunds}
-              onHoldingsChange={refetchHoldings}
+              onHoldingsChange={handleAccountViewHoldingsChange}
+              refreshNonce={accountViewRefreshNonce}
               displayCurrency={settings.displayCurrency}
               exchangeRates={exchangeRates}
               tags={tags}
@@ -884,8 +912,13 @@ export default function App() {
           portfolios={portfolios}
           onClose={() => setShowAccountManager(false)}
           onRefresh={async () => {
-            await loadAccounts()
-            await refetchAll()
+            await Promise.all([
+              loadAccounts(),
+              refetchAll(),
+              handleRefreshAvailableFunds(),
+              loadTags(),
+            ])
+            setAccountViewRefreshNonce((n) => n + 1)
           }}
         />
       )}

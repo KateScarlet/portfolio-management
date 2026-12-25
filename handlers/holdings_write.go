@@ -465,6 +465,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				}
 			}
 
+			sourcePortfolioID := holding.PortfolioID
 			effectivePortfolioID := holding.PortfolioID
 			if targetPortfolioID != uuid.Nil() {
 				var targetPortfolio models.Portfolio
@@ -623,11 +624,67 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				}
 			}
 
-			if effectivePortfolioID != holding.PortfolioID {
+			if effectivePortfolioID != sourcePortfolioID {
 				if err := tx.Model(&models.Dividend{}).
 					Where("holding_id = ? AND user_id = ?", holding.ID, user.UserID).
 					Update("portfolio_id", effectivePortfolioID).Error; err != nil {
 					return err
+				}
+
+				// Manual holdings derive portfolio principal from fund_transactions
+				// (transfer_in - transfer_out), while API holdings derive it directly
+				// from holdings.cost. Record a paired internal transfer of the holding's
+				// remaining net investment so both portfolios stay balanced and global
+				// user principal/cash flows remain conserved.
+				if !isAPIManaged && !holding.Cost.IsZero() {
+					currency := holding.Currency
+					if currency == "" {
+						currency = "CNY"
+					}
+					holdingLabel := effectiveSymbol
+					if holdingLabel == "" {
+						holdingLabel = effectiveName
+					}
+					srcType := "transfer_out"
+					dstType := "transfer_in"
+					transferAmt := holding.Cost
+					if transferAmt.IsNegative() {
+						srcType = "transfer_in"
+						dstType = "transfer_out"
+						transferAmt = transferAmt.Abs()
+					}
+					srcNote := "持仓迁移转出"
+					dstNote := "持仓迁移转入"
+					if holdingLabel != "" {
+						srcNote = fmt.Sprintf("持仓迁移转出 (%s)", holdingLabel)
+						dstNote = fmt.Sprintf("持仓迁移转入 (%s)", holdingLabel)
+					}
+					if err := tx.Create(&models.FundTransaction{
+						ID:                uuid.New(),
+						UserID:            user.UserID,
+						PortfolioID:       sourcePortfolioID,
+						Type:              srcType,
+						Amount:            transferAmt,
+						Currency:          currency,
+						TargetPortfolioID: &effectivePortfolioID,
+						HoldingID:         &holding.ID,
+						Note:              srcNote,
+					}).Error; err != nil {
+						return err
+					}
+					if err := tx.Create(&models.FundTransaction{
+						ID:                uuid.New(),
+						UserID:            user.UserID,
+						PortfolioID:       effectivePortfolioID,
+						Type:              dstType,
+						Amount:            transferAmt,
+						Currency:          currency,
+						TargetPortfolioID: &sourcePortfolioID,
+						HoldingID:         &holding.ID,
+						Note:              dstNote,
+					}).Error; err != nil {
+						return err
+					}
 				}
 			}
 

@@ -74,10 +74,11 @@ func ListTags(db *gorm.DB) app.HandlerFunc {
 				Cnt   int64     `gorm:"column:cnt"`
 			}
 			var rows []countRow
-			if err := db.WithContext(ctx).Table("holding_tags").
-				Select("tag_id, COUNT(*) AS cnt").
-				Where("tag_id IN ?", tagIDs).
-				Group("tag_id").
+			if err := db.WithContext(ctx).Table("holding_tags AS ht").
+				Select("ht.tag_id, COUNT(*) AS cnt").
+				Joins("INNER JOIN holdings h ON h.id = ht.holding_id").
+				Where("ht.tag_id IN ? AND h.hidden = FALSE", tagIDs).
+				Group("ht.tag_id").
 				Scan(&rows).Error; err != nil {
 				writeInternalError(c, err)
 				return
@@ -280,7 +281,10 @@ func UpdateTag(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 
-			if err := tx.Model(&models.HoldingTag{}).Where("tag_id = ?", tagID).Count(&holdingCount).Error; err != nil {
+			if err := tx.Table("holding_tags AS ht").
+				Joins("INNER JOIN holdings h ON h.id = ht.holding_id").
+				Where("ht.tag_id = ? AND h.hidden = FALSE", tagID).
+				Count(&holdingCount).Error; err != nil {
 				return err
 			}
 			return nil

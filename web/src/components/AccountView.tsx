@@ -64,6 +64,7 @@ interface Props {
   onAddHolding: (holding: Omit<Holding, "id">) => Promise<void>
   onRefreshAvailableFunds: () => Promise<void>
   onHoldingsChange?: () => Promise<void>
+  refreshNonce?: number
   displayCurrency?: string
   exchangeRates?: Record<string, string>
   tags?: Tag[]
@@ -80,6 +81,7 @@ export default function AccountView({
   onAddHolding,
   onRefreshAvailableFunds,
   onHoldingsChange,
+  refreshNonce = 0,
   displayCurrency = "CNY",
   exchangeRates = {},
   tags = [],
@@ -133,6 +135,7 @@ export default function AccountView({
   }, [selectedAccountId, showToast])
 
   useEffect(() => {
+    if (refreshNonce < 0) return
     let cancelled = false
     api
       .fetchAccountViewHoldings(undefined, selectedAccountId, true)
@@ -148,7 +151,7 @@ export default function AccountView({
     return () => {
       cancelled = true
     }
-  }, [selectedAccountId, showToast])
+  }, [selectedAccountId, showToast, refreshNonce])
 
   const handleToggleHidden = useCallback(
     async (h: HoldingWithAccount, nextHidden: boolean) => {

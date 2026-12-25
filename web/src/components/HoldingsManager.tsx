@@ -163,6 +163,9 @@ export default function HoldingsManager({
       if (!movingHolding) return
       try {
         await onUpdateHolding(targetHoldingId, updates)
+        if (updates.portfolioId) {
+          await onRefreshAvailableFunds()
+        }
         if (updates.portfolioId && expandedId === movingHolding.id) {
           setExpandedId(null)
         }
@@ -179,7 +182,7 @@ export default function HoldingsManager({
         showToast(e instanceof Error ? e.message : "调整持仓归属失败", "error")
       }
     },
-    [expandedId, movingHolding, onUpdateHolding, showToast]
+    [expandedId, movingHolding, onUpdateHolding, onRefreshAvailableFunds, showToast]
   )
 
   const handleSaveCostOverride = useCallback(
@@ -188,13 +191,14 @@ export default function HoldingsManager({
         await api.updateHolding(portfolioId, targetHoldingId, { costPrice })
         const freshHoldings = await api.fetchHoldings(portfolioId)
         setHoldings(freshHoldings)
+        await onRefreshAvailableFunds()
         showToast("已更新 API 持仓成本价（后续同步将保留该成本）", "success")
         setEditingCostHolding(null)
       } catch (e) {
         showToast(e instanceof Error ? e.message : "更新成本价失败", "error")
       }
     },
-    [portfolioId, setHoldings, showToast]
+    [portfolioId, setHoldings, onRefreshAvailableFunds, showToast]
   )
 
   const fetchMergedDividends = useCallback(async (pid: string, ids: string[]) => {

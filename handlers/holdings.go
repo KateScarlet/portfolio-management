@@ -52,6 +52,7 @@ type MergedHoldingAccount struct {
 	Shares      decimal.Decimal     `json:"shares"`
 	Cost        decimal.Decimal     `json:"cost"`
 	Value       decimal.Decimal     `json:"value"`
+	Hidden      bool                `json:"hidden"`
 	Lots        []models.HoldingLot `json:"lots"`
 	Tags        []models.Tag        `json:"tags,omitempty"`
 }
@@ -148,21 +149,29 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				mh, exists := merged[key]
 				if !exists {
 					mh = &MergedHolding{
-						ID:          h.ID,
-						UserID:      h.UserID,
-						PortfolioID: h.PortfolioID,
-						AccountID:   h.AccountID,
-						AssetId:     h.AssetId,
-						Symbol:      h.Symbol,
-						Name:        h.Name,
-						Market:      h.Market,
-						Currency:    h.Currency,
-						Price:       h.Price,
-						Date:        h.Date,
-						Accounts:    make([]MergedHoldingAccount, 0),
+						Holding: models.Holding{
+							ID:          h.ID,
+							UserID:      h.UserID,
+							PortfolioID: h.PortfolioID,
+							AccountID:   h.AccountID,
+							AssetId:     h.AssetId,
+							Symbol:      h.Symbol,
+							Name:        h.Name,
+							Market:      h.Market,
+							Currency:    h.Currency,
+							Price:       h.Price,
+							Date:        h.Date,
+							Hidden:      h.Hidden,
+						},
+						Accounts: make([]MergedHoldingAccount, 0),
 					}
 					merged[key] = mh
 					mergedTagSets[key] = make(map[uuid.UUID]models.Tag)
+				} else {
+					if !mh.Price.IsPositive() && h.Price.IsPositive() {
+						mh.Price = h.Price
+					}
+					mh.Hidden = mh.Hidden && h.Hidden
 				}
 
 				hTags := tagsMap[h.ID]
@@ -178,6 +187,7 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 					Shares:      h.Shares,
 					Cost:        h.Cost,
 					Value:       h.Value,
+					Hidden:      h.Hidden,
 					Lots:        lotsMap[h.ID],
 					Tags:        hTags,
 				})
@@ -188,11 +198,14 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 				mh.TotalDividends = mh.TotalDividends.Add(h.TotalDividends)
 			}
 
-			// Compute merged CostPrice and append all lots & deduplicated tags
+			// Compute merged CostPrice/Price fallback and append all lots & deduplicated tags
 			result := make([]MergedHolding, 0, len(merged))
 			for key, mh := range merged {
 				if mh.Shares.IsPositive() {
 					mh.CostPrice = mh.Cost.Div(mh.Shares)
+					if !mh.Price.IsPositive() && mh.Symbol != "" && mh.Value.IsPositive() {
+						mh.Price = mh.Value.Div(mh.Shares)
+					}
 				}
 				// Collect all lots from all accounts
 				var allLots []models.HoldingLot

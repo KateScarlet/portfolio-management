@@ -357,3 +357,60 @@ func TestGetSummary_WithTagsMultiTagAndFXCache(t *testing.T) {
 		t.Fatalf("unexpected groupUntagged[地区]: %+v", resp.GroupUntagged)
 	}
 }
+
+func TestTagHoldingCount_ExcludesHiddenHoldings(t *testing.T) {
+	db := setupTestDB(t)
+
+	tag := models.Tag{ID: uuid.New(), UserID: testUserID, Name: "科技", GroupName: "行业", Color: "#4F46E5"}
+	if err := db.Create(&tag).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	visibleHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		AssetId: models.AssetStocks, Symbol: "AAPL.US", Name: "Apple", Currency: "USD",
+		Value: decimal.NewFromInt(100), Cost: decimal.NewFromInt(80), Hidden: false,
+	}
+	hiddenHolding := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		AssetId: models.AssetStocks, Symbol: "MSFT.US", Name: "Microsoft", Currency: "USD",
+		Value: decimal.NewFromInt(200), Cost: decimal.NewFromInt(150), Hidden: true,
+	}
+	if err := db.Create(&[]models.Holding{visibleHolding, hiddenHolding}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]models.HoldingTag{
+		{HoldingID: visibleHolding.ID, TagID: tag.ID},
+		{HoldingID: hiddenHolding.ID, TagID: tag.ID},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	listCtx := makeAuthedContext(testUserID, nil, "")
+	ListTags(db)(context.Background(), listCtx)
+	if listCtx.Response.StatusCode() != consts.StatusOK {
+		t.Fatalf("ListTags status=%d: %s", listCtx.Response.StatusCode(), listCtx.Response.Body())
+	}
+	var listed []TagWithCount
+	if err := json.Unmarshal(listCtx.Response.Body(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].HoldingCount != 1 {
+		t.Fatalf("expected ListTags holdingCount=1 (excluding hidden), got %+v", listed)
+	}
+
+	updCtx := makeTagJSONContext(testUserID, param.Params{{Key: "id", Value: tag.ID.String()}}, "", map[string]any{
+		"name": "硬科技",
+	})
+	UpdateTag(db)(context.Background(), updCtx)
+	if updCtx.Response.StatusCode() != consts.StatusOK {
+		t.Fatalf("UpdateTag status=%d: %s", updCtx.Response.StatusCode(), updCtx.Response.Body())
+	}
+	var updated TagWithCount
+	if err := json.Unmarshal(updCtx.Response.Body(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.HoldingCount != 1 {
+		t.Fatalf("expected UpdateTag holdingCount=1 (excluding hidden), got %d", updated.HoldingCount)
+	}
+}

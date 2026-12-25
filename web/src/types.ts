@@ -156,6 +156,7 @@ export interface MergedHoldingAccount {
   shares: string
   cost: string
   value: string
+  hidden?: boolean
   lots?: HoldingLot[]
   tags?: Tag[]
 }

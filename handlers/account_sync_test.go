@@ -818,3 +818,146 @@ func TestAPIAccount_HideAndUnhideHolding(t *testing.T) {
 		t.Fatalf("expected hidden holding to be unhidden after converting account to manual")
 	}
 }
+
+func TestUpdateAccount_TargetPortfolioConflictReturns409(t *testing.T) {
+	db := setupTestDB(t)
+	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := accountsync.NewRegistry(binance.New())
+	sched := scheduler.NewAccountSyncScheduler(db, reg, cipher, nil)
+	defer sched.Stop()
+
+	portfolioA := models.Portfolio{ID: uuid.New(), UserID: testUserID, Name: "组合A", IsDefault: true}
+	portfolioB := models.Portfolio{ID: uuid.New(), UserID: testUserID, Name: "组合B"}
+	apiAcc := models.Account{ID: uuid.New(), UserID: testUserID, Name: "Binance API", ManagementType: models.AccountManagementAPI}
+	if err := db.Create(&portfolioA).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&portfolioB).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+	cfg := models.AccountSyncConfig{
+		AccountID:         apiAcc.ID,
+		UserID:            testUserID,
+		Provider:          "binance",
+		TargetPortfolioID: portfolioA.ID,
+		SyncMode:          "snapshot",
+		Enabled:           true,
+	}
+	if err := db.Create(&cfg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed conflicting symbol holding (BTC.CC) in both portfolioA and portfolioB under the same API account,
+	// plus a non-conflicting ETH.CC in portfolioA.
+	btcA := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: portfolioA.ID, AccountID: apiAcc.ID,
+		AssetId: "stocks", Symbol: "BTC.CC", Name: "BTC", Market: "CRYPTO", Currency: "USD",
+		Shares: decimal.NewFromInt(1), Price: decimal.NewFromInt(90000), Value: decimal.NewFromInt(90000), Cost: decimal.NewFromInt(80000),
+	}
+	btcB := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: portfolioB.ID, AccountID: apiAcc.ID,
+		AssetId: "stocks", Symbol: "BTC.CC", Name: "BTC", Market: "CRYPTO", Currency: "USD",
+		Shares: decimal.NewFromInt(2), Price: decimal.NewFromInt(90000), Value: decimal.NewFromInt(180000), Cost: decimal.NewFromInt(160000),
+	}
+	ethA := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: portfolioA.ID, AccountID: apiAcc.ID,
+		AssetId: "stocks", Symbol: "ETH.CC", Name: "ETH", Market: "CRYPTO", Currency: "USD",
+		Shares: decimal.NewFromInt(5), Price: decimal.NewFromInt(3000), Value: decimal.NewFromInt(15000), Cost: decimal.NewFromInt(12000),
+	}
+	if err := db.Create(&btcA).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&btcB).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&ethA).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Switching targetPortfolioId to portfolioB must return 409 Conflict and roll back.
+	conflictCtx := newResourceCtx("PUT", "/api/accounts/"+apiAcc.ID.String(), map[string]any{
+		"syncConfig": map[string]any{
+			"targetPortfolioId": portfolioB.ID,
+		},
+	})
+	conflictCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	UpdateAccount(db, sched)(context.Background(), conflictCtx)
+	if conflictCtx.Response.StatusCode() != http.StatusConflict {
+		t.Fatalf("expected 409 on target portfolio symbol conflict, got %d: %s", conflictCtx.Response.StatusCode(), conflictCtx.Response.Body())
+	}
+
+	var unchangedCfg models.AccountSyncConfig
+	if err := db.Where("account_id = ?", apiAcc.ID).First(&unchangedCfg).Error; err != nil {
+		t.Fatal(err)
+	}
+	if unchangedCfg.TargetPortfolioID != portfolioA.ID {
+		t.Fatalf("expected targetPortfolioId to remain %s after 409, got %s", portfolioA.ID, unchangedCfg.TargetPortfolioID)
+	}
+	var unchangedETH models.Holding
+	if err := db.First(&unchangedETH, "id = ?", ethA.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if unchangedETH.PortfolioID != portfolioA.ID {
+		t.Fatalf("expected ETH holding to stay in portfolioA after 409, got %s", unchangedETH.PortfolioID)
+	}
+
+	// 2. Remove symbol conflict, add non-symbol (assetId + name) conflict -> also 409.
+	if err := db.Delete(&btcA).Error; err != nil {
+		t.Fatal(err)
+	}
+	cashA := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: portfolioA.ID, AccountID: apiAcc.ID,
+		AssetId: "cash", Symbol: "", Name: "USDT 活期", Currency: "USD",
+		Value: decimal.NewFromInt(1000), Cost: decimal.NewFromInt(1000),
+	}
+	cashB := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: portfolioB.ID, AccountID: apiAcc.ID,
+		AssetId: "cash", Symbol: "", Name: "USDT 活期", Currency: "USD",
+		Value: decimal.NewFromInt(500), Cost: decimal.NewFromInt(500),
+	}
+	if err := db.Create(&cashA).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&cashB).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	noSymCtx := newResourceCtx("PUT", "/api/accounts/"+apiAcc.ID.String(), map[string]any{
+		"syncConfig": map[string]any{
+			"targetPortfolioId": portfolioB.ID,
+		},
+	})
+	noSymCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	UpdateAccount(db, sched)(context.Background(), noSymCtx)
+	if noSymCtx.Response.StatusCode() != http.StatusConflict {
+		t.Fatalf("expected 409 on non-symbol holding conflict, got %d: %s", noSymCtx.Response.StatusCode(), noSymCtx.Response.Body())
+	}
+
+	// 3. Once conflicts are cleared, switching targetPortfolioId succeeds (200) and moves ETH.CC to portfolioB.
+	if err := db.Delete(&cashA).Error; err != nil {
+		t.Fatal(err)
+	}
+	okCtx := newResourceCtx("PUT", "/api/accounts/"+apiAcc.ID.String(), map[string]any{
+		"syncConfig": map[string]any{
+			"targetPortfolioId": portfolioB.ID,
+		},
+	})
+	okCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	UpdateAccount(db, sched)(context.Background(), okCtx)
+	if okCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("expected 200 after clearing conflicts, got %d: %s", okCtx.Response.StatusCode(), okCtx.Response.Body())
+	}
+	var movedETH models.Holding
+	if err := db.First(&movedETH, "id = ?", ethA.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if movedETH.PortfolioID != portfolioB.ID {
+		t.Fatalf("expected ETH holding to move to portfolioB, got %s", movedETH.PortfolioID)
+	}
+}
