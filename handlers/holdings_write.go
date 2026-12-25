@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -23,6 +22,15 @@ import (
 type CreateHoldingInput struct {
 	models.Holding
 	TagIDs []string `json:"tagIds"`
+}
+
+func recalcHoldingWithCashDividends(tx *gorm.DB, h *models.Holding, lots []models.HoldingLot) error {
+	cashDivs, err := models.LoadCashDividendsByHoldingIDs(tx, []uuid.UUID{h.ID})
+	if err != nil {
+		return err
+	}
+	models.RecalcFromLotsWithCashDividends(h, lots, cashDivs[h.ID])
+	return nil
 }
 
 func CreateHolding(db *gorm.DB) app.HandlerFunc {
@@ -84,6 +92,11 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "市值不能为负数"})
 			return
 		}
+		if input.Hidden {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "仅 API 托管账户支持隐藏资产"})
+			return
+		}
+		input.Hidden = false
 		input.TotalDividends = decimal.Zero
 
 		isRegisterOnly := input.Shares.IsZero() && input.Cost.IsZero()
@@ -170,7 +183,9 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 					existing.Price = input.Price
 				}
 				changedLots := models.RecalcSellLotCosts(existing.Symbol, existingLots, uuid.Nil())
-				models.RecalcFromLots(&existing, existingLots)
+				if err := recalcHoldingWithCashDividends(tx, &existing, existingLots); err != nil {
+					return err
+				}
 				created = false
 				result = existing
 				if err := tx.Save(&existing).Error; err != nil {
@@ -213,11 +228,14 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				input.ID = uuid.New()
 				input.UserID = user.UserID
 				input.PortfolioID = portfolioID
+				if strings.TrimSpace(input.Currency) == "" {
+					input.Currency = "CNY"
+				}
 				created = true
-				result = input.Holding
 				if err := tx.Create(&input.Holding).Error; err != nil {
 					return err
 				}
+				result = input.Holding
 				if !isRegisterOnly {
 					newLot := models.HoldingLot{
 						ID:         uuid.New(),
@@ -236,7 +254,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 						return err
 					}
 					resultLots = []models.HoldingLot{newLot}
-					models.RecalcFromLots(&result, resultLots)
+					models.RecalcFromLotsWithCashDividends(&result, resultLots, decimal.Zero)
 					if err := tx.Save(&result).Error; err != nil {
 						return err
 					}
@@ -398,13 +416,15 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 		}
 
 		var hasHidden bool
+		var hiddenVal bool
 		if hiddenRaw, ok := safeUpdates["hidden"]; ok {
-			hiddenVal, ok := hiddenRaw.(bool)
+			val, ok := hiddenRaw.(bool)
 			if !ok {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的隐藏状态"})
 				return
 			}
 			hasHidden = true
+			hiddenVal = val
 			safeUpdates["hidden"] = hiddenVal
 		}
 
@@ -425,7 +445,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				return err
 			}
 			isAPIManaged := account.IsAPIManaged()
-			if hasHidden && !isAPIManaged {
+			if hasHidden && hiddenVal && !isAPIManaged {
 				return &httpError{status: consts.StatusBadRequest, msg: "仅 API 托管账户支持隐藏资产"}
 			}
 			if isAPIManaged {
@@ -515,20 +535,56 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				if err != nil {
 					return err
 				}
-				if !newVal.Equal(holding.Value) && len(loadedLots) > 0 {
-					diff := newVal.Sub(holding.Value)
-					lastBuyIdx := -1
-					for i, lot := range slices.Backward(loadedLots) {
-						if lot.Type != "sell" {
-							lastBuyIdx = i
-							break
+				if !newVal.Equal(holding.Value) {
+					currentLotsValue := decimal.Zero
+					var hasSell bool
+					var lastSellDate, maxDate time.Time
+					lastIdx := -1
+					for i := range loadedLots {
+						if loadedLots[i].Type == "sell" {
+							currentLotsValue = currentLotsValue.Sub(loadedLots[i].ValueAdded)
+							if !hasSell || loadedLots[i].Date.After(lastSellDate) {
+								hasSell = true
+								lastSellDate = loadedLots[i].Date
+							}
+						} else {
+							currentLotsValue = currentLotsValue.Add(loadedLots[i].ValueAdded)
+						}
+						if lastIdx < 0 || !loadedLots[i].Date.Before(maxDate) {
+							maxDate = loadedLots[i].Date
+							lastIdx = i
 						}
 					}
-					if lastBuyIdx < 0 {
-						return &httpError{status: consts.StatusBadRequest, msg: "没有买入记录，无法更新价值"}
+					diff := newVal.Sub(currentLotsValue)
+					if !diff.IsZero() {
+						adjDate := time.Now()
+						if len(loadedLots) > 0 && !adjDate.After(maxDate) {
+							adjDate = maxDate.Add(time.Millisecond)
+						}
+						if lastIdx >= 0 && loadedLots[lastIdx].Source == "valuation" && (!hasSell || loadedLots[lastIdx].Date.After(lastSellDate)) {
+							loadedLots[lastIdx].ValueAdded = loadedLots[lastIdx].ValueAdded.Add(diff)
+							loadedLots[lastIdx].Date = adjDate
+							if loadedLots[lastIdx].ValueAdded.IsZero() {
+								loadedLots = append(loadedLots[:lastIdx], loadedLots[lastIdx+1:]...)
+							}
+						} else {
+							loadedLots = append(loadedLots, models.HoldingLot{
+								ID:         uuid.New(),
+								HoldingID:  holding.ID,
+								Type:       "valuation",
+								Date:       adjDate,
+								Cost:       decimal.Zero,
+								ValueAdded: diff,
+								Source:     "valuation",
+							})
+						}
 					}
-					loadedLots[lastBuyIdx].ValueAdded = loadedLots[lastBuyIdx].ValueAdded.Add(diff)
-					models.RecalcFromLots(&holding, loadedLots)
+					if err := models.ValidateLotsTimeline(effectiveSymbol, loadedLots); err != nil {
+						return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
+					}
+					if err := recalcHoldingWithCashDividends(tx, &holding, loadedLots); err != nil {
+						return err
+					}
 					if err := tx.Model(&holding).Updates(map[string]any{
 						"shares":     holding.Shares,
 						"value":      holding.Value,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"portfolio-management/models"
@@ -69,7 +70,7 @@ func validateDividendInput(input dividendInput) (decimal.Decimal, *httpError) {
 	if input.Type == DividendTypeReinvest && !input.ReinvestmentPrice.IsPositive() {
 		return decimal.Zero, &httpError{status: consts.StatusBadRequest, msg: "再投资价格必须大于0"}
 	}
-	if len(input.Note) > 500 {
+	if utf8.RuneCountInString(input.Note) > 500 {
 		return decimal.Zero, &httpError{status: consts.StatusBadRequest, msg: "备注不能超过500个字符"}
 	}
 	return input.GrossAmount.Sub(input.TaxAmount), nil
@@ -203,7 +204,15 @@ func RecordDividend(db *gorm.DB) app.HandlerFunc {
 			if err != nil {
 				return err
 			}
-			models.RecalcFromLots(&holding, lots)
+			cashDivs, err := models.LoadCashDividendsByHoldingIDs(tx, []uuid.UUID{holding.ID})
+			if err != nil {
+				return err
+			}
+			cashTotal := cashDivs[holding.ID]
+			if input.Type == DividendTypeCash {
+				cashTotal = cashTotal.Add(netAmount)
+			}
+			models.RecalcFromLotsWithCashDividends(&holding, lots, cashTotal)
 			if err := tx.Model(&holding).Updates(map[string]any{
 				"shares": holding.Shares, "value": holding.Value, "cost": holding.Cost,
 				"cost_price": holding.CostPrice, "total_dividends": holding.TotalDividends,
@@ -293,7 +302,19 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 			}
 
 			hasFundTx := dividend.FundTxID != uuid.Nil()
+			isUnlinkedSynced := !hasFundTx && dividend.HoldingLotID == nil
+			if isUnlinkedSynced && input.Type != dividend.Type {
+				return &httpError{status: consts.StatusBadRequest, msg: "原同步分红记录不支持切换分红类型"}
+			}
+
+			fundPortfolioID := portfolioID
 			if hasFundTx {
+				var origFundTx models.FundTransaction
+				if err := tx.Where("id = ? AND user_id = ?", dividend.FundTxID, user.UserID).First(&origFundTx).Error; err == nil && origFundTx.PortfolioID != uuid.Nil() {
+					fundPortfolioID = origFundTx.PortfolioID
+				} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
 				cashDelta := decimal.Zero
 				if dividend.Type == DividendTypeCash {
 					cashDelta = cashDelta.Sub(dividend.NetAmount)
@@ -301,28 +322,30 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 				if input.Type == DividendTypeCash {
 					cashDelta = cashDelta.Add(newNetAmount)
 				}
-				if err := changeAvailableFund(tx, user.UserID, portfolioID, dividend.Currency, cashDelta); err != nil {
+				if err := changeAvailableFund(tx, user.UserID, fundPortfolioID, dividend.Currency, cashDelta); err != nil {
 					return err
 				}
 			}
 
-			if dividend.HoldingLotID != nil {
-				if err := models.DeleteLotByID(tx, *dividend.HoldingLotID); err != nil {
-					return err
+			if !isUnlinkedSynced {
+				if dividend.HoldingLotID != nil {
+					if err := models.DeleteLotByID(tx, *dividend.HoldingLotID); err != nil {
+						return err
+					}
 				}
-			}
-			dividend.HoldingLotID = nil
-			dividend.ReinvestedShares = decimal.Zero
-			if input.Type == DividendTypeReinvest {
-				if err := ensureNoSalesSince(tx, holding.ID, input.PaymentDate); err != nil {
-					return err
+				dividend.HoldingLotID = nil
+				dividend.ReinvestedShares = decimal.Zero
+				if input.Type == DividendTypeReinvest {
+					if err := ensureNoSalesSince(tx, holding.ID, input.PaymentDate); err != nil {
+						return err
+					}
+					lot := createDividendLot(holding, input.PaymentDate, newNetAmount, input.ReinvestmentPrice)
+					if err := models.CreateLot(tx, &lot); err != nil {
+						return err
+					}
+					dividend.HoldingLotID = &lot.ID
+					dividend.ReinvestedShares = lot.Shares
 				}
-				lot := createDividendLot(holding, input.PaymentDate, newNetAmount, input.ReinvestmentPrice)
-				if err := models.CreateLot(tx, &lot); err != nil {
-					return err
-				}
-				dividend.HoldingLotID = &lot.ID
-				dividend.ReinvestedShares = lot.Shares
 			}
 			lots, err := models.LoadLots(tx, holding.ID)
 			if err != nil {
@@ -332,7 +355,18 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 				return &httpError{status: consts.StatusConflict, msg: err.Error()}
 			}
 			holding.TotalDividends = holding.TotalDividends.Add(newNetAmount.Sub(dividend.NetAmount))
-			models.RecalcFromLots(&holding, lots)
+			cashDivs, err := models.LoadCashDividendsByHoldingIDs(tx, []uuid.UUID{holding.ID})
+			if err != nil {
+				return err
+			}
+			cashTotal := cashDivs[holding.ID]
+			if dividend.Type == DividendTypeCash {
+				cashTotal = cashTotal.Sub(dividend.NetAmount)
+			}
+			if input.Type == DividendTypeCash {
+				cashTotal = cashTotal.Add(newNetAmount)
+			}
+			models.RecalcFromLotsWithCashDividends(&holding, lots, cashTotal)
 			if holding.Shares.IsNegative() || (holding.Symbol == "" && holding.Value.IsNegative()) {
 				return &httpError{status: consts.StatusConflict, msg: "操作会导致持仓数量或市值为负数"}
 			}
@@ -349,7 +383,7 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 					return err
 				}
 				fundTxID = uuid.New()
-				if err := tx.Create(&models.FundTransaction{ID: fundTxID, UserID: user.UserID, PortfolioID: portfolioID, Type: "dividend_" + input.Type, Amount: newNetAmount, Currency: dividend.Currency, HoldingID: &holding.ID, Note: input.Note}).Error; err != nil {
+				if err := tx.Create(&models.FundTransaction{ID: fundTxID, UserID: user.UserID, PortfolioID: fundPortfolioID, Type: "dividend_" + input.Type, Amount: newNetAmount, Currency: dividend.Currency, HoldingID: &holding.ID, Note: input.Note}).Error; err != nil {
 					return err
 				}
 			}
@@ -418,7 +452,14 @@ func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 			hasFundTx := dividend.FundTxID != uuid.Nil()
 			if dividend.Type == DividendTypeCash {
 				if hasFundTx {
-					if err := changeAvailableFund(tx, user.UserID, portfolioID, dividend.Currency, dividend.NetAmount.Neg()); err != nil {
+					fundPortfolioID := portfolioID
+					var origFundTx models.FundTransaction
+					if err := tx.Where("id = ? AND user_id = ?", dividend.FundTxID, user.UserID).First(&origFundTx).Error; err == nil && origFundTx.PortfolioID != uuid.Nil() {
+						fundPortfolioID = origFundTx.PortfolioID
+					} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+						return err
+					}
+					if err := changeAvailableFund(tx, user.UserID, fundPortfolioID, dividend.Currency, dividend.NetAmount.Neg()); err != nil {
 						return err
 					}
 				}
@@ -435,7 +476,15 @@ func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 			if err := models.ValidateLotsTimeline(holding.Symbol, lots); err != nil {
 				return &httpError{status: consts.StatusConflict, msg: err.Error()}
 			}
-			models.RecalcFromLots(&holding, lots)
+			cashDivs, err := models.LoadCashDividendsByHoldingIDs(tx, []uuid.UUID{holding.ID})
+			if err != nil {
+				return err
+			}
+			cashTotal := cashDivs[holding.ID]
+			if dividend.Type == DividendTypeCash {
+				cashTotal = cashTotal.Sub(dividend.NetAmount)
+			}
+			models.RecalcFromLotsWithCashDividends(&holding, lots, cashTotal)
 			if holding.Shares.IsNegative() || (holding.Symbol == "" && holding.Value.IsNegative()) {
 				return &httpError{status: consts.StatusConflict, msg: "操作会导致持仓数量或市值为负数"}
 			}

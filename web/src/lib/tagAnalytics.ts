@@ -1,6 +1,20 @@
 import Decimal from "decimal.js"
-import type { Holding, PortfolioTagTarget, Tag, TagUntaggedSummary } from "../types"
+import type {
+  Holding,
+  MergedHoldingAccount,
+  PortfolioTagTarget,
+  Tag,
+  TagUntaggedSummary,
+} from "../types"
 import { toDecimal } from "../utils"
+
+export type TagBreakdownHoldingInput = Pick<
+  Holding,
+  "id" | "currency" | "value" | "cost" | "tags"
+> & {
+  hidden?: boolean
+  accounts?: Pick<MergedHoldingAccount, "holdingId" | "value" | "cost" | "tags" | "hidden">[]
+}
 
 export interface PortfolioTagBreakdownItem {
   tag: Tag
@@ -59,7 +73,7 @@ export function sortTags(tags: Tag[]): Tag[] {
 }
 
 export function computePortfolioTagBreakdown(
-  holdings: Pick<Holding, "id" | "currency" | "value" | "cost" | "tags">[],
+  holdings: TagBreakdownHoldingInput[],
   tags: Tag[],
   tagTargets: PortfolioTagTarget[],
   displayCurrency: string,
@@ -106,26 +120,19 @@ export function computePortfolioTagBreakdown(
   let holdingsTotal = new Decimal(0)
   let allRatesAvailable = true
 
-  for (const h of holdings) {
-    const cur = h.currency || "CNY"
-    let rate = new Decimal(1)
-    if (cur !== displayCurrency) {
-      const rawRate = exchangeRates[cur]
-      const parsed = rawRate ? toDecimal(rawRate) : null
-      if (!parsed || !parsed.isFinite() || parsed.lte(0)) {
-        allRatesAvailable = false
-        continue
-      }
-      rate = parsed
-    }
-
-    const val = toDecimal(h.value).times(rate)
-    const cost = toDecimal(h.cost).times(rate)
+  const attributeSlice = (
+    rawValue: string | undefined,
+    rawCost: string | undefined,
+    rawTags: Tag[] | undefined,
+    rate: Decimal
+  ) => {
+    const val = toDecimal(rawValue).times(rate)
+    const cost = toDecimal(rawCost).times(rate)
     holdingsTotal = holdingsTotal.plus(val)
 
     const validTags: Tag[] = []
     const seenIds = new Set<string>()
-    for (const tg of h.tags ?? []) {
+    for (const tg of rawTags ?? []) {
       if (seenIds.has(tg.id)) continue
       const canonical = tagById.get(tg.id) ?? tg
       seenIds.add(tg.id)
@@ -155,6 +162,34 @@ export function computePortfolioTagBreakdown(
         gb.cost = gb.cost.plus(cost)
         gb.count += 1
       }
+    }
+  }
+
+  for (const h of holdings) {
+    const hasAccounts = Array.isArray(h.accounts) && h.accounts.length > 0
+    const activeAccounts = hasAccounts ? h.accounts!.filter((acc) => !acc.hidden) : null
+    if (activeAccounts ? activeAccounts.length === 0 : Boolean(h.hidden)) {
+      continue
+    }
+
+    const cur = h.currency || "CNY"
+    let rate = new Decimal(1)
+    if (cur !== displayCurrency) {
+      const rawRate = exchangeRates[cur]
+      const parsed = rawRate ? toDecimal(rawRate) : null
+      if (!parsed || !parsed.isFinite() || parsed.lte(0)) {
+        allRatesAvailable = false
+        continue
+      }
+      rate = parsed
+    }
+
+    if (activeAccounts) {
+      for (const acc of activeAccounts) {
+        attributeSlice(acc.value, acc.cost, acc.tags, rate)
+      }
+    } else {
+      attributeSlice(h.value, h.cost, h.tags, rate)
     }
   }
 

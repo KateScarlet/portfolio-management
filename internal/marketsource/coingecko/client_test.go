@@ -2,10 +2,12 @@ package coingecko
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -130,6 +132,77 @@ func TestClient_FetchQuote_Errors(t *testing.T) {
 			_, err := c.FetchQuote("BTC.CC", "CRYPTO")
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+type trackingBody struct {
+	io.ReadCloser
+	closed *atomic.Bool
+}
+
+func (b *trackingBody) Close() error {
+	b.closed.Store(true)
+	return b.ReadCloser.Close()
+}
+
+type bodyTrackingRoundTripper struct {
+	target *url.URL
+	rt     http.RoundTripper
+	closed *atomic.Bool
+}
+
+func (r bodyTrackingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.URL.Scheme = r.target.Scheme
+	clone.URL.Host = r.target.Host
+	resp, err := r.rt.RoundTrip(clone)
+	if err == nil && resp != nil && resp.Body != nil {
+		resp.Body = &trackingBody{ReadCloser: resp.Body, closed: r.closed}
+	}
+	return resp, err
+}
+
+func TestClient_FetchQuote_ClosesBodyOnJSONErrorAndNoContent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "429 json error", status: http.StatusTooManyRequests, body: `{"status":{"error_code":429}}`},
+		{name: "500 json error", status: http.StatusInternalServerError, body: `{"error":"internal"}`},
+		{name: "204 no content", status: http.StatusNoContent, body: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.body != "" {
+					w.Header().Set("Content-Type", "application/json")
+				}
+				w.WriteHeader(tc.status)
+				if tc.body != "" {
+					_, _ = w.Write([]byte(tc.body))
+				}
+			}))
+			defer srv.Close()
+
+			target, err := url.Parse(srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var closed atomic.Bool
+			prev := httpClient
+			httpClient = resty.New().
+				SetRetryCount(0).
+				SetTransport(bodyTrackingRoundTripper{target: target, rt: srv.Client().Transport, closed: &closed})
+			t.Cleanup(func() { httpClient = prev })
+
+			c := &Client{}
+			if _, err := c.FetchQuote("BTC.CC", "CRYPTO"); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+			if !closed.Load() {
+				t.Fatalf("expected response body to be closed on %s", tc.name)
 			}
 		})
 	}

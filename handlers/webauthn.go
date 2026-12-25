@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -20,9 +21,11 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type webauthnRegisterSession struct {
+	UserID      uuid.UUID
 	SessionData *webauthn.SessionData
 	CredName    string
 }
@@ -36,48 +39,50 @@ func saveSession(database *gorm.DB, id string, data any) error {
 	if err := database.Where("expires_at < ?", time.Now()).Delete(&models.WebAuthnSession{}).Error; err != nil {
 		slog.Warn("failed to cleanup expired webauthn sessions", "error", err)
 	}
-	slog.Info("saving webauthn session", "id", id, "data_len", len(jsonData))
 	session := models.WebAuthnSession{
 		ID:        id,
 		Data:      string(jsonData),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}
-	result := database.Where("id = ?", id).Assign(session).FirstOrCreate(&session)
-	slog.Info("session saved", "id", id, "rows_affected", result.RowsAffected, "error", result.Error)
-	return result.Error
+	return database.Where("id = ?", id).Assign(session).FirstOrCreate(&session).Error
 }
 
-func loadSession(database *gorm.DB, id string) any {
+// consumeSession atomically loads and deletes a WebAuthn challenge session so
+// concurrent requests cannot replay the same registration or login challenge.
+func consumeSession(database *gorm.DB, id string) any {
 	var session models.WebAuthnSession
-	if err := database.Where("id = ?", id).First(&session).Error; err != nil {
-		slog.Warn("session not found in db", "id", id, "error", err)
+	err := database.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&session).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ?", id).Delete(&models.WebAuthnSession{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+	if err != nil {
 		return nil
 	}
-	slog.Info("session found in db", "id", id, "expires_at", session.ExpiresAt, "now", time.Now(), "data_len", len(session.Data))
 	if time.Now().After(session.ExpiresAt) {
-		slog.Warn("session expired", "id", id)
-		database.Delete(&session)
 		return nil
 	}
 
 	var regSession webauthnRegisterSession
 	if err := json.Unmarshal([]byte(session.Data), &regSession); err == nil && regSession.SessionData != nil {
-		slog.Info("session loaded as register session", "id", id, "challenge", regSession.SessionData.Challenge)
 		return &regSession
 	}
 
 	var sessionData webauthn.SessionData
 	if err := json.Unmarshal([]byte(session.Data), &sessionData); err == nil && sessionData.Challenge != "" {
-		slog.Info("session loaded as login session", "id", id, "challenge", sessionData.Challenge)
 		return &sessionData
 	}
 
-	slog.Warn("session data unmarshal failed", "id", id)
+	slog.Warn("webauthn session data unmarshal failed")
 	return nil
-}
-
-func deleteSession(database *gorm.DB, id string) {
-	database.Where("id = ?", id).Delete(&models.WebAuthnSession{})
 }
 
 func generateSessionID() (string, error) {
@@ -225,6 +230,7 @@ func WebAuthnRegisterStart(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		}
 
 		if err := saveSession(gormDB, sessionID, &webauthnRegisterSession{
+			UserID:      user.ID,
 			SessionData: sessionData,
 			CredName:    reqBody.Name,
 		}); err != nil {
@@ -235,7 +241,6 @@ func WebAuthnRegisterStart(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		setAuthCookie(c, "webauthn_session", sessionID, 300, cfg)
 
 		creation := credentialOptions.Response
-		slog.Info("webauthn register start", "sessionID", sessionID)
 		c.JSON(consts.StatusOK, map[string]any{
 			"challenge":              base64.RawURLEncoding.EncodeToString(creation.Challenge),
 			"rp":                     creation.RelyingParty,
@@ -265,22 +270,25 @@ func WebAuthnRegisterFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		}
 
 		sessionID := string(c.Cookie("webauthn_session"))
-		slog.Info("webauthn register finish", "sessionID", sessionID, "rpID", webAuthnCfg.RPID, "rpOrigins", webAuthnCfg.RPOrigins)
+		setAuthCookie(c, "webauthn_session", "", -1, cfg)
 		if sessionID == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "会话无效"})
 			return
 		}
-		defer deleteSession(gormDB, sessionID)
 
-		sessionRaw := loadSession(gormDB, sessionID)
+		sessionRaw := consumeSession(gormDB, sessionID)
 		if sessionRaw == nil {
-			slog.Warn("webauthn register finish: session not found", "sessionID", sessionID)
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "会话已过期"})
 			return
 		}
 		regSession, ok := sessionRaw.(*webauthnRegisterSession)
 		if !ok {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "会话类型错误"})
+			return
+		}
+		if (regSession.UserID != uuid.Nil() && regSession.UserID != claims.UserID) ||
+			!bytes.Equal(regSession.SessionData.UserID, claims.UserID[:]) {
+			c.JSON(consts.StatusForbidden, map[string]string{"error": "注册会话与当前登录用户不匹配"})
 			return
 		}
 
@@ -342,11 +350,13 @@ func WebAuthnRegisterFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		}
 
 		if err := gormDB.Create(&newCred).Error; err != nil {
+			if isDuplicateKeyError(err) {
+				c.JSON(consts.StatusConflict, map[string]string{"error": "该 Passkey 凭证已注册"})
+				return
+			}
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "保存凭证失败"})
 			return
 		}
-
-		setAuthCookie(c, "webauthn_session", "", -1, cfg)
 		c.JSON(consts.StatusOK, map[string]string{"success": "true"})
 	}
 }
@@ -402,13 +412,13 @@ func WebAuthnLoginFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		}
 
 		sessionID := string(c.Cookie("webauthn_session"))
+		setAuthCookie(c, "webauthn_session", "", -1, cfg)
 		if sessionID == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "会话无效"})
 			return
 		}
-		defer deleteSession(gormDB, sessionID)
 
-		sessionRaw := loadSession(gormDB, sessionID)
+		sessionRaw := consumeSession(gormDB, sessionID)
 		if sessionRaw == nil {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "会话已过期"})
 			return
@@ -465,12 +475,21 @@ func WebAuthnLoginFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			return
 		}
 
-		var cred models.WebAuthnCredential
-		if err := gormDB.Where("user_id = ? AND credential_id = ?", webAuthnID, credential.ID).First(&cred).Error; err == nil {
-			gormDB.Model(&cred).Updates(map[string]any{
+		res := gormDB.Model(&models.WebAuthnCredential{}).
+			Where("user_id = ? AND credential_id = ?", webAuthnID, credential.ID).
+			Updates(map[string]any{
 				"sign_count":   credential.Authenticator.SignCount,
+				"flags":        credential.Flags.MsgpByte(),
 				"last_used_at": time.Now(),
 			})
+		if res.Error != nil {
+			slog.Error("failed to update webauthn credential metadata", "error", res.Error, "userId", webAuthnID)
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "更新凭证状态失败"})
+			return
+		}
+		if res.RowsAffected == 0 {
+			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "Passkey 凭证不存在"})
+			return
 		}
 
 		token, err := generateToken(&dbUser)
@@ -478,8 +497,6 @@ func WebAuthnLoginFinish(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "生成token失败"})
 			return
 		}
-
-		setAuthCookie(c, "webauthn_session", "", -1, cfg)
 		setAuthCookie(c, "auth_token", token, cookieMaxAge, cfg)
 		c.JSON(consts.StatusOK, map[string]any{
 			"user": map[string]any{

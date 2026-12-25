@@ -464,15 +464,123 @@ func TestClassifyFundAssetID(t *testing.T) {
 		want string
 	}{
 		{"易方达货币A", models.AssetCash},
+		{"华宝现金添益货币", models.AssetCash},
+		{"天弘余额宝货币", models.AssetCash},
+		{"嘉实活期宝", models.AssetCash},
 		{"华安黄金ETF联接A", models.AssetCommodities},
+		{"华宝黄金ETF联接A", models.AssetCommodities},
 		{"易方达纯债债券A", models.AssetBonds},
+		{"宝盈盈泰纯债债券A", models.AssetBonds},
 		{"华夏越秀高速REIT", models.AssetRealEstate},
 		{"中金普洛斯不动产基金", models.AssetRealEstate},
 		{"沪深300ETF联接A", models.AssetStocks},
+		{"华宝中证医疗ETF联接A", models.AssetStocks},
+		{"宝盈人工智能主题股票A", models.AssetStocks},
+		{"华夏国证自由现金流ETF联接A", models.AssetStocks},
+		{"易方达中证现金流指数A", models.AssetStocks},
 	}
 	for _, tc := range cases {
 		if got := classifyFundAssetID(tc.name); got != tc.want {
 			t.Errorf("classifyFundAssetID(%q) = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestBuildFundPosition_PendingSubscriptionHasNoMarketSymbol(t *testing.T) {
+	pos, ok := buildFundPosition("110011", map[string]any{
+		"fundName":    "易方达中小盘混合",
+		"totalAmount": "1000.00",
+		"holdVol":     "0",
+	})
+	if !ok {
+		t.Fatal("expected pending subscription position")
+	}
+	if pos.Symbol != "" || pos.Market != "" {
+		t.Fatalf("expected empty Symbol/Market for pending subscription to prevent NAV multiplication, got symbol=%q market=%q", pos.Symbol, pos.Market)
+	}
+	if !pos.Shares.Equal(decimal.NewFromInt(1000)) || !pos.Price.Equal(decimal.NewFromInt(1)) || !pos.CostPrice.Equal(decimal.NewFromInt(1)) {
+		t.Fatalf("unexpected pending subscription amounts: %+v", pos)
+	}
+
+	confirmed, ok := buildFundPosition("110011", map[string]any{
+		"fundName":    "易方达中小盘混合",
+		"totalAmount": "4400.00",
+		"holdVol":     "1000",
+		"holdIncome":  "400.00",
+	})
+	if !ok {
+		t.Fatal("expected confirmed position")
+	}
+	if confirmed.Symbol != "110011.CNOF" || confirmed.Market != "FUND" {
+		t.Fatalf("unexpected confirmed symbol/market: %+v", confirmed)
+	}
+	if !confirmed.Price.Equal(decimal.RequireFromString("4.4")) || !confirmed.CostPrice.Equal(decimal.NewFromInt(4)) {
+		t.Fatalf("unexpected confirmed price/costPrice: %+v", confirmed)
+	}
+}
+
+func TestPostGatewayJSON_EnvelopeHandling(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/msg-in-data":
+			_ = json.MarshalWrite(w, map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"status":  "WAITING",
+					"message": "请使用手机扫码",
+				},
+			})
+		case "/outer-error-masked":
+			_ = json.MarshalWrite(w, map[string]any{
+				"code":    500,
+				"message": "outer failure",
+				"data": map[string]any{
+					"code": 0,
+					"data": map[string]any{"ok": true},
+				},
+			})
+		case "/nested-ok":
+			_ = json.MarshalWrite(w, map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"code": 0,
+					"data": map[string]any{"workToken": "wt-nested"},
+				},
+			})
+		case "/nested-err":
+			_ = json.MarshalWrite(w, map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"code":    1001,
+					"message": "inner failure",
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	c := New()
+	c.gatewayURL = srv.URL
+
+	data, err := c.postGatewayJSON(context.Background(), "/msg-in-data", map[string]any{})
+	if err != nil {
+		t.Fatalf("expected /msg-in-data to succeed without false unwrap, got %v", err)
+	}
+	if stringField(data, "status") != "WAITING" || stringField(data, "message") != "请使用手机扫码" {
+		t.Fatalf("unexpected /msg-in-data payload: %+v", data)
+	}
+
+	if _, err := c.postGatewayJSON(context.Background(), "/outer-error-masked", map[string]any{}); err == nil || !strings.Contains(err.Error(), "outer failure") {
+		t.Fatalf("expected outer error preserved, got %v", err)
+	}
+
+	nestedData, err := c.postGatewayJSON(context.Background(), "/nested-ok", map[string]any{})
+	if err != nil || stringField(nestedData, "workToken") != "wt-nested" {
+		t.Fatalf("expected nested envelope unwrapped, got data=%+v err=%v", nestedData, err)
+	}
+
+	if _, err := c.postGatewayJSON(context.Background(), "/nested-err", map[string]any{}); err == nil || !strings.Contains(err.Error(), "inner failure") {
+		t.Fatalf("expected inner error returned, got %v", err)
 	}
 }

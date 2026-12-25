@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -37,6 +39,12 @@ func newOAuth2Config(ctx context.Context, oidcCfg db.OIDCConfig) (*oauth2.Config
 	}, nil
 }
 
+func oidcIdentityKey(issuer, sub string) string {
+	normIssuer := strings.TrimRight(strings.TrimSpace(issuer), "/")
+	sum := sha256.Sum256([]byte(normIssuer + "\x00" + strings.TrimSpace(sub)))
+	return "iss:" + hex.EncodeToString(sum[:])
+}
+
 func OIDCLogin(cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		oidcCfg := cfg.GetOIDC()
@@ -50,14 +58,27 @@ func OIDCLogin(cfg *db.Config) app.HandlerFunc {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "生成状态失败"})
 			return
 		}
-		setAuthCookie(c, "oidc_state", state, 600, cfg)
+		nonce, err := generateState()
+		if err != nil {
+			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "生成随机串失败"})
+			return
+		}
+		codeVerifier := oauth2.GenerateVerifier()
 
 		oauth2Config, err := newOAuth2Config(ctx, oidcCfg)
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "连接OIDC Provider失败"})
 			return
 		}
-		authURL := oauth2Config.AuthCodeURL(state)
+		setAuthCookie(c, "oidc_state", state, 600, cfg)
+		setAuthCookie(c, "oidc_nonce", nonce, 600, cfg)
+		setAuthCookie(c, "oidc_verifier", codeVerifier, 600, cfg)
+
+		authURL := oauth2Config.AuthCodeURL(
+			state,
+			oidc.Nonce(nonce),
+			oauth2.S256ChallengeOption(codeVerifier),
+		)
 		c.Redirect(consts.StatusFound, []byte(authURL))
 	}
 }
@@ -71,11 +92,19 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		}
 
 		state := string(c.Cookie("oidc_state"))
+		nonce := string(c.Cookie("oidc_nonce"))
+		codeVerifier := string(c.Cookie("oidc_verifier"))
 		setAuthCookie(c, "oidc_state", "", -1, cfg)
+		setAuthCookie(c, "oidc_nonce", "", -1, cfg)
+		setAuthCookie(c, "oidc_verifier", "", -1, cfg)
 
 		queryState := c.Query("state")
-		if state == "" || state != queryState {
+		if state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(queryState)) != 1 {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "state参数无效"})
+			return
+		}
+		if nonce == "" || codeVerifier == "" {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "登录会话已过期，请重试"})
 			return
 		}
 
@@ -90,7 +119,7 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "连接OIDC Provider失败"})
 			return
 		}
-		token, err := oauth2Config.Exchange(ctx, code)
+		token, err := oauth2Config.Exchange(ctx, code, oauth2.VerifierOption(codeVerifier))
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "换取token失败"})
 			return
@@ -117,6 +146,10 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "验证id_token失败"})
 			return
 		}
+		if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 {
+			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "ID Token nonce 校验失败"})
+			return
+		}
 
 		var claims struct {
 			Sub           string `json:"sub"`
@@ -130,10 +163,12 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		}
 
 		sub := strings.TrimSpace(claims.Sub)
-		if sub == "" {
-			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "ID Token 缺少 sub 声明"})
+		issuer := strings.TrimRight(strings.TrimSpace(idToken.Issuer), "/")
+		if sub == "" || issuer == "" {
+			c.JSON(consts.StatusUnauthorized, map[string]string{"error": "ID Token 缺少 iss 或 sub 声明"})
 			return
 		}
+		ssoKey := oidcIdentityKey(issuer, sub)
 		username := claims.PreferredUser
 		if username == "" {
 			username = claims.Email
@@ -146,7 +181,7 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 		}
 
 		var user models.User
-		err = gormDB.Where("sso_provider = ? AND sso_id = ?", "oidc", sub).First(&user).Error
+		err = gormDB.Where("sso_provider = ? AND sso_id = ?", "oidc", ssoKey).First(&user).Error
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			user = models.User{
@@ -155,14 +190,15 @@ func OIDCCallback(gormDB *gorm.DB, cfg *db.Config) app.HandlerFunc {
 				Password:    "",
 				Role:        "user",
 				SSOProvider: "oidc",
-				SSOId:       sub,
+				SSOId:       ssoKey,
 			}
 			txErr := gormDB.Transaction(func(tx *gorm.DB) error {
 				if err := tx.Create(&user).Error; err != nil {
+					slog.Error("failed to create OIDC user", "error", err)
 					if isDuplicateKeyError(err) {
-						return &httpError{status: consts.StatusConflict, msg: "创建用户失败，用户名 '" + username + "' 可能已被占用: " + err.Error()}
+						return &httpError{status: consts.StatusConflict, msg: "创建用户失败，用户名 '" + username + "' 已被占用"}
 					}
-					return &httpError{status: consts.StatusConflict, msg: "创建用户失败: " + err.Error()}
+					return &httpError{status: consts.StatusInternalServerError, msg: "创建用户失败"}
 				}
 				if err := ensureDefaultPortfolioTx(tx, user.ID); err != nil {
 					slog.Error("failed to create default portfolio for OIDC user", "error", err, "userId", user.ID)
@@ -215,11 +251,12 @@ func GetOIDCConfig(cfg *db.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		oidcCfg := cfg.GetOIDC()
 		c.JSON(consts.StatusOK, map[string]any{
-			"enabled":      oidcCfg.Enabled,
-			"issuer":       oidcCfg.Issuer,
-			"clientID":     oidcCfg.ClientID,
-			"clientSecret": oidcCfg.ClientSecret,
-			"redirectURL":  oidcCfg.RedirectURL,
+			"enabled":         oidcCfg.Enabled,
+			"issuer":          oidcCfg.Issuer,
+			"clientID":        oidcCfg.ClientID,
+			"clientSecret":    "",
+			"hasClientSecret": oidcCfg.ClientSecret != "",
+			"redirectURL":     oidcCfg.RedirectURL,
 		})
 	}
 }
@@ -248,7 +285,7 @@ func UpdateOIDCConfig(cfg *db.Config) app.HandlerFunc {
 			if body.ClientID != nil {
 				oidcCfg.ClientID = *body.ClientID
 			}
-			if body.ClientSecret != nil {
+			if body.ClientSecret != nil && strings.TrimSpace(*body.ClientSecret) != "" {
 				oidcCfg.ClientSecret = *body.ClientSecret
 			}
 			if body.RedirectURL != nil {
@@ -262,11 +299,12 @@ func UpdateOIDCConfig(cfg *db.Config) app.HandlerFunc {
 		}
 
 		c.JSON(consts.StatusOK, map[string]any{
-			"enabled":      updated.Enabled,
-			"issuer":       updated.Issuer,
-			"clientID":     updated.ClientID,
-			"clientSecret": updated.ClientSecret,
-			"redirectURL":  updated.RedirectURL,
+			"enabled":         updated.Enabled,
+			"issuer":          updated.Issuer,
+			"clientID":        updated.ClientID,
+			"clientSecret":    "",
+			"hasClientSecret": updated.ClientSecret != "",
+			"redirectURL":     updated.RedirectURL,
 		})
 	}
 }

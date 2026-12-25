@@ -259,6 +259,9 @@ func BuildSummaryData(
 		holdingsByAsset = make(map[string][]models.Holding, len(AssetOrder))
 		for i := range convertedHoldings {
 			h := &convertedHoldings[i]
+			if !h.Shares.IsPositive() && !h.Value.IsPositive() {
+				continue
+			}
 			holdingsByAsset[h.AssetId] = append(holdingsByAsset[h.AssetId], *h)
 		}
 	}

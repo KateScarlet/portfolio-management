@@ -170,7 +170,9 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			}
 			changedLots := models.RecalcSellLotCosts(holding.Symbol, lots, uuid.Nil())
 			sellLot.Cost = lots[len(lots)-1].Cost
-			models.RecalcFromLots(&holding, lots)
+			if err := recalcHoldingWithCashDividends(tx, &holding, lots); err != nil {
+				return err
+			}
 			if holding.Shares.IsNegative() || (holding.Symbol == "" && holding.Value.IsNegative()) {
 				return &httpError{status: consts.StatusBadRequest, msg: "卖出后持仓数量或市值为负数"}
 			}

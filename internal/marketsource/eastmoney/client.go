@@ -163,6 +163,9 @@ func resolveUSSecid(ticker string) (string, error) {
 		SetQueryParam("count", "20").
 		SetResult(&resp).
 		Get("https://searchapi.eastmoney.com/api/suggest/get")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		return "", fmt.Errorf("eastmoney search request failed: %w", err)
 	}
@@ -224,6 +227,9 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 		SetQueryParam("fields", "f43,f57,f58,f59").
 		SetResult(&resp).
 		Get("http://push2.eastmoney.com/api/qt/stock/get")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("eastmoney forex request failed: %w", err)
 	}
@@ -274,6 +280,9 @@ func fetchCommodityQuote(symbol string) (*marketsource.Quote, error) {
 		SetQueryParam("fields", "f43,f57,f58,f59").
 		SetResult(&resp).
 		Get("http://push2.eastmoney.com/api/qt/stock/get")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("eastmoney request failed: %w", err)
 	}
@@ -323,6 +332,9 @@ func fetchAShareQuote(symbol string) (*marketsource.Quote, error) {
 		SetQueryParam("fields", "f43,f57,f58,f59,f60").
 		SetResult(&resp).
 		Get("http://push2.eastmoney.com/api/qt/stock/get")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("eastmoney A-share request failed: %w", err)
 	}
@@ -367,6 +379,9 @@ func fetchUSStockQuote(symbol string) (*marketsource.Quote, error) {
 		SetQueryParam("fields", "f43,f57,f58,f59,f60").
 		SetResult(&resp).
 		Get("http://push2.eastmoney.com/api/qt/stock/get")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("eastmoney US stock request failed: %w", err)
 	}
@@ -407,6 +422,9 @@ func fetchHKStockQuote(symbol string) (*marketsource.Quote, error) {
 		SetQueryParam("fields", "f43,f57,f58,f59,f60").
 		SetResult(&resp).
 		Get("http://push2.eastmoney.com/api/qt/stock/get")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("eastmoney HK stock request failed: %w", err)
 	}
@@ -464,6 +482,9 @@ func fetchFundQuote(code string) (*marketsource.Quote, error) {
 		SetQueryParam("pageIndex", "1").
 		SetQueryParam("pageSize", "1").
 		Get("https://api.fund.eastmoney.com/f10/lsjz")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("eastmoney lsjz request failed: %w", err)
 	}
@@ -516,8 +537,15 @@ func fetchFundName(queryCode string) string {
 		SetQueryParam("FCODES", queryCode).
 		SetQueryParam("FIELDS", "FCODE,SHORTNAME").
 		Get("https://fundcomapi.eastmoney.com/mm/newCore/FundValuationLast")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		slog.Debug("eastmoney: failed to fetch fund name", "code", queryCode, "error", err)
+		return queryCode
+	}
+	if r.IsStatusFailure() {
+		slog.Debug("eastmoney: fund name returned error status", "code", queryCode, "status", r.StatusCode())
 		return queryCode
 	}
 	var resp fundValuationResponse
@@ -617,6 +645,9 @@ func (c *Client) FetchHistory(symbol, market string, start, end time.Time) ([]ma
 		SetQueryParam("end", end.UTC().Format("20060102")).
 		SetResult(&resp).
 		Get("https://push2his.eastmoney.com/api/qt/stock/kline/get")
+	if r != nil {
+		defer marketsource.CloseBody(r.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("eastmoney kline request failed: %w", err)
 	}

@@ -857,3 +857,131 @@ func TestAPIAccount_OptionValuesAndScopesCursorNormalization(t *testing.T) {
 		t.Fatalf("expected cursor reset when changing scopes 'all' -> 'us_stocks', got %q", saved.Cursor)
 	}
 }
+
+type stubOptionOAuthProvider struct {
+	stubOAuthProvider
+}
+
+func (s stubOptionOAuthProvider) Meta() accountsync.ProviderMeta {
+	return accountsync.ProviderMeta{
+		ID:          s.id,
+		DisplayName: "Stub Option OAuth",
+		CredentialFields: []accountsync.CredentialFieldSpec{
+			{Key: "refreshToken", Label: "Refresh Token", Required: true, Secret: true},
+			{
+				Key:          "scopes",
+				Label:        "Scopes",
+				DefaultValue: "all",
+				Options: []accountsync.CredentialFieldOption{
+					{Value: "all", Label: "All"},
+					{Value: "us_stocks", Label: "US Stocks"},
+				},
+			},
+		},
+	}
+}
+
+func TestOAuthProviderMismatchRejectedAndSyncSummaryIncludesOptionValues(t *testing.T) {
+	db := setupTestDB(t)
+	cipher, err := accountsync.NewCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := accountsync.NewRegistry(
+		stubOptionOAuthProvider{id: "oauth-a"},
+		stubOAuthProvider{id: "oauth-b"},
+	)
+	sched := scheduler.NewAccountSyncScheduler(db, reg, cipher, nil)
+	defer sched.Stop()
+
+	portfolio := models.Portfolio{ID: uuid.New(), UserID: testUserID, Name: "主组合", IsDefault: true}
+	apiAcc := models.Account{ID: uuid.New(), UserID: testUserID, Name: "OAuth Account", ManagementType: models.AccountManagementAPI}
+	if err := db.Create(&portfolio).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&apiAcc).Error; err != nil {
+		t.Fatal(err)
+	}
+	enc, err := cipher.EncryptCredentials(accountsync.Credentials{
+		"refreshToken": "tok-initial",
+		"scopes":       "us_stocks",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := models.AccountSyncConfig{
+		AccountID:            apiAcc.ID,
+		UserID:               testUserID,
+		Provider:             "oauth-a",
+		TargetPortfolioID:    portfolio.ID,
+		EncryptedCredentials: enc,
+		SyncMode:             models.AccountSyncModeSnapshot,
+		Enabled:              true,
+		Status:               models.AccountSyncStatusIdle,
+	}
+	if err := db.Create(&cfg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Mismatched provider on BuildProviderOAuthURL and ExchangeProviderOAuthCode must return 400.
+	buildMismatch := newResourceCtx("POST", "/api/account-sync/oauth/url", map[string]any{
+		"provider":  "oauth-b",
+		"accountId": apiAcc.ID.String(),
+	})
+	BuildProviderOAuthURL(db, sched)(context.Background(), buildMismatch)
+	if buildMismatch.Response.StatusCode() != http.StatusBadRequest {
+		t.Fatalf("expected 400 on BuildProviderOAuthURL provider mismatch, got %d: %s", buildMismatch.Response.StatusCode(), buildMismatch.Response.Body())
+	}
+
+	exMismatch := newResourceCtx("POST", "/api/account-sync/oauth/exchange", map[string]any{
+		"provider":    "oauth-b",
+		"accountId":   apiAcc.ID.String(),
+		"callbackUrl": "code-bad",
+	})
+	ExchangeProviderOAuthCode(db, sched)(context.Background(), exMismatch)
+	if exMismatch.Response.StatusCode() != http.StatusBadRequest {
+		t.Fatalf("expected 400 on ExchangeProviderOAuthCode provider mismatch, got %d: %s", exMismatch.Response.StatusCode(), exMismatch.Response.Body())
+	}
+
+	// 2. ExchangeProviderOAuthCode, TestAccountSync, and TriggerAccountSync must return enriched optionValues.
+	checkOptionValues := func(name string, body []byte) {
+		t.Helper()
+		var resp struct {
+			Success    bool                      `json:"success"`
+			SyncConfig models.AccountSyncSummary `json:"syncConfig"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatalf("%s: unmarshal failed: %v", name, err)
+		}
+		if resp.SyncConfig.OptionValues["scopes"] != "us_stocks" {
+			t.Fatalf("%s: expected syncConfig.optionValues.scopes='us_stocks', got %+v", name, resp.SyncConfig.OptionValues)
+		}
+	}
+
+	exOK := newResourceCtx("POST", "/api/account-sync/oauth/exchange", map[string]any{
+		"provider":    "oauth-a",
+		"accountId":   apiAcc.ID.String(),
+		"callbackUrl": "code-ok",
+	})
+	ExchangeProviderOAuthCode(db, sched)(context.Background(), exOK)
+	if exOK.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("ExchangeProviderOAuthCode: expected 200, got %d: %s", exOK.Response.StatusCode(), exOK.Response.Body())
+	}
+	checkOptionValues("ExchangeProviderOAuthCode", exOK.Response.Body())
+
+	testCtx := newResourceCtx("POST", "/api/accounts/"+apiAcc.ID.String()+"/sync/test", nil)
+	testCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	TestAccountSync(db, sched)(context.Background(), testCtx)
+	if testCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("TestAccountSync: expected 200, got %d: %s", testCtx.Response.StatusCode(), testCtx.Response.Body())
+	}
+	checkOptionValues("TestAccountSync", testCtx.Response.Body())
+
+	triggerCtx := newResourceCtx("POST", "/api/accounts/"+apiAcc.ID.String()+"/sync", nil)
+	triggerCtx.Params = param.Params{{Key: "id", Value: apiAcc.ID.String()}}
+	TriggerAccountSync(db, sched)(context.Background(), triggerCtx)
+	if triggerCtx.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("TriggerAccountSync: expected 200, got %d: %s", triggerCtx.Response.StatusCode(), triggerCtx.Response.Body())
+	}
+	checkOptionValues("TriggerAccountSync", triggerCtx.Response.Body())
+}

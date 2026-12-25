@@ -42,6 +42,9 @@ func (c *Client) FetchQuote(symbol, market string) (*marketsource.Quote, error) 
 
 	resp, err := httpClient.R().
 		Get(fmt.Sprintf("https://hq.sinajs.cn/list=%s", url.QueryEscape(querySymbol)))
+	if resp != nil {
+		defer marketsource.CloseBody(resp.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("sina request failed: %w", err)
 	}
@@ -68,6 +71,9 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 
 	resp, err := httpClient.R().
 		Get(fmt.Sprintf("https://hq.sinajs.cn/list=%s", url.QueryEscape(querySymbol)))
+	if resp != nil {
+		defer marketsource.CloseBody(resp.Body)
+	}
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("sina forex request failed: %w", err)
 	}

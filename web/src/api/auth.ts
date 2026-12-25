@@ -67,6 +67,7 @@ export interface OIDCConfig {
   issuer: string
   clientID: string
   clientSecret: string
+  hasClientSecret?: boolean
   redirectURL: string
 }
 

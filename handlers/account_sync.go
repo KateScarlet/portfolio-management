@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -112,8 +113,11 @@ func resolveOAuthProviderAndCreds(
 			return nil, nil, nil, &httpError{status: consts.StatusInternalServerError, msg: "读取账户同步配置失败"}
 		}
 		savedCfg = &cfg
+		savedProviderID := strings.ToLower(strings.TrimSpace(cfg.Provider))
 		if resolvedProviderID == "" {
-			resolvedProviderID = cfg.Provider
+			resolvedProviderID = savedProviderID
+		} else if resolvedProviderID != savedProviderID {
+			return nil, nil, nil, &httpError{status: consts.StatusBadRequest, msg: "请求的同步平台与账户已配置的同步平台不一致"}
 		}
 		decrypted, err := sched.Cipher().DecryptCredentials(cfg.EncryptedCredentials)
 		if err != nil {
@@ -253,6 +257,7 @@ func ExchangeProviderOAuthCode(db *gorm.DB, sched *scheduler.AccountSyncSchedule
 				writeInternalError(c, err)
 				return
 			}
+			savedCfg.EncryptedCredentials = encrypted
 			savedCfg.CredentialsHint = hint
 			savedCfg.LastError = ""
 			if savedCfg.Status == models.AccountSyncStatusError {
@@ -261,7 +266,7 @@ func ExchangeProviderOAuthCode(db *gorm.DB, sched *scheduler.AccountSyncSchedule
 			c.JSON(consts.StatusOK, map[string]any{
 				"success":    true,
 				"message":    "OAuth 授权已更新并保存",
-				"syncConfig": savedCfg.ToSummary(),
+				"syncConfig": enrichSyncSummary(*savedCfg, sched),
 			})
 			return
 		}
@@ -340,6 +345,7 @@ func TestAccountSync(db *gorm.DB, sched *scheduler.AccountSyncScheduler) app.Han
 				writeInternalError(c, updErr)
 				return
 			}
+			cfg.EncryptedCredentials = encrypted
 			cfg.CredentialsHint = hint
 		}
 		if valErr != nil {
@@ -349,7 +355,7 @@ func TestAccountSync(db *gorm.DB, sched *scheduler.AccountSyncScheduler) app.Han
 		c.JSON(consts.StatusOK, map[string]any{
 			"success":    true,
 			"message":    "连接测试成功",
-			"syncConfig": cfg.ToSummary(),
+			"syncConfig": enrichSyncSummary(cfg, sched),
 		})
 	}
 }
@@ -402,7 +408,7 @@ func TriggerAccountSync(db *gorm.DB, sched *scheduler.AccountSyncScheduler) app.
 		c.JSON(consts.StatusOK, map[string]any{
 			"success":    true,
 			"result":     res,
-			"syncConfig": cfg.ToSummary(),
+			"syncConfig": enrichSyncSummary(cfg, sched),
 		})
 	}
 }
@@ -443,6 +449,60 @@ func ConvertAccountToManual(db *gorm.DB, sched *scheduler.AccountSyncScheduler) 
 				Update("hidden", false).Error; err != nil {
 				return err
 			}
+
+			var accountHoldings []models.Holding
+			if err := tx.Where("account_id = ? AND user_id = ?", account.ID, user.UserID).Find(&accountHoldings).Error; err != nil {
+				return err
+			}
+			type principalKey struct {
+				portfolioID uuid.UUID
+				currency    string
+			}
+			costByKey := make(map[principalKey]decimal.Decimal)
+			var keyOrder []principalKey
+			for _, h := range accountHoldings {
+				if h.Cost.IsZero() {
+					continue
+				}
+				cur := strings.TrimSpace(h.Currency)
+				if cur == "" {
+					cur = "CNY"
+				}
+				k := principalKey{portfolioID: h.PortfolioID, currency: cur}
+				if _, exists := costByKey[k]; !exists {
+					keyOrder = append(keyOrder, k)
+				}
+				costByKey[k] = costByKey[k].Add(h.Cost)
+			}
+			for _, k := range keyOrder {
+				netCost := costByKey[k]
+				if netCost.IsPositive() {
+					if err := tx.Create(&models.FundTransaction{
+						ID:          uuid.New(),
+						UserID:      user.UserID,
+						PortfolioID: k.portfolioID,
+						Type:        "transfer_in",
+						Amount:      netCost,
+						Currency:    k.currency,
+						Note:        "API账户转为手工管理转入本金",
+					}).Error; err != nil {
+						return err
+					}
+				} else if netCost.IsNegative() {
+					if err := tx.Create(&models.FundTransaction{
+						ID:          uuid.New(),
+						UserID:      user.UserID,
+						PortfolioID: k.portfolioID,
+						Type:        "transfer_out",
+						Amount:      netCost.Abs(),
+						Currency:    k.currency,
+						Note:        "API账户转为手工管理转出负成本",
+					}).Error; err != nil {
+						return err
+					}
+				}
+			}
+
 			if err := tx.Model(&account).Update("management_type", models.AccountManagementManual).Error; err != nil {
 				return err
 			}

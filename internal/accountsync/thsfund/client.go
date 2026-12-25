@@ -572,31 +572,42 @@ func (c *Client) postGatewayJSON(ctx context.Context, path string, payload map[s
 		}
 	}
 
-	// Unwrap nested gateway envelope when top-level data itself carries code/message.
-	env := raw
-	if inner, ok := raw["data"].(map[string]any); ok {
-		if _, hasCode := inner["code"]; hasCode {
-			env = inner
-		} else if _, hasMsg := inner["message"]; hasMsg {
-			env = inner
+	outerCode := intField(raw, "code")
+	outerMsg := stringField(raw, "message")
+	if outerMsg == "" {
+		outerMsg = stringField(raw, "msg")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || (raw != nil && hasKey(raw, "code") && outerCode != 0) {
+		if outerMsg != "" {
+			return nil, fmt.Errorf("%s (code=%d, http=%d)", outerMsg, outerCode, resp.StatusCode)
 		}
+		return nil, fmt.Errorf("网关请求失败 (code=%d, http=%d)", outerCode, resp.StatusCode)
 	}
 
-	code := intField(env, "code")
-	msg := stringField(env, "message")
-	if msg == "" {
-		msg = stringField(env, "msg")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || (env != nil && hasKey(env, "code") && code != 0) {
-		if msg != "" {
-			return nil, fmt.Errorf("%s (code=%d, http=%d)", msg, code, resp.StatusCode)
-		}
-		return nil, fmt.Errorf("网关请求失败 (code=%d, http=%d)", code, resp.StatusCode)
-	}
-
-	data, ok := env["data"].(map[string]any)
+	data, ok := raw["data"].(map[string]any)
 	if !ok {
 		return nil, errors.New("网关响应缺少 data 对象")
+	}
+
+	// Only unwrap a nested gateway envelope when data itself carries a gateway "code" field.
+	if hasKey(data, "code") {
+		innerCode := intField(data, "code")
+		innerMsg := stringField(data, "message")
+		if innerMsg == "" {
+			innerMsg = stringField(data, "msg")
+		}
+		if innerCode != 0 {
+			if innerMsg != "" {
+				return nil, fmt.Errorf("%s (code=%d, http=%d)", innerMsg, innerCode, resp.StatusCode)
+			}
+			return nil, fmt.Errorf("网关请求失败 (code=%d, http=%d)", innerCode, resp.StatusCode)
+		}
+		if innerData, ok := data["data"].(map[string]any); ok {
+			return innerData, nil
+		}
+		if hasKey(data, "data") {
+			return nil, errors.New("网关响应缺少 data 对象")
+		}
 	}
 	return data, nil
 }
@@ -1017,23 +1028,32 @@ func buildFundPosition(code string, rec map[string]any) (accountsync.SyncedPosit
 		name = code
 	}
 
-	var shares, price, costPrice decimal.Decimal
-	if holdVol.IsPositive() {
-		shares = holdVol
-		if totalAmount.IsPositive() {
-			price = totalAmount.Div(holdVol)
-			costTotal := totalAmount.Sub(holdIncome)
-			if costTotal.IsPositive() {
-				costPrice = costTotal.Div(holdVol)
-			} else {
-				costPrice = price
-			}
-		}
-	} else {
+	if !holdVol.IsPositive() {
 		// Pending subscription with confirmed amount not yet converted to shares.
-		shares = totalAmount
-		price = decimal.NewFromInt(1)
-		costPrice = decimal.NewFromInt(1)
+		// Keep Symbol and Market empty so PriceScheduler does not multiply the CNY
+		// amount by the fund's market NAV before shares are confirmed.
+		return accountsync.SyncedPosition{
+			AssetId:   classifyFundAssetID(name),
+			Symbol:    "",
+			Name:      name + "（在途申购）",
+			Market:    "",
+			Currency:  "CNY",
+			Shares:    totalAmount,
+			Price:     decimal.NewFromInt(1),
+			CostPrice: decimal.NewFromInt(1),
+		}, true
+	}
+
+	shares := holdVol
+	var price, costPrice decimal.Decimal
+	if totalAmount.IsPositive() {
+		price = totalAmount.Div(holdVol)
+		costTotal := totalAmount.Sub(holdIncome)
+		if costTotal.IsPositive() {
+			costPrice = costTotal.Div(holdVol)
+		} else {
+			costPrice = price
+		}
 	}
 
 	return accountsync.SyncedPosition{
@@ -1050,12 +1070,11 @@ func buildFundPosition(code string, rec map[string]any) (accountsync.SyncedPosit
 
 func classifyFundAssetID(fundName string) string {
 	name := strings.TrimSpace(fundName)
-	for _, kw := range []string{"货币", "现金", "宝", "理财"} {
-		if strings.Contains(name, kw) && !strings.Contains(name, "债") {
-			return models.AssetCash
-		}
+	upper := strings.ToUpper(name)
+	if strings.Contains(name, "货币") && !strings.Contains(name, "债") {
+		return models.AssetCash
 	}
-	for _, kw := range []string{"黄金", "白银", "原油", "商品", "豆粕", "有色金属ETF联接"} {
+	for _, kw := range []string{"黄金", "白银", "原油", "商品", "豆粕", "有色金属"} {
 		if strings.Contains(name, kw) {
 			return models.AssetCommodities
 		}
@@ -1065,8 +1084,21 @@ func classifyFundAssetID(fundName string) string {
 			return models.AssetBonds
 		}
 	}
-	if strings.Contains(strings.ToUpper(name), "REIT") || strings.Contains(name, "不动产") {
+	if strings.Contains(upper, "REIT") || strings.Contains(name, "不动产") {
 		return models.AssetRealEstate
+	}
+	isNonCashFund := strings.Contains(name, "现金流") ||
+		strings.Contains(name, "股票") ||
+		strings.Contains(name, "混合") ||
+		strings.Contains(name, "指数") ||
+		strings.Contains(upper, "ETF") ||
+		strings.Contains(name, "联接")
+	if !isNonCashFund {
+		for _, kw := range []string{"余额宝", "活期宝", "天天宝", "薪金宝", "增利宝", "添利宝", "现金宝", "现金管理", "现金增利", "现金添益", "现金管家", "现金收益", "现金快线", "理财"} {
+			if strings.Contains(name, kw) {
+				return models.AssetCash
+			}
+		}
 	}
 	return models.AssetStocks
 }

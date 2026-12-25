@@ -3,11 +3,19 @@ package telegram
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
+
+const defaultHTTPTimeout = 15 * time.Second
+
+func newHTTPClient() *http.Client {
+	return &http.Client{Timeout: defaultHTTPTimeout}
+}
 
 type Client struct {
 	bot    *tgbotapi.BotAPI
@@ -23,7 +31,7 @@ func parseChatID(chatID string) (int64, error) {
 }
 
 func NewClient(token, chatID string) (*Client, error) {
-	bot, err := tgbotapi.NewBotAPI(token)
+	bot, err := tgbotapi.NewBotAPIWithClient(token, tgbotapi.APIEndpoint, newHTTPClient())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create bot: %w", err)
 	}
@@ -79,7 +87,7 @@ func (c *Client) SendPhotoAndMessage(photoBytes []byte, caption, text string) er
 }
 
 func TestConnection(token, chatID string) (string, error) {
-	bot, err := tgbotapi.NewBotAPI(token)
+	bot, err := tgbotapi.NewBotAPIWithClient(token, tgbotapi.APIEndpoint, newHTTPClient())
 	if err != nil {
 		return "", fmt.Errorf("invalid bot token: %w", err)
 	}

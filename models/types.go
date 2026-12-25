@@ -263,7 +263,7 @@ type WebAuthnCredential struct {
 	ID           uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	UserID       uuid.UUID `gorm:"type:uuid;index;not null" json:"userId"`
 	Name         string    `gorm:"size:100;default:''" json:"name"`
-	CredentialID []byte    `gorm:"type:bytes;not null" json:"-"`
+	CredentialID []byte    `gorm:"type:bytes;uniqueIndex;not null" json:"-"`
 	PublicKey    []byte    `gorm:"type:bytes;not null" json:"-"`
 	Flags        uint8     `gorm:"default:0" json:"-"`
 	SignCount    uint64    `gorm:"default:0" json:"-"`
@@ -411,6 +411,9 @@ func ValidateLotsTimeline(symbol string, lots []HoldingLot) error {
 		} else {
 			runningShares = runningShares.Add(lot.Shares)
 			runningValue = runningValue.Add(lot.ValueAdded)
+			if symbol == "" && runningValue.IsNegative() {
+				return errors.New("交易时间线上存在持仓市值为负数的情况")
+			}
 		}
 	}
 	return nil

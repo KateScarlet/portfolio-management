@@ -1,10 +1,23 @@
 package marketsource
 
 import (
+	"io"
 	"time"
 
 	"github.com/shopspring/decimal"
 )
+
+// CloseBody drains a bounded portion of an HTTP response body and closes it so
+// resty v3 releases its per-request timeout context and returns the underlying
+// connection to the transport pool (especially on 4xx/5xx JSON without
+// SetResultError or 204 responses).
+func CloseBody(body io.ReadCloser) {
+	if body == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, 64<<10))
+	_ = body.Close()
+}
 
 type MarketSource interface {
 	Name() string

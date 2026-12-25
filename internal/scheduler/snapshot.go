@@ -28,14 +28,15 @@ type SnapshotStatus struct {
 }
 
 type snapshotState struct {
-	mu              sync.Mutex
-	config          snapshot.Config
-	nextRunAt       time.Time
-	lastRunAt       time.Time
-	lastError       string
-	running         bool
-	timer           *time.Timer
-	scheduleVersion uint64
+	mu                sync.Mutex
+	config            snapshot.Config
+	nextRunAt         time.Time
+	lastRunAt         time.Time
+	lastError         string
+	running           bool
+	pendingReschedule bool
+	timer             *time.Timer
+	scheduleVersion   uint64
 }
 
 func (s *PriceScheduler) now() time.Time {
@@ -84,6 +85,7 @@ func (s *PriceScheduler) scheduleSnapshotPortfolio(userID, portfolioID uuid.UUID
 		state.timer.Stop()
 	}
 	state.scheduleVersion++
+	state.pendingReschedule = false
 	version := state.scheduleVersion
 	state.config = cfg
 	state.nextRunAt = nextRun
@@ -140,6 +142,7 @@ func (s *PriceScheduler) stopSnapshotSchedule(userID, portfolioID uuid.UUID) {
 			state.timer = nil
 		}
 		state.scheduleVersion++
+		state.pendingReschedule = false
 		state.nextRunAt = time.Time{}
 		state.mu.Unlock()
 		delete(s.snapshotStates, key)
@@ -194,11 +197,17 @@ func (s *PriceScheduler) executeAndRescheduleSnapshot(
 	}
 
 	state.mu.Lock()
-	if state.scheduleVersion != version || state.running {
+	if state.scheduleVersion != version {
+		state.mu.Unlock()
+		return
+	}
+	if state.running {
+		state.pendingReschedule = true
 		state.mu.Unlock()
 		return
 	}
 	state.running = true
+	state.pendingReschedule = false
 	fallbackCfg := state.config
 	state.mu.Unlock()
 
@@ -210,12 +219,22 @@ func (s *PriceScheduler) executeAndRescheduleSnapshot(
 	}
 
 	if cfg.Frequency == snapshot.FrequencyOff {
+		s.mu.RLock()
+		stopped := s.stopped
 		state.mu.Lock()
 		state.running = false
 		if state.scheduleVersion == version {
 			state.nextRunAt = time.Time{}
+		} else if !stopped && state.pendingReschedule {
+			state.pendingReschedule = false
+			if state.config.Frequency != snapshot.FrequencyOff {
+				now := s.now()
+				state.nextRunAt = now
+				s.armSnapshotTimerLocked(userID, portfolioID, state, state.scheduleVersion, now, now)
+			}
 		}
 		state.mu.Unlock()
+		s.mu.RUnlock()
 		return
 	}
 
@@ -264,6 +283,15 @@ func (s *PriceScheduler) executeAndRescheduleSnapshot(
 		s.armSnapshotTimerLocked(userID, portfolioID, state, version, nextRun, s.now())
 	} else if state.scheduleVersion == version && !hasNext {
 		state.nextRunAt = time.Time{}
+	} else if !stopped && state.scheduleVersion != version && state.pendingReschedule {
+		state.pendingReschedule = false
+		if state.config.Frequency != snapshot.FrequencyOff {
+			now := s.now()
+			state.nextRunAt = now
+			nr := now
+			nextPtr = &nr
+			s.armSnapshotTimerLocked(userID, portfolioID, state, state.scheduleVersion, now, now)
+		}
 	}
 	state.mu.Unlock()
 	s.mu.RUnlock()

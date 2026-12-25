@@ -195,3 +195,36 @@ func TestBuildSummaryData_NonMutatingAndStrictFX(t *testing.T) {
 		t.Fatalf("caller holdings slice was mutated: value=%s cost=%s", holdings[0].Value, holdings[0].Cost)
 	}
 }
+
+func TestBuildSummaryData_ExcludesLiquidatedHoldings(t *testing.T) {
+	db := setupNotificationTestDB(t)
+	userID := uuid.New()
+	pid := uuid.New()
+	router := marketsource.NewRouter(db, nil)
+	t.Cleanup(router.Close)
+
+	holdings := []models.Holding{
+		{
+			ID: uuid.New(), UserID: userID, PortfolioID: pid,
+			AssetId: "stocks", Symbol: "AAPL.US", Name: "Apple", Currency: "CNY",
+			Shares: decimal.NewFromInt(10), Value: decimal.NewFromInt(1200), Cost: decimal.NewFromInt(1000),
+		},
+		{
+			// Liquidated at a loss: shares=0, value=0, residual net-investment cost=300.
+			ID: uuid.New(), UserID: userID, PortfolioID: pid,
+			AssetId: "stocks", Symbol: "LOSS.US", Name: "ClosedLoss", Currency: "CNY",
+			Shares: decimal.Zero, Value: decimal.Zero, Cost: decimal.NewFromInt(300),
+		},
+	}
+
+	data, err := BuildSummaryData(db, router, userID, pid, map[string]string{"displayCurrency": "CNY"}, holdings, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), true, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(data.Assets) == 0 || len(data.Assets[0].Holdings) != 1 {
+		t.Fatalf("expected only 1 active holding in summary, got %+v", data.Assets)
+	}
+	if data.Assets[0].Holdings[0].Name != "Apple" {
+		t.Fatalf("expected active holding Apple, got %+v", data.Assets[0].Holdings[0])
+	}
+}

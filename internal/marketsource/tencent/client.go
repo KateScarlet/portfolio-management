@@ -41,6 +41,9 @@ func (c *Client) FetchQuote(symbol, market string) (*marketsource.Quote, error) 
 
 	resp, err := httpClient.R().
 		Get(fmt.Sprintf("https://qt.gtimg.cn/q=%s", url.QueryEscape(querySymbol)))
+	if resp != nil {
+		defer marketsource.CloseBody(resp.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("tencent request failed: %w", err)
 	}

@@ -130,6 +130,7 @@ export default function SystemSecuritySection({
                 type="password"
                 value={oidcDraft.clientSecret}
                 onChange={(e) => onChangeOidc({ ...oidcDraft, clientSecret: e.target.value })}
+                placeholder={oidcDraft.hasClientSecret ? "已配置（留空保持不变）" : ""}
                 className={INPUT_CLASS}
               />
             </div>

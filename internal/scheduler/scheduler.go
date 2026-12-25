@@ -501,12 +501,14 @@ func (s *PriceScheduler) runSyncPortfolio(userID, portfolioID uuid.UUID, state *
 	}
 
 	if n := s.getNotifier(); n != nil {
-		var notifyHoldings []models.Holding
-		if err := s.db.Where("portfolio_id = ? AND hidden = ?", portfolioID, false).Find(&notifyHoldings).Error; err != nil {
-			slog.Error("failed to re-query holdings for notification", "portfolioId", portfolioID, "error", err)
-		} else {
+		go func() {
+			var notifyHoldings []models.Holding
+			if err := s.db.Where("portfolio_id = ? AND hidden = ?", portfolioID, false).Find(&notifyHoldings).Error; err != nil {
+				slog.Error("failed to re-query holdings for notification", "portfolioId", portfolioID, "error", err)
+				return
+			}
 			n.NotifyAfterSync(userID, portfolioID, notifyHoldings, syncedPrices)
-		}
+		}()
 	}
 }
 

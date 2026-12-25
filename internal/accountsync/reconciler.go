@@ -88,6 +88,41 @@ func computeSharesAtDate(lots []models.HoldingLot, payDate time.Time, fallbackSh
 	return decimal.Zero
 }
 
+// deriveOpeningCostFromBrokerBasis solves for the pre-lookback opening unit cost c0
+// such that the remaining acquisition CostBasis across [opening buy (balShares @ c0), trackedLots...]
+// equals targetTotalCost (pos.Shares * pos.CostPrice).
+// Because RecalcSellLotCosts is affine-linear in c0 when the opening buy precedes all tracked lots,
+// CostBasis(c0) = b + a*c0 where b = CostBasis(0) and a = CostBasis(1) - b.
+func deriveOpeningCostFromBrokerBasis(symbol string, trackedLots []models.HoldingLot, balDate time.Time, balShares, targetTotalCost decimal.Decimal) (decimal.Decimal, bool) {
+	if !balShares.IsPositive() || !targetTotalCost.IsPositive() {
+		return decimal.Zero, false
+	}
+	evalBasis := func(unitCost decimal.Decimal) decimal.Decimal {
+		sim := make([]models.HoldingLot, 0, len(trackedLots)+1)
+		sim = append(sim, models.HoldingLot{
+			ID:        uuid.New(),
+			Type:      "buy",
+			Date:      balDate,
+			Shares:    balShares,
+			CostPrice: unitCost,
+			Cost:      balShares.Mul(unitCost),
+		})
+		sim = append(sim, trackedLots...)
+		models.RecalcSellLotCosts(symbol, sim, uuid.Nil())
+		return models.CostBasis(sim)
+	}
+	b := evalBasis(decimal.Zero)
+	a := evalBasis(decimal.NewFromInt(1)).Sub(b)
+	if !a.IsPositive() {
+		return decimal.Zero, false
+	}
+	c0 := targetTotalCost.Sub(b).Div(a)
+	if !c0.IsPositive() {
+		return decimal.Zero, false
+	}
+	return c0, true
+}
+
 // Reconcile applies a normalized SyncPayload to holdings, lots, and dividend events
 // belonging to an API-managed account inside its own database transaction.
 func Reconcile(ctx context.Context, db *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload) (*ReconcileResult, error) {
@@ -447,14 +482,66 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 						balShares = diff.Abs()
 						balDate = latestDate.Add(time.Second)
 					}
-					balCostPrice, balSource := resolveOpeningCost()
 
-					if len(snapshotLots) == 1 && snapshotLots[0].Type == balType && isManagedSnapshotSource(snapshotLots[0].Source) {
+					hasExistingBal := len(snapshotLots) == 1 && snapshotLots[0].Type == balType && isManagedSnapshotSource(snapshotLots[0].Source)
+
+					var balCostPrice decimal.Decimal
+					var balSource string
+					var balValueAdded decimal.Decimal
+					if balType == "buy" {
+						balValueAdded = balShares.Mul(pos.Price)
+						switch {
+						case existingOverride:
+							balCostPrice, balSource = existingCostPrice, apiCostOverrideLotSource
+						case hasExistingBal && snapshotLots[0].Shares.Equal(balShares) && snapshotLots[0].CostPrice.IsPositive():
+							// Keep established opening lot cost locked so subsequent new trades
+							// (which shift broker blended pos.CostPrice) never retroactively rewrite opening cost.
+							balCostPrice, balSource = snapshotLots[0].CostPrice, apiSyncLotSource
+						case pos.CostPrice.IsPositive():
+							// Derive residual pre-lookback opening unit cost from broker's blended total basis
+							// instead of stamping the full-position blended average onto the opening lot.
+							if derived, ok := deriveOpeningCostFromBrokerBasis(h.Symbol, trackedLots, balDate, balShares, pos.Shares.Mul(pos.CostPrice)); ok {
+								balCostPrice, balSource = derived, apiSyncLotSource
+							} else if existingCostPrice.IsPositive() {
+								balCostPrice, balSource = existingCostPrice, apiSyncLotSource
+							} else {
+								balCostPrice, balSource = pos.CostPrice, apiSyncLotSource
+							}
+						case existingCostPrice.IsPositive():
+							balCostPrice, balSource = existingCostPrice, apiSyncLotSource
+						default:
+							balCostPrice, balSource = fallbackCostPrice, apiSyncLotSource
+						}
+					} else {
+						balCostPrice, balSource = resolveOpeningCost()
+						if hasExistingBal {
+							if snapshotLots[0].CostPrice.IsPositive() && !existingOverride {
+								balCostPrice = snapshotLots[0].CostPrice
+							}
+							// Preserve locked proceeds on existing balancing sell lots so Holding.Cost
+							// does not drift with live market price on subsequent syncs.
+							switch {
+							case snapshotLots[0].Shares.Equal(balShares):
+								balValueAdded = snapshotLots[0].ValueAdded
+							case balShares.GreaterThan(snapshotLots[0].Shares):
+								delta := balShares.Sub(snapshotLots[0].Shares)
+								balValueAdded = snapshotLots[0].ValueAdded.Add(delta.Mul(pos.Price))
+							case snapshotLots[0].Shares.IsPositive():
+								balValueAdded = snapshotLots[0].ValueAdded.Div(snapshotLots[0].Shares).Mul(balShares)
+							default:
+								balValueAdded = balShares.Mul(pos.Price)
+							}
+						} else {
+							balValueAdded = balShares.Mul(pos.Price)
+						}
+					}
+
+					if hasExistingBal {
 						snapshotLots[0].Date = balDate
 						snapshotLots[0].Shares = balShares
 						snapshotLots[0].CostPrice = balCostPrice
 						snapshotLots[0].Cost = balShares.Mul(balCostPrice)
-						snapshotLots[0].ValueAdded = balShares.Mul(pos.Price)
+						snapshotLots[0].ValueAdded = balValueAdded
 						snapshotLots[0].Source = balSource
 						if err := tx.Save(&snapshotLots[0]).Error; err != nil {
 							return err
@@ -474,7 +561,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 							Shares:     balShares,
 							CostPrice:  balCostPrice,
 							Cost:       balShares.Mul(balCostPrice),
-							ValueAdded: balShares.Mul(pos.Price),
+							ValueAdded: balValueAdded,
 							Fee:        decimal.Zero,
 							Source:     balSource,
 						}

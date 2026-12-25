@@ -515,7 +515,11 @@ func ImportHoldingsCSV(
 						return err
 					}
 				}
-				models.RecalcFromLots(existing, lots)
+				cashDivs, err := models.LoadCashDividendsByHoldingIDs(tx, []uuid.UUID{existing.ID})
+				if err != nil {
+					return err
+				}
+				models.RecalcFromLotsWithCashDividends(existing, lots, cashDivs[existing.ID])
 				if err := tx.Save(existing).Error; err != nil {
 					return err
 				}
@@ -551,7 +555,7 @@ func ImportHoldingsCSV(
 					if err := models.CreateLot(tx, &lot); err != nil {
 						return err
 					}
-					models.RecalcFromLots(&h, []models.HoldingLot{lot})
+					models.RecalcFromLotsWithCashDividends(&h, []models.HoldingLot{lot}, decimal.Zero)
 					if err := tx.Save(&h).Error; err != nil {
 						return err
 					}

@@ -393,3 +393,69 @@ func TestCompute_MixedManualCashFlowsAndAPIPrincipal(t *testing.T) {
 		t.Fatalf("expected 6M XIRR in (0.15, 0.35), got %f", *res6M.Metrics.XIRR)
 	}
 }
+
+func TestAggregatePortfolioPointsWithCashFlows_MisalignedSnapshotsPreserveTWRAndXIRR(t *testing.T) {
+	t0 := time.Date(2025, 1, 1, 16, 0, 0, 0, time.UTC)
+	t1Deposit := time.Date(2025, 7, 1, 10, 0, 0, 0, time.UTC)
+	t1SnapA := time.Date(2025, 7, 1, 16, 0, 0, 0, time.UTC)
+	t2Live := time.Date(2026, 1, 1, 16, 0, 0, 0, time.UTC)
+
+	// Portfolio A starts at 100k, grows 5% by mid-year (105k), and 5% more by year-end (110.25k).
+	// Portfolio B starts at 100k, receives a +200k deposit on 2025-07-01 10:00 (NO snapshot on 2025-07-01),
+	// and ends the year at 315k (~5% on initial 100k + 5% on 200k? 100k*1.10 + 200k*1.05 = 320k -> ~10% annualized).
+	// Aggregate live total at t2Live: 110.25k + 320k = 430.25k, principal = 400k.
+	aggPoints := AggregatePortfolioPointsWithCashFlows([]PortfolioSeries{
+		{
+			Points: []ValuationPoint{
+				{Timestamp: t0, Total: d("100000"), Principal: d("100000")},
+				{Timestamp: t1SnapA, Total: d("105000"), Principal: d("100000")},
+			},
+			CashFlows: []CashFlow{
+				{Timestamp: t0, Amount: d("100000")},
+			},
+		},
+		{
+			Points: []ValuationPoint{
+				{Timestamp: t0, Total: d("100000"), Principal: d("100000")},
+			},
+			CashFlows: []CashFlow{
+				{Timestamp: t0, Amount: d("100000")},
+				{Timestamp: t1Deposit, Amount: d("200000")},
+			},
+		},
+	})
+	if len(aggPoints) != 2 {
+		t.Fatalf("expected 2 historical aggregate points, got %d", len(aggPoints))
+	}
+	// On 2025-07-01, Portfolio B's +200k deposit must be reflected in carried-forward Total (300k) and Principal (300k),
+	// so aggregate is Total=405k, Principal=400k (no fake -200k extraCF).
+	if !aggPoints[1].Total.Equal(d("405000")) || !aggPoints[1].Principal.Equal(d("400000")) {
+		t.Fatalf("expected 2025-07-01 aggregate total=405000 principal=400000, got total=%s principal=%s", aggPoints[1].Total, aggPoints[1].Principal)
+	}
+
+	aggPoints = append(aggPoints, ValuationPoint{
+		Timestamp: t2Live,
+		Total:     d("430250"),
+		Principal: d("400000"),
+		IsLive:    true,
+	})
+
+	res, err := Compute(ComputeInput{
+		Points: aggPoints,
+		CashFlows: []CashFlow{
+			{Timestamp: t0, Amount: d("200000")},
+			{Timestamp: t1Deposit, Amount: d("200000")},
+		},
+		Range: "ALL",
+		Now:   t2Live,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Metrics.TWR == nil || *res.Metrics.TWR < 0.08 || *res.Metrics.TWR > 0.12 {
+		t.Fatalf("expected reasonable TWR around 9%%-10%%, got %v", res.Metrics.TWR)
+	}
+	if res.Metrics.XIRR == nil || *res.Metrics.XIRR < 0.08 || *res.Metrics.XIRR > 0.12 {
+		t.Fatalf("expected reasonable XIRR around 10%% (not distorted by fake extraCF), got %v", res.Metrics.XIRR)
+	}
+}

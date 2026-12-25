@@ -58,10 +58,7 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "交易记录成本不能为负数"})
 			return
 		}
-		if input.ValueAdded != nil && input.ValueAdded.IsNegative() {
-			c.JSON(consts.StatusBadRequest, map[string]string{"error": "交易记录市值变动不能为负数"})
-			return
-		}
+
 		if input.Fee != nil && input.Fee.IsNegative() {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "交易记录手续费不能为负数"})
 			return
@@ -114,6 +111,12 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 					return &httpError{status: consts.StatusNotFound, msg: "交易记录不存在"}
 				}
 				return err
+			}
+			if input.ValueAdded != nil && input.ValueAdded.IsNegative() && existingLot.Source != "valuation" {
+				return &httpError{status: consts.StatusBadRequest, msg: "交易记录市值变动不能为负数"}
+			}
+			if existingLot.Source == "dividend_reinvest" {
+				return &httpError{status: consts.StatusConflict, msg: "分红再投资批次只能通过编辑分红记录修改"}
 			}
 			var dividendLotCount int64
 			if err := tx.Model(&models.Dividend{}).Where("holding_lot_id = ?", lotID).Count(&dividendLotCount).Error; err != nil {
@@ -219,7 +222,9 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 					return err
 				}
 			}
-			models.RecalcFromLots(&holding, remainingLots)
+			if err := recalcHoldingWithCashDividends(tx, &holding, remainingLots); err != nil {
+				return err
+			}
 			if holding.Shares.IsNegative() {
 				return &httpError{status: consts.StatusBadRequest, msg: "修改交易记录会导致持仓份额为负数"}
 			}
@@ -277,6 +282,9 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 					return &httpError{status: consts.StatusNotFound, msg: "交易记录不存在"}
 				}
 				return err
+			}
+			if lot.Source == "dividend_reinvest" {
+				return &httpError{status: consts.StatusConflict, msg: "分红再投资批次只能通过删除分红记录撤销"}
 			}
 			var dividendLotCount int64
 			if err := tx.Model(&models.Dividend{}).Where("holding_lot_id = ?", lotID).Count(&dividendLotCount).Error; err != nil {
@@ -349,7 +357,9 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 					return err
 				}
 			}
-			models.RecalcFromLots(&holding, remainingLots)
+			if err := recalcHoldingWithCashDividends(tx, &holding, remainingLots); err != nil {
+				return err
+			}
 			if holding.Shares.IsNegative() {
 				return &httpError{status: consts.StatusBadRequest, msg: "删除交易记录会导致持仓份额为负数"}
 			}

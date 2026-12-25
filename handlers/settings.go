@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
+	"portfolio-management/internal/notifications/bark"
 	"portfolio-management/internal/scheduler"
 	"portfolio-management/internal/snapshot"
 	"portfolio-management/middleware"
@@ -70,6 +71,11 @@ func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 			}
 			if mins < 0 || mins > 10080 {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "syncInterval 必须在 0 到 10080 分钟之间（7天）"})
+				return
+			}
+		} else if key == "barkServerURL" {
+			if _, err := bark.ValidateServerURL(body.Value); err != nil {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 Bark 服务器地址"})
 				return
 			}
 		} else if snapshot.IsSnapshotSettingKey(key) {

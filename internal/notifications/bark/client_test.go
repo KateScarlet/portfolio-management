@@ -1,7 +1,9 @@
 package bark
 
 import (
+	"bytes"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,6 +37,9 @@ func TestNewClient_ValidationAndNormalization(t *testing.T) {
 }
 
 func TestClient_SendNotificationAndTestConnection(t *testing.T) {
+	allowUnsafeTargetsForTest = true
+	t.Cleanup(func() { allowUnsafeTargetsForTest = false })
+
 	t.Run("success payload", func(t *testing.T) {
 		var gotMethod, gotPath, gotContentType string
 		var gotPayload pushRequest
@@ -107,6 +112,78 @@ func TestClient_SendNotificationAndTestConnection(t *testing.T) {
 			t.Fatal("expected error for empty device key")
 		}
 	})
+
+	t.Run("blocks 302 redirect", func(t *testing.T) {
+		redirected := false
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			redirected = true
+			_, _ = w.Write([]byte(`{"code":200,"message":"success"}`))
+		}))
+		defer target.Close()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL+"/secret", http.StatusFound)
+		}))
+		defer srv.Close()
+
+		c, err := NewClient("dev-key", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SendNotification("t", "b", ""); err == nil || !errors.Is(err, errRedirectBlocked) {
+			t.Fatalf("expected redirect blocked error, got %v", err)
+		}
+		if redirected {
+			t.Fatal("redirect target must never be requested")
+		}
+	})
+
+	t.Run("rejects oversized response body", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(bytes.Repeat([]byte("a"), maxResponseBodyBytes+1024))
+		}))
+		defer srv.Close()
+
+		c, err := NewClient("dev-key", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SendNotification("t", "b", ""); err == nil || !strings.Contains(err.Error(), "exceeds limit") {
+			t.Fatalf("expected response size limit error, got %v", err)
+		}
+	})
+}
+
+func TestValidateServerURL_BlocksSSRFAndPathTricks(t *testing.T) {
+	cases := []struct {
+		scheme string
+		host   string
+		suffix string
+	}{
+		{"ftp", "bark.example.com", ""},
+		{"http", "127.0.0.1:8080", ""},
+		{"http", "localhost:8080", ""},
+		{"http", "sub.localhost", ""},
+		{"http", "169.254.169.254", ""},
+		{"http", "10.0.0.1", ""},
+		{"http", "172.16.0.1", ""},
+		{"http", "192.168.1.1", ""},
+		{"http", "100.64.0.1", ""},
+		{"http", "[::1]:8080", ""},
+		{"http", "[::ffff:127.0.0.1]:8080", ""},
+		{"https", "user:pass@bark.example.com", ""},
+		{"https", "bark.example.com", "/admin?x=1"},
+		{"https", "bark.example.com", "/admin?"},
+		{"https", "bark.example.com", "/admin#frag"},
+		{"https", "bark.example.com", "/admin#"},
+		{"https", "bark.example.com", "/../secret"},
+	}
+	for _, tc := range cases {
+		raw := tc.scheme + "://" + tc.host + tc.suffix
+		if _, err := NewClient("dev-key", raw); err == nil || !errors.Is(err, ErrInvalidServerURL) {
+			t.Errorf("expected ErrInvalidServerURL for %q, got %v", raw, err)
+		}
+	}
 }
 
 func TestFormatBodies(t *testing.T) {

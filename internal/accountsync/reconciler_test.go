@@ -1157,3 +1157,146 @@ func TestReconcile_DividendReinvestTradeSourceAndSelfHeal(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcile_BalancingSellDoesNotDriftWithMarketPrice(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	tBuy := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+
+	// 1. Tracked buy 10 @ 100, live position 7 @ 120 -> balancing sell 3 @ 120 (proceeds 360, net cost 640).
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: models.AssetStocks, Symbol: "NVDA", Name: "NVIDIA", Market: "US", Currency: "USD",
+				Shares: decimal.NewFromInt(7), Price: decimal.NewFromInt(120),
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "tr-nvda-1", AssetId: models.AssetStocks, Symbol: "NVDA", Name: "NVIDIA",
+				Market: "US", Currency: "USD", Type: "buy", Date: tBuy,
+				Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(100),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("first reconcile failed: %v", err)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "NVDA.US").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Cost.Equal(decimal.NewFromInt(640)) {
+		t.Fatalf("expected initial Cost=640, got %s", h.Cost)
+	}
+
+	// 2. Market price jumps to 200 with unchanged live shares (7): balancing sell ValueAdded & Holding.Cost MUST NOT drift.
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: models.AssetStocks, Symbol: "NVDA", Name: "NVIDIA", Market: "US", Currency: "USD",
+				Shares: decimal.NewFromInt(7), Price: decimal.NewFromInt(200),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("second reconcile failed: %v", err)
+	}
+	if err := db.First(&h, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Cost.Equal(decimal.NewFromInt(640)) {
+		t.Fatalf("balancing sell drifted Holding.Cost after price jump: expected 640, got %s", h.Cost)
+	}
+
+	// 3. Another 1 share leaves untracked at price 200 (live shares 6): only the incremental 1 share is priced at 200
+	// -> total balancing sell ValueAdded = 360 + 200 = 560, Holding.Cost = 1000 - 560 = 440.
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: models.AssetStocks, Symbol: "NVDA", Name: "NVIDIA", Market: "US", Currency: "USD",
+				Shares: decimal.NewFromInt(6), Price: decimal.NewFromInt(200),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("third reconcile failed: %v", err)
+	}
+	if err := db.First(&h, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Cost.Equal(decimal.NewFromInt(440)) {
+		t.Fatalf("expected incremental balancing sell Cost=440, got %s", h.Cost)
+	}
+}
+
+func TestReconcile_BalancingBuyDerivesOpeningCostAndLocksAgainstNewTrades(t *testing.T) {
+	db, cfg := setupReconcilerDB(t)
+	t1 := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 10, 15, 10, 0, 0, 0, time.UTC)
+
+	// True history: 10 pre-lookback shares @ 100 + 10 tracked shares @ 200 -> 20 shares, broker blended CostPrice = 150.
+	// Reconciler must derive opening lot CostPrice = 100 (NOT 150), yielding total Holding.Cost = 3000.
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: models.AssetStocks, Symbol: "GOOG", Name: "Alphabet", Market: "US", Currency: "USD",
+				Shares: decimal.NewFromInt(20), Price: decimal.NewFromInt(210), CostPrice: decimal.NewFromInt(150),
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "tr-goog-1", AssetId: models.AssetStocks, Symbol: "GOOG", Name: "Alphabet",
+				Market: "US", Currency: "USD", Type: "buy", Date: t1,
+				Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(200),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("first reconcile failed: %v", err)
+	}
+
+	var h models.Holding
+	if err := db.Where("account_id = ? AND symbol = ?", cfg.AccountID, "GOOG.US").First(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Cost.Equal(decimal.NewFromInt(3000)) {
+		t.Fatalf("expected total Cost=3000 (10*100 + 10*200), got %s", h.Cost)
+	}
+	lots, err := models.LoadLots(db, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var openingCost decimal.Decimal
+	for _, l := range lots {
+		if l.ExternalID == "" {
+			openingCost = l.CostPrice
+		}
+	}
+	if !openingCost.Equal(decimal.NewFromInt(100)) {
+		t.Fatalf("expected derived opening lot CostPrice=100, got %s", openingCost)
+	}
+
+	// Subsequent new tracked trade: buy 10 @ 300 -> 30 shares, broker blended CostPrice becomes 200 (or even a different FIFO avg 220).
+	// Opening lot shares (10) are unchanged, so opening CostPrice MUST remain locked at 100 (total Cost = 1000 + 2000 + 3000 = 6000).
+	if _, err := Reconcile(context.Background(), db, cfg, &SyncPayload{
+		Positions: []SyncedPosition{
+			{
+				AssetId: models.AssetStocks, Symbol: "GOOG", Name: "Alphabet", Market: "US", Currency: "USD",
+				Shares: decimal.NewFromInt(30), Price: decimal.NewFromInt(310), CostPrice: decimal.NewFromInt(220),
+			},
+		},
+		Trades: []SyncedTrade{
+			{
+				ExternalID: "tr-goog-2", AssetId: models.AssetStocks, Symbol: "GOOG", Name: "Alphabet",
+				Market: "US", Currency: "USD", Type: "buy", Date: t2,
+				Shares: decimal.NewFromInt(10), Price: decimal.NewFromInt(300),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("second reconcile failed: %v", err)
+	}
+
+	if err := db.First(&h, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !h.Cost.Equal(decimal.NewFromInt(6000)) {
+		t.Fatalf("opening lot cost was retroactively altered by new trade: expected Cost=6000, got %s", h.Cost)
+	}
+}

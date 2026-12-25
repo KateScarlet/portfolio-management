@@ -44,6 +44,9 @@ func (c *Client) FetchQuote(symbol, market string) (*marketsource.Quote, error) 
 		SetQueryParam("vs_currencies", "usd").
 		SetResult(&result).
 		Get("https://api.coingecko.com/api/v3/simple/price")
+	if resp != nil {
+		defer marketsource.CloseBody(resp.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("coingecko request failed: %w", err)
 	}

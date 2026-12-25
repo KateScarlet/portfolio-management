@@ -145,4 +145,61 @@ describe("computePortfolioTagBreakdown", () => {
     expect(us.driftPct).toBeCloseTo(5)
     expect(us.isDrifted).toBe(false)
   })
+
+  it("attributes merged holdings per account slice instead of duplicating top-level totals", () => {
+    // Same symbol held across 3 accounts (one tagged 美股, one tagged 底仓, one untagged, plus one hidden):
+    // top-level tags is the union [TAG_US, TAG_CORE] and top-level value/cost is the sum of visible accounts.
+    const res = computePortfolioTagBreakdown(
+      [
+        {
+          id: "h-merged",
+          currency: "USD",
+          value: "1000",
+          cost: "800",
+          tags: [TAG_US, TAG_CORE],
+          accounts: [
+            { holdingId: "h-a", value: "600", cost: "500", tags: [TAG_US] },
+            { holdingId: "h-b", value: "300", cost: "200", tags: [TAG_CORE] },
+            { holdingId: "h-c", value: "100", cost: "100", tags: [] },
+            { holdingId: "h-hidden", value: "999", cost: "999", tags: [TAG_US], hidden: true },
+          ],
+        },
+      ],
+      [TAG_US, TAG_CORE],
+      [],
+      "CNY",
+      { USD: "7" },
+      5
+    )
+
+    // Total visible holdings: (600 + 300 + 100) * 7 = 7000
+    expect(res.holdingsTotal).toBe("7000")
+
+    const us = res.items.find((i) => i.tag.id === "t-us")!
+    expect(us.value).toBe("4200")
+    expect(us.cost).toBe("3500")
+    expect(us.holdingCount).toBe(1)
+    expect(us.weight).toBeCloseTo(0.6)
+
+    const core = res.items.find((i) => i.tag.id === "t-core")!
+    expect(core.value).toBe("2100")
+    expect(core.cost).toBe("1400")
+    expect(core.holdingCount).toBe(1)
+    expect(core.weight).toBeCloseTo(0.3)
+
+    // Global untagged is strictly h-c (100 * 7 = 700)
+    expect(res.untagged.value).toBe("700")
+    expect(res.untagged.cost).toBe("700")
+    expect(res.untagged.holdingCount).toBe(1)
+
+    // Group "地区" untagged is h-b + h-c = (300 + 100) * 7 = 2800
+    expect(res.groupUntagged["地区"].value).toBe("2800")
+    expect(res.groupUntagged["地区"].cost).toBe("2100")
+    expect(res.groupUntagged["地区"].holdingCount).toBe(2)
+
+    // Ungrouped "" untagged is h-a + h-c = (600 + 100) * 7 = 4900
+    expect(res.groupUntagged[""].value).toBe("4900")
+    expect(res.groupUntagged[""].cost).toBe("4200")
+    expect(res.groupUntagged[""].holdingCount).toBe(2)
+  })
 })

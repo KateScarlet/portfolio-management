@@ -2,12 +2,15 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"maps"
 	"time"
 	"uuid"
 
 	"portfolio-management/internal/marketsource"
 	"portfolio-management/internal/notifications"
+	"portfolio-management/internal/notifications/bark"
 	"portfolio-management/middleware"
 	"portfolio-management/models"
 
@@ -23,6 +26,13 @@ type notificationTestSender interface {
 	sendSummaryTest(portfolioName string, data notifications.SummaryData) error
 }
 
+func publicNotificationTestError(err error) string {
+	if errors.Is(err, bark.ErrInvalidServerURL) {
+		return "无效的 Bark 服务器地址"
+	}
+	return "通知发送失败，请检查配置和服务器连通性"
+}
+
 func executeNotificationTest(
 	ctx context.Context,
 	c *app.RequestContext,
@@ -35,7 +45,8 @@ func executeNotificationTest(
 	case "connection", "":
 		extra, err := sender.sendConnectionTest()
 		if err != nil {
-			c.JSON(consts.StatusOK, map[string]any{"success": false, "error": err.Error()})
+			slog.Warn("notification connection test failed", "error", err)
+			c.JSON(consts.StatusOK, map[string]any{"success": false, "error": publicNotificationTestError(err)})
 			return
 		}
 		resp := map[string]any{"success": true}
@@ -118,7 +129,8 @@ func executeNotificationTest(
 		}
 
 		if sendErr != nil {
-			c.JSON(consts.StatusOK, map[string]any{"success": false, "error": sendErr.Error()})
+			slog.Warn("notification test failed", "type", msgType, "error", sendErr)
+			c.JSON(consts.StatusOK, map[string]any{"success": false, "error": publicNotificationTestError(sendErr)})
 			return
 		}
 		c.JSON(consts.StatusOK, map[string]any{"success": true})

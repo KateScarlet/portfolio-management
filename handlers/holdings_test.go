@@ -305,6 +305,67 @@ func TestCreateHolding_NewStockHolding(t *testing.T) {
 	}
 }
 
+func TestCreateHolding_RejectsHiddenAndUpdateHoldingAllowsUnhideOnManual(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	db.Create(&models.AvailableFund{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID,
+		Currency: "CNY", Amount: decimal.NewFromInt(10000),
+	})
+
+	// 1. CreateHolding must reject hidden: true without deducting available_funds
+	createCtx := newUserCtx("POST", "/api/holdings", map[string]any{
+		"assetId":   "stocks",
+		"symbol":    "GHOST",
+		"name":      "Ghost Stock",
+		"shares":    10,
+		"price":     100,
+		"costPrice": 100,
+		"cost":      1000,
+		"value":     1000,
+		"hidden":    true,
+	})
+	CreateHolding(db)(context.Background(), createCtx)
+	if createCtx.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 when creating hidden manual holding, got %d: %s", createCtx.Response.StatusCode(), string(createCtx.Response.Body()))
+	}
+
+	var fund models.AvailableFund
+	if err := db.Where("portfolio_id = ? AND currency = ?", testPortfolioID, "CNY").First(&fund).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !fund.Amount.Equal(decimal.NewFromInt(10000)) {
+		t.Fatalf("expected available fund untouched (10000), got %s", fund.Amount)
+	}
+	var count int64
+	db.Model(&models.Holding{}).Where("symbol = ?", "GHOST").Count(&count)
+	if count != 0 {
+		t.Fatalf("expected no ghost holding created, got %d", count)
+	}
+
+	// 2. If a legacy manual holding is already hidden=true, UpdateHolding must allow hidden: false to recover it
+	legacyID := createTestHolding(t, db, 10, 100, 1000)
+	if err := db.Model(&models.Holding{}).Where("id = ?", legacyID).Update("hidden", true).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	unhideCtx := newUserCtx("PATCH", "/api/holdings/"+legacyID, map[string]any{
+		"hidden": false,
+	})
+	unhideCtx.Params = param.Params{{Key: "pid", Value: testPortfolioID.String()}, {Key: "id", Value: legacyID}}
+	UpdateHolding(db)(context.Background(), unhideCtx)
+	if unhideCtx.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 when unhiding legacy manual holding, got %d: %s", unhideCtx.Response.StatusCode(), string(unhideCtx.Response.Body()))
+	}
+
+	var refreshed models.Holding
+	if err := db.First(&refreshed, "id = ?", legacyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.Hidden {
+		t.Fatalf("expected legacy manual holding to be unhidden (hidden=false)")
+	}
+}
+
 func TestCreateHolding_RejectsAccountOwnedByAnotherUser(t *testing.T) {
 	db := setupHoldingsTestDB(t)
 	otherUserID := uuid.New()

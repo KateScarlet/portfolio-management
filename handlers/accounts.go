@@ -684,7 +684,9 @@ func DeleteAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 						return err
 					}
 				}
-				models.RecalcFromLots(&dst, mergedLots)
+				if err := recalcHoldingWithCashDividends(tx, &dst, mergedLots); err != nil {
+					return err
+				}
 				if err := tx.Save(&dst).Error; err != nil {
 					return err
 				}

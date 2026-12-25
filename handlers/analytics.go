@@ -385,13 +385,8 @@ func GetSummaryAnalytics(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			})
 		}
 
-		seriesSlice := make([][]analytics.ValuationPoint, 0, len(pointsByPortfolio))
-		for _, pts := range pointsByPortfolio {
-			seriesSlice = append(seriesSlice, pts)
-		}
-		points := analytics.AggregatePortfolioPoints(seriesSlice)
-
 		cashFlows := make([]analytics.CashFlow, 0, len(txs))
+		cashFlowsByPortfolio := make(map[uuid.UUID][]analytics.CashFlow, len(portfolios))
 		livePrincipal := decimal.Zero
 		for i := range txs {
 			tx := &txs[i]
@@ -404,13 +399,24 @@ func GetSummaryAnalytics(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 				amt = amt.Neg()
 			}
 			livePrincipal = livePrincipal.Add(amt)
+			cf := analytics.CashFlow{
+				Timestamp: tx.CreatedAt,
+				Amount:    amt,
+			}
+			cashFlowsByPortfolio[tx.PortfolioID] = append(cashFlowsByPortfolio[tx.PortfolioID], cf)
 			if tx.TargetPortfolioID == nil || !ownedPortfolioSet[*tx.TargetPortfolioID] {
-				cashFlows = append(cashFlows, analytics.CashFlow{
-					Timestamp: tx.CreatedAt,
-					Amount:    amt,
-				})
+				cashFlows = append(cashFlows, cf)
 			}
 		}
+
+		portfolioSeries := make([]analytics.PortfolioSeries, 0, len(portfolios))
+		for _, p := range portfolios {
+			portfolioSeries = append(portfolioSeries, analytics.PortfolioSeries{
+				Points:    pointsByPortfolio[p.ID],
+				CashFlows: cashFlowsByPortfolio[p.ID],
+			})
+		}
+		points := analytics.AggregatePortfolioPointsWithCashFlows(portfolioSeries)
 		for i := range apiPrincipalAggs {
 			amt, err := conv.Convert(apiPrincipalAggs[i].Amount, apiPrincipalAggs[i].Currency)
 			if err != nil {

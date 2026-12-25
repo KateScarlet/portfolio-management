@@ -21,6 +21,10 @@ import (
 
 var currencyConversionTolerance = decimal.RequireFromString("0.01")
 
+func normalizeCurrency(currency string) string {
+	return strings.ToUpper(strings.TrimSpace(currency))
+}
+
 func CalcPrincipal(db *gorm.DB, userID, portfolioID uuid.UUID, targetCurrency string, router *marketsource.Router) (decimal.Decimal, error) {
 	return calcPrincipalWithSQL(db, userID, targetCurrency, router, `
 		SELECT currency, COALESCE(SUM(amount), 0) AS amount
@@ -190,6 +194,7 @@ func TransferIn(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		body.Currency = normalizeCurrency(body.Currency)
 		if body.Currency == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "currency 不能为空"})
 			return
@@ -238,6 +243,7 @@ func TransferOut(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		body.Currency = normalizeCurrency(body.Currency)
 		if body.Currency == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "currency 不能为空"})
 			return
@@ -287,6 +293,7 @@ func TransferBetween(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		body.Currency = normalizeCurrency(body.Currency)
 		if body.Currency == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "currency 不能为空"})
 			return
@@ -383,6 +390,8 @@ func ConvertCurrency(db *gorm.DB) app.HandlerFunc {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		body.FromCurrency = normalizeCurrency(body.FromCurrency)
+		body.ToCurrency = normalizeCurrency(body.ToCurrency)
 		if body.FromCurrency == "" || body.ToCurrency == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "fromCurrency 和 toCurrency 不能为空"})
 			return
@@ -478,6 +487,7 @@ func addAvailableFund(tx *gorm.DB, userID, portfolioID uuid.UUID, currency strin
 }
 
 func addAvailableFundReturningBalance(tx *gorm.DB, userID, portfolioID uuid.UUID, currency string, amount decimal.Decimal) (decimal.Decimal, error) {
+	currency = normalizeCurrency(currency)
 	fund := models.AvailableFund{
 		ID:          uuid.New(),
 		UserID:      userID,
@@ -498,6 +508,7 @@ func addAvailableFundReturningBalance(tx *gorm.DB, userID, portfolioID uuid.UUID
 }
 
 func deductAvailableFund(tx *gorm.DB, userID, portfolioID uuid.UUID, currency string, amount decimal.Decimal) error {
+	currency = normalizeCurrency(currency)
 	result := tx.Model(&models.AvailableFund{}).
 		Where("user_id = ? AND portfolio_id = ? AND currency = ?", userID, portfolioID, currency).
 		Where("amount >= ?", amount).

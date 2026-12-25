@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"portfolio-management/internal/marketsource"
@@ -73,9 +75,14 @@ func TestBarkNotification(db *gorm.DB, router *marketsource.Router) app.HandlerF
 
 		client, err := bark.NewClient(body.DeviceKey, body.ServerURL)
 		if err != nil {
+			slog.Warn("invalid bark test configuration", "error", err)
+			msg := "Bark 配置无效"
+			if errors.Is(err, bark.ErrInvalidServerURL) {
+				msg = "无效的 Bark 服务器地址"
+			}
 			c.JSON(consts.StatusOK, map[string]any{
 				"success": false,
-				"error":   err.Error(),
+				"error":   msg,
 			})
 			return
 		}

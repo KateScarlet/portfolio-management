@@ -144,6 +144,9 @@ func fetchHistory(symbol, market string, start, end time.Time) ([]marketsource.H
 		SetQueryParam("interval", "1d").
 		SetResult(&result).
 		Get(fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s", url.PathEscape(querySymbol)))
+	if resp != nil {
+		defer marketsource.CloseBody(resp.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("yahoo history request failed: %w", err)
 	}
@@ -165,6 +168,9 @@ func fetchQuote(symbol, market string) (*marketsource.Quote, error) {
 		SetQueryParam("interval", "1d").
 		SetResult(&result).
 		Get(fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s", url.PathEscape(querySymbol)))
+	if resp != nil {
+		defer marketsource.CloseBody(resp.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("yahoo finance request failed: %w", err)
 	}
@@ -212,6 +218,9 @@ func fetchExchangeRate(pair string) (decimal.Decimal, error) {
 		SetQueryParam("interval", "1d").
 		SetResult(&result).
 		Get(fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s", url.PathEscape(fxSymbol)))
+	if resp != nil {
+		defer marketsource.CloseBody(resp.Body)
+	}
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("exchange rate request failed: %w", err)
 	}

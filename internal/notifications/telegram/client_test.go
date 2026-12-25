@@ -35,3 +35,10 @@ func TestParseChatID(t *testing.T) {
 		})
 	}
 }
+
+func TestNewHTTPClient_SetsTimeout(t *testing.T) {
+	c := newHTTPClient()
+	if c == nil || c.Timeout <= 0 {
+		t.Fatalf("expected positive HTTP timeout, got %+v", c)
+	}
+}
