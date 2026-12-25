@@ -97,10 +97,7 @@ export default function AccountEditForm({
     () => accountHoldings.filter((h) => Boolean(h.hidden)),
     [accountHoldings]
   )
-  const visibleHoldings = useMemo(
-    () => accountHoldings.filter((h) => !h.hidden),
-    [accountHoldings]
-  )
+  const visibleHoldings = useMemo(() => accountHoldings.filter((h) => !h.hidden), [accountHoldings])
 
   const handleToggleHoldingHidden = async (holding: Holding, nextHidden: boolean) => {
     if (!holding.portfolioId || togglingHoldingId) return
@@ -114,7 +111,9 @@ export default function AccountEditForm({
       )
       await onRefresh()
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : nextHidden ? "隐藏资产失败" : "恢复显示失败")
+      setError(
+        caught instanceof Error ? caught.message : nextHidden ? "隐藏资产失败" : "恢复显示失败"
+      )
     } finally {
       setTogglingHoldingId(null)
     }
@@ -335,7 +334,9 @@ export default function AccountEditForm({
                   onClick={() => setShowVisibleHoldings((prev) => !prev)}
                   className="text-[11px] font-medium text-indigo-600 hover:text-indigo-700"
                 >
-                  {showVisibleHoldings ? "收起正常持仓" : `管理正常持仓 (${visibleHoldings.length})`}
+                  {showVisibleHoldings
+                    ? "收起正常持仓"
+                    : `管理正常持仓 (${visibleHoldings.length})`}
                 </button>
               )}
             </div>

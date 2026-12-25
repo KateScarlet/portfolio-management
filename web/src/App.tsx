@@ -464,7 +464,6 @@ export default function App() {
     }
   }, [user, applyAccounts])
 
-
   useEffect(() => {
     if (!currentPortfolio) return
     let cancelled = false

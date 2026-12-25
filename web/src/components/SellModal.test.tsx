@@ -202,4 +202,113 @@ describe("SellModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认卖出" }))
     expect(api.sellHolding).not.toHaveBeenCalled()
   })
+
+  it("sells symbol-based holding by amount", async () => {
+    vi.clearAllMocks()
+    const stockHolding: Holding = {
+      ...tinyHolding,
+      symbol: "AAPL",
+      name: "Apple",
+      market: "US",
+      shares: "10",
+      price: "100",
+      value: "1000",
+      cost: "900",
+    }
+    vi.mocked(api.sellHolding).mockResolvedValue({
+      soldHolding: stockHolding,
+      availableFunds: "245",
+    })
+
+    render(
+      <SellModal
+        portfolioId="portfolio-1"
+        holding={stockHolding}
+        displayCurrency="USD"
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "按金额" }))
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "250" } })
+    fireEvent.change(inputs[1], { target: { value: "100" } })
+    fireEvent.change(inputs[2], { target: { value: "5" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认卖出" }))
+
+    await waitFor(() => expect(api.sellHolding).toHaveBeenCalled())
+    expect(api.sellHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      "holding-1",
+      "0",
+      "100",
+      "5",
+      "250",
+      expect.any(String)
+    )
+  })
+
+  it("sells manual holding by shares when shares > 0 and disables share mode when shares = 0", async () => {
+    vi.clearAllMocks()
+    const manualHolding: Holding = {
+      id: "holding-manual",
+      portfolioId: "portfolio-1",
+      assetId: "cash",
+      symbol: "",
+      name: "Manual Fund",
+      market: "",
+      currency: "CNY",
+      shares: "10",
+      price: "0",
+      value: "1000",
+      cost: "1000",
+      accountId: "account-1",
+    }
+    vi.mocked(api.sellHolding).mockResolvedValue({
+      soldHolding: manualHolding,
+      availableFunds: "195",
+    })
+
+    const { unmount } = render(
+      <SellModal
+        portfolioId="portfolio-1"
+        holding={manualHolding}
+        displayCurrency="CNY"
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "按份额" }))
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "2" } })
+    fireEvent.change(inputs[1], { target: { value: "100" } })
+    fireEvent.change(inputs[2], { target: { value: "5" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认卖出" }))
+
+    await waitFor(() => expect(api.sellHolding).toHaveBeenCalled())
+    expect(api.sellHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      "holding-manual",
+      "2",
+      "100",
+      "5",
+      "0",
+      expect.any(String)
+    )
+
+    unmount()
+
+    render(
+      <SellModal
+        portfolioId="portfolio-1"
+        holding={{ ...manualHolding, shares: "0" }}
+        displayCurrency="CNY"
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+    expect(screen.getByRole("button", { name: "按份额" })).toBeDisabled()
+  })
 })

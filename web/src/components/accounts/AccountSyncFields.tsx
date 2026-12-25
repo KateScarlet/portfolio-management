@@ -233,7 +233,9 @@ export default function AccountSyncFields({
                 <div key={field.key} className="block sm:col-span-2">
                   <span className={cn(LABEL_CLASS, "mb-1.5")}>
                     {field.label}
-                    {!field.required && <span className="font-normal text-[#9AA2B1]">（可选）</span>}
+                    {!field.required && (
+                      <span className="font-normal text-[#9AA2B1]">（可选）</span>
+                    )}
                   </span>
                   {renderMultiSelectTags(field)}
                 </div>
@@ -241,7 +243,9 @@ export default function AccountSyncFields({
                 <label key={field.key} className="block sm:col-span-2">
                   <span className={cn(LABEL_CLASS, "mb-1.5")}>
                     {field.label}
-                    {!field.required && <span className="font-normal text-[#9AA2B1]">（可选）</span>}
+                    {!field.required && (
+                      <span className="font-normal text-[#9AA2B1]">（可选）</span>
+                    )}
                   </span>
                   <input
                     type={field.secret ? "password" : "text"}

@@ -3,7 +3,12 @@ import Decimal from "decimal.js"
 import { TrendingUp } from "lucide-react"
 import { Account, Holding } from "../types"
 import * as api from "../api"
-import { cn, localDateInputToISOString, toLocalDateInputValue } from "../utils"
+import {
+  cn,
+  formatCurrencyByCode,
+  localDateInputToISOString,
+  toLocalDateInputValue,
+} from "../utils"
 import { useToast } from "./toast-context"
 import { Modal, ModalFooter, ModalHeader } from "./ui/Modal"
 import { BTN_GHOST, BTN_PRIMARY, INPUT_CLASS, LABEL_CLASS } from "./ui/styles"
@@ -16,6 +21,8 @@ interface BuyModalProps {
   accounts?: Account[]
   accountId?: string
 }
+
+type TradeMode = "shares" | "amount"
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000"
 const STANDARD_CURRENCIES = ["CNY", "USD", "HKD", "EUR", "GBP", "JPY"]
@@ -32,7 +39,9 @@ export default function BuyModal({
   const validHoldingAccountId =
     holding.accountId && holding.accountId !== NIL_UUID ? holding.accountId : ""
 
+  const [buyMode, setBuyMode] = useState<TradeMode>("shares")
   const [buyShares, setBuyShares] = useState("")
+  const [buyAmount, setBuyAmount] = useState("")
   const [buyPrice, setBuyPrice] = useState(holding.price ? holding.price.toString() : "")
   const [costCurrency, setCostCurrency] = useState(holding.currency || "CNY")
   const [buyFee, setBuyFee] = useState("")
@@ -48,6 +57,7 @@ export default function BuyModal({
 
   const [manualPrice, setManualPrice] = useState("")
   const [manualShares, setManualShares] = useState("")
+  const [manualAmount, setManualAmount] = useState("")
   const [manualValue, setManualValue] = useState("")
 
   const titleId = useId()
@@ -70,6 +80,42 @@ export default function BuyModal({
     }
   }
 
+  const parsedBuyShares = tryDecimal(buyShares)
+  const parsedBuyAmount = tryDecimal(buyAmount)
+  const parsedBuyPrice = tryDecimal(buyPrice)
+  const parsedManualPrice = tryDecimal(manualPrice)
+  const parsedManualShares = tryDecimal(manualShares)
+
+  const estimatedSymbolAmount =
+    isSymbolBased &&
+    buyMode === "shares" &&
+    parsedBuyShares &&
+    parsedBuyShares.gt(0) &&
+    parsedBuyPrice &&
+    !parsedBuyPrice.isNegative()
+      ? parsedBuyShares.times(parsedBuyPrice)
+      : null
+
+  const estimatedSymbolShares =
+    isSymbolBased &&
+    buyMode === "amount" &&
+    parsedBuyAmount &&
+    parsedBuyAmount.gt(0) &&
+    parsedBuyPrice &&
+    parsedBuyPrice.gt(0)
+      ? parsedBuyAmount.div(parsedBuyPrice)
+      : null
+
+  const estimatedManualCost =
+    !isSymbolBased &&
+    buyMode === "shares" &&
+    parsedManualPrice &&
+    !parsedManualPrice.isNegative() &&
+    parsedManualShares &&
+    parsedManualShares.gt(0)
+      ? parsedManualPrice.times(parsedManualShares)
+      : null
+
   const handleConfirm = async () => {
     const feeNum = buyFee.trim() ? tryDecimal(buyFee) : new Decimal(0)
     if (!feeNum || feeNum.isNegative()) {
@@ -79,20 +125,44 @@ export default function BuyModal({
     const dateMs = localDateInputToISOString(buyDate)
 
     if (isSymbolBased) {
-      const sharesNum = tryDecimal(buyShares)
-      const priceNum = tryDecimal(buyPrice)
-      if (!sharesNum || sharesNum.isNegative() || sharesNum.isZero()) {
-        showToast("请输入有效的买入份额", "error")
-        return
-      }
-      if (!priceNum || priceNum.isNegative()) {
-        showToast("请输入有效的买入单价", "error")
-        return
+      let sharesNum: Decimal
+      let priceNum: Decimal
+      let amountNum: Decimal
+
+      if (buyMode === "shares") {
+        const parsedS = tryDecimal(buyShares)
+        const parsedP = tryDecimal(buyPrice)
+        if (!parsedS || parsedS.isNegative() || parsedS.isZero()) {
+          showToast("请输入有效的买入份额", "error")
+          return
+        }
+        if (!parsedP || parsedP.isNegative()) {
+          showToast("请输入有效的买入单价", "error")
+          return
+        }
+        sharesNum = parsedS
+        priceNum = parsedP
+        amountNum = parsedS.times(parsedP)
+      } else {
+        const parsedA = tryDecimal(buyAmount)
+        const parsedP = tryDecimal(buyPrice)
+        if (!parsedA || parsedA.isNegative() || parsedA.isZero()) {
+          showToast("请输入有效的买入金额", "error")
+          return
+        }
+        if (!parsedP || !parsedP.gt(0)) {
+          showToast("按金额买入时请输入大于 0 的买入单价", "error")
+          return
+        }
+        amountNum = parsedA
+        priceNum = parsedP
+        sharesNum = parsedA.div(parsedP)
       }
 
       setSubmitting(true)
       try {
         let finalCostPrice = priceNum
+        let finalCost = amountNum
         let finalFee = feeNum
         const targetCurrency = holding.currency || "CNY"
         if (costCurrency !== targetCurrency) {
@@ -108,6 +178,7 @@ export default function BuyModal({
             return
           }
           finalCostPrice = priceNum.times(rate)
+          finalCost = amountNum.times(rate)
           finalFee = feeNum.times(rate)
         }
 
@@ -122,7 +193,7 @@ export default function BuyModal({
           price: holdingPrice.toString(),
           costPrice: finalCostPrice.toString(),
           value: sharesNum.times(holdingPrice).toString(),
-          cost: sharesNum.times(finalCostPrice).toString(),
+          cost: finalCost.toString(),
           fee: finalFee.toString(),
           date: dateMs,
           accountId,
@@ -134,7 +205,7 @@ export default function BuyModal({
       } finally {
         setSubmitting(false)
       }
-    } else {
+    } else if (buyMode === "shares") {
       const p = tryDecimal(manualPrice)
       const s = tryDecimal(manualShares)
       if (!p || !s || p.isNegative() || s.isNegative() || s.isZero()) {
@@ -173,6 +244,43 @@ export default function BuyModal({
       } finally {
         setSubmitting(false)
       }
+    } else {
+      const amountNum = tryDecimal(manualAmount)
+      if (!amountNum || amountNum.isNegative() || amountNum.isZero()) {
+        showToast("请输入有效的买入金额", "error")
+        return
+      }
+
+      const val = manualValue.trim() ? tryDecimal(manualValue) : amountNum
+      if (!val || val.isNegative() || val.isZero()) {
+        showToast("请输入有效的当前价值", "error")
+        return
+      }
+
+      setSubmitting(true)
+      try {
+        const result = await api.createHolding(portfolioId, {
+          assetId: holding.assetId,
+          symbol: "",
+          name: holding.name,
+          market: holding.market,
+          currency: holding.currency || "CNY",
+          shares: "0",
+          price: "0",
+          costPrice: "0",
+          value: val.toString(),
+          cost: amountNum.toString(),
+          fee: feeNum.toString(),
+          date: dateMs,
+          accountId,
+        })
+        onConfirm(result)
+        onClose()
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : "买入失败", "error")
+      } finally {
+        setSubmitting(false)
+      }
     }
   }
 
@@ -195,6 +303,35 @@ export default function BuyModal({
       />
 
       <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#EFF1F5] p-1">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => setBuyMode("shares")}
+            className={cn(
+              "h-9 rounded-lg text-sm font-medium transition-all",
+              buyMode === "shares"
+                ? "bg-white text-[#14161A] shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                : "text-[#5A6272] hover:text-[#14161A]"
+            )}
+          >
+            按份额
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => setBuyMode("amount")}
+            className={cn(
+              "h-9 rounded-lg text-sm font-medium transition-all",
+              buyMode === "amount"
+                ? "bg-white text-[#14161A] shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                : "text-[#5A6272] hover:text-[#14161A]"
+            )}
+          >
+            按金额
+          </button>
+        </div>
+
         {!selectedAccountId && accounts.length > 0 && (
           <div className="flex flex-col gap-1.5">
             <label className={LABEL_CLASS}>账户</label>
@@ -216,46 +353,105 @@ export default function BuyModal({
         )}
 
         {isSymbolBased ? (
-          <>
-            <div className="flex flex-col gap-1.5">
-              <label className={LABEL_CLASS}>买入份额</label>
-              <input
-                type="number"
-                inputMode="decimal"
-                value={buyShares}
-                onChange={(e) => setBuyShares(e.target.value)}
-                placeholder="0"
-                className={cn(INPUT_CLASS, "font-mono")}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className={LABEL_CLASS}>
-                买入单价 {holding.price && holding.price !== "0" && `(当前: ${holding.price})`}
-              </label>
-              <div className="flex w-full">
-                <select
-                  value={costCurrency}
-                  onChange={(e) => setCostCurrency(e.target.value)}
-                  className="h-10 w-20 shrink-0 rounded-l-xl border border-r-0 border-[#DCE0E8] bg-[#FAFBFD] px-2.5 text-base font-medium text-[#374151] outline-none transition-all hover:border-[#BFC6D2] focus:z-10 focus:border-[#14161A] focus:ring-3 focus:ring-[#14161A]/8 sm:text-xs"
-                >
-                  {currencyOptions.map((cur) => (
-                    <option key={cur} value={cur}>
-                      {cur}
-                    </option>
-                  ))}
-                </select>
+          buyMode === "shares" ? (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <label className={LABEL_CLASS}>买入份额</label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={buyShares}
+                  onChange={(e) => setBuyShares(e.target.value)}
+                  placeholder="0"
+                  className={cn(INPUT_CLASS, "font-mono")}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className={LABEL_CLASS}>
+                  买入单价 {holding.price && holding.price !== "0" && `(当前: ${holding.price})`}
+                </label>
+                <div className="flex w-full">
+                  <select
+                    value={costCurrency}
+                    onChange={(e) => setCostCurrency(e.target.value)}
+                    className="h-10 w-20 shrink-0 rounded-l-xl border border-r-0 border-[#DCE0E8] bg-[#FAFBFD] px-2.5 text-base font-medium text-[#374151] outline-none transition-all hover:border-[#BFC6D2] focus:z-10 focus:border-[#14161A] focus:ring-3 focus:ring-[#14161A]/8 sm:text-xs"
+                  >
+                    {currencyOptions.map((cur) => (
+                      <option key={cur} value={cur}>
+                        {cur}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={buyPrice}
+                    onChange={(e) => setBuyPrice(e.target.value)}
+                    placeholder="均价"
+                    className={cn(INPUT_CLASS, "min-w-0 rounded-l-none font-mono")}
+                  />
+                </div>
+                {estimatedSymbolAmount && (
+                  <p className="text-xs text-[#6B7280]">
+                    预计买入金额:{" "}
+                    <span className="font-mono font-medium text-[#14161A]">
+                      {formatCurrencyByCode(estimatedSymbolAmount.toString(), costCurrency)}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <label className={LABEL_CLASS}>买入金额</label>
+                <div className="flex w-full">
+                  <select
+                    value={costCurrency}
+                    onChange={(e) => setCostCurrency(e.target.value)}
+                    className="h-10 w-20 shrink-0 rounded-l-xl border border-r-0 border-[#DCE0E8] bg-[#FAFBFD] px-2.5 text-base font-medium text-[#374151] outline-none transition-all hover:border-[#BFC6D2] focus:z-10 focus:border-[#14161A] focus:ring-3 focus:ring-[#14161A]/8 sm:text-xs"
+                  >
+                    {currencyOptions.map((cur) => (
+                      <option key={cur} value={cur}>
+                        {cur}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={buyAmount}
+                    onChange={(e) => setBuyAmount(e.target.value)}
+                    placeholder="买入总金额"
+                    className={cn(INPUT_CLASS, "min-w-0 rounded-l-none font-mono")}
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className={LABEL_CLASS}>
+                  买入单价 ({costCurrency})
+                  {holding.price && holding.price !== "0" && ` (当前: ${holding.price})`}
+                </label>
                 <input
                   type="number"
                   inputMode="decimal"
                   value={buyPrice}
                   onChange={(e) => setBuyPrice(e.target.value)}
                   placeholder="均价"
-                  className={cn(INPUT_CLASS, "min-w-0 rounded-l-none font-mono")}
+                  className={cn(INPUT_CLASS, "font-mono")}
                 />
+                {estimatedSymbolShares && (
+                  <p className="text-xs text-[#6B7280]">
+                    预计买入份额:{" "}
+                    <span className="font-mono font-medium text-[#14161A]">
+                      {estimatedSymbolShares.toDecimalPlaces(8).toString()}
+                    </span>
+                  </p>
+                )}
               </div>
-            </div>
-          </>
-        ) : (
+            </>
+          )
+        ) : buyMode === "shares" ? (
           <>
             <div className="flex flex-col gap-1.5">
               <label className={LABEL_CLASS}>单价</label>
@@ -278,6 +474,17 @@ export default function BuyModal({
                 placeholder="数量"
                 className={cn(INPUT_CLASS, "font-mono")}
               />
+              {estimatedManualCost && (
+                <p className="text-xs text-[#6B7280]">
+                  预计买入成本:{" "}
+                  <span className="font-mono font-medium text-[#14161A]">
+                    {formatCurrencyByCode(
+                      estimatedManualCost.toString(),
+                      holding.currency || "CNY"
+                    )}
+                  </span>
+                </p>
+              )}
             </div>
             <div className="flex flex-col gap-1.5">
               <label className={LABEL_CLASS}>当前价值</label>
@@ -287,6 +494,31 @@ export default function BuyModal({
                 value={manualValue}
                 onChange={(e) => setManualValue(e.target.value)}
                 placeholder="最新估值"
+                className={cn(INPUT_CLASS, "font-mono")}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>买入金额</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={manualAmount}
+                onChange={(e) => setManualAmount(e.target.value)}
+                placeholder="买入总金额"
+                className={cn(INPUT_CLASS, "font-mono")}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className={LABEL_CLASS}>当前价值 (选填)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={manualValue}
+                onChange={(e) => setManualValue(e.target.value)}
+                placeholder="留空则与买入金额一致"
                 className={cn(INPUT_CLASS, "font-mono")}
               />
             </div>

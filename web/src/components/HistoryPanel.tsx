@@ -93,9 +93,7 @@ export default function HistoryPanel({
                 const recordCurrency = record.currency || displayCurrency
                 const principal = record.principal
                 const profit = toDecimal(record.total).minus(principal)
-                const returnRate = toDecimal(principal).gt(0)
-                  ? profit.div(principal).toNumber()
-                  : 0
+                const returnRate = toDecimal(principal).gt(0) ? profit.div(principal).toNumber() : 0
                 const isPositive = !profit.isNegative()
                 const isExpanded = expandedId === record.id
 
@@ -236,9 +234,7 @@ export default function HistoryPanel({
             const recordCurrency = record.currency || displayCurrency
             const principal = record.principal
             const profit = toDecimal(record.total).minus(principal)
-            const returnRate = toDecimal(principal).gt(0)
-              ? profit.div(principal).toNumber()
-              : 0
+            const returnRate = toDecimal(principal).gt(0) ? profit.div(principal).toNumber() : 0
             const isPositive = !profit.isNegative()
             const isExpanded = expandedId === record.id
 

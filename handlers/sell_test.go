@@ -335,7 +335,7 @@ func createTestHoldingWithCurrency(t *testing.T, db *gorm.DB, currency string, s
 	return id.String()
 }
 
-func TestSellHolding_RejectsShareBasedSellForManualHolding(t *testing.T) {
+func TestSellHolding_ManualHoldingByShares(t *testing.T) {
 	db := setupTestDB(t)
 	h := models.Holding{
 		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: ensureTestDefaultAccount(t, db),
@@ -352,13 +352,92 @@ func TestSellHolding_RejectsShareBasedSellForManualHolding(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Selling 2 shares at 100 succeeds
 	c := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/sell", map[string]any{
 		"shares": "2",
 		"price":  "100",
+		"fee":    "5",
 	})
 	c.Params = append(c.Params, param.Param{Key: "id", Value: h.ID.String()})
 	SellHolding(db)(context.Background(), c)
-	if c.Response.StatusCode() != 400 {
-		t.Fatalf("expected 400 for share-based sell on manual holding, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 for share-based sell on manual holding, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+
+	var updated models.Holding
+	if err := db.First(&updated, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Shares.Equal(decimal.NewFromInt(8)) {
+		t.Errorf("expected 8 remaining shares, got %s", updated.Shares)
+	}
+	if !updated.Value.Equal(decimal.NewFromInt(800)) {
+		t.Errorf("expected 800 remaining value, got %s", updated.Value)
+	}
+
+	// Selling more value than remaining valuation returns 400
+	cOver := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/sell", map[string]any{
+		"shares": "8",
+		"price":  "120",
+	})
+	cOver.Params = append(cOver.Params, param.Param{Key: "id", Value: h.ID.String()})
+	SellHolding(db)(context.Background(), cOver)
+	if cOver.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 when share sell exceeds manual holding value, got %d: %s", cOver.Response.StatusCode(), cOver.Response.Body())
+	}
+}
+
+func TestSellHolding_SymbolHoldingByAmount(t *testing.T) {
+	db := setupTestDB(t)
+	id := createTestHoldingWithCurrency(t, db, "USD", 10, 100, 900)
+
+	// Missing price -> 400
+	cNoPrice := newCtx(id, SellRequest{Value: decimal.NewFromInt(250)})
+	SellHolding(db)(context.Background(), cNoPrice)
+	if cNoPrice.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 when price missing for symbol amount sell, got %d: %s", cNoPrice.Response.StatusCode(), cNoPrice.Response.Body())
+	}
+
+	// Exceeding max proceeds -> 400
+	cOver := newCtx(id, SellRequest{Value: decimal.NewFromInt(1001), Price: decimal.NewFromInt(100)})
+	SellHolding(db)(context.Background(), cOver)
+	if cOver.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 when amount exceeds holding proceeds, got %d: %s", cOver.Response.StatusCode(), cOver.Response.Body())
+	}
+
+	// Valid partial amount sell: 250 USD at 100 USD/share = 2.5 shares, fee 5 USD -> proceeds 245 USD
+	c := newCtx(id, SellRequest{Value: decimal.NewFromInt(250), Price: decimal.NewFromInt(100), Fee: decimal.NewFromInt(5)})
+	SellHolding(db)(context.Background(), c)
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 for symbol amount sell, got %d: %s", c.Response.StatusCode(), c.Response.Body())
+	}
+
+	var holding models.Holding
+	if err := db.First(&holding, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !holding.Shares.Equal(decimal.RequireFromString("7.5")) {
+		t.Errorf("expected 7.5 remaining shares, got %s", holding.Shares)
+	}
+
+	var fund models.AvailableFund
+	if err := db.Where("user_id = ? AND portfolio_id = ? AND currency = ?", testUserID, testPortfolioID, "USD").First(&fund).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !fund.Amount.Equal(decimal.NewFromInt(245)) {
+		t.Errorf("expected 245 available USD, got %s", fund.Amount)
+	}
+
+	// Sell remaining full amount cleanly (7.5 * 100 = 750)
+	cFull := newCtx(id, SellRequest{Value: decimal.NewFromInt(750), Price: decimal.NewFromInt(100)})
+	SellHolding(db)(context.Background(), cFull)
+	if cFull.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 for full symbol amount sell, got %d: %s", cFull.Response.StatusCode(), cFull.Response.Body())
+	}
+	if err := db.First(&holding, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !holding.Shares.IsZero() {
+		t.Errorf("expected 0 remaining shares after full sell, got %s", holding.Shares)
 	}
 }

@@ -1,7 +1,16 @@
 import { useState, useEffect, useCallback, useMemo } from "react"
 import React from "react"
 import Decimal from "decimal.js"
-import { ChevronDown, ChevronRight, Cloud, Eye, EyeOff, LoaderCircle, Lock, Plus } from "lucide-react"
+import {
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  Lock,
+  Plus,
+} from "lucide-react"
 import {
   Account,
   ASSET_DEFINITIONS,
@@ -164,13 +173,14 @@ export default function AccountView({
         await onRefreshAvailableFunds()
         const label = h.symbol || h.name || "该资产"
         showToast(
-          nextHidden
-            ? `已隐藏 ${label}，不计入总资产与统计`
-            : `已恢复显示 ${label}`,
+          nextHidden ? `已隐藏 ${label}，不计入总资产与统计` : `已恢复显示 ${label}`,
           "success"
         )
       } catch (e) {
-        showToast(e instanceof Error ? e.message : nextHidden ? "隐藏资产失败" : "恢复显示失败", "error")
+        showToast(
+          e instanceof Error ? e.message : nextHidden ? "隐藏资产失败" : "恢复显示失败",
+          "error"
+        )
       } finally {
         setTogglingHiddenId(null)
       }
@@ -207,10 +217,7 @@ export default function AccountView({
     setFilter(DEFAULT_HOLDINGS_FILTER)
   }, [])
 
-  const visibleHoldings = useMemo(
-    () => (holdings || []).filter((h) => !h.hidden),
-    [holdings]
-  )
+  const visibleHoldings = useMemo(() => (holdings || []).filter((h) => !h.hidden), [holdings])
   const hiddenHoldings = useMemo(
     () => (holdings || []).filter((h) => Boolean(h.hidden)),
     [holdings]
@@ -861,7 +868,9 @@ export default function AccountView({
                 )}
               >
                 <EyeOff className="h-3 w-3" />
-                {showHidden ? `收起已隐藏 (${hiddenHoldings.length})` : `已隐藏 ${hiddenHoldings.length} 项`}
+                {showHidden
+                  ? `收起已隐藏 (${hiddenHoldings.length})`
+                  : `已隐藏 ${hiddenHoldings.length} 项`}
               </button>
             )}
           </div>

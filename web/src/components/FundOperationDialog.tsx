@@ -139,9 +139,7 @@ export default function FundOperationDialog({
     const parsedAmount = parseDecimalInput(nextAmount)
     const parsedRate = parseDecimalInput(nextRate)
     setToAmount(
-      parsedAmount?.gt(0) && parsedRate?.gt(0)
-        ? parsedAmount.times(parsedRate).toString()
-        : ""
+      parsedAmount?.gt(0) && parsedRate?.gt(0) ? parsedAmount.times(parsedRate).toString() : ""
     )
   }
 

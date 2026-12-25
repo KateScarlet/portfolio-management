@@ -192,4 +192,77 @@ describe("BuyModal", () => {
       })
     )
   })
+
+  it("buys symbol-based holding by amount with FX conversion and rejects zero price", async () => {
+    vi.clearAllMocks()
+    vi.mocked(api.fetchExchangeRate).mockResolvedValue({ rate: "0.14" })
+    vi.mocked(api.createHolding).mockResolvedValue(baseHolding)
+
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={baseHolding}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "按金额" }))
+
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "1000" } })
+    fireEvent.change(inputs[1], { target: { value: "0" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+    expect(api.createHolding).not.toHaveBeenCalled()
+    expect(showToastMock).toHaveBeenCalledWith("按金额买入时请输入大于 0 的买入单价", "error")
+
+    fireEvent.change(inputs[1], { target: { value: "100" } })
+    fireEvent.change(inputs[2], { target: { value: "10" } })
+    fireEvent.change(screen.getByDisplayValue("USD"), { target: { value: "CNY" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+
+    await waitFor(() => expect(api.createHolding).toHaveBeenCalled())
+    expect(api.createHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        shares: "10",
+        costPrice: "14",
+        cost: "140",
+        value: "100",
+        fee: "1.4",
+      })
+    )
+  })
+
+  it("buys manual holding by amount and defaults value to amount when blank", async () => {
+    vi.clearAllMocks()
+    const manualHolding: Holding = { ...baseHolding, symbol: "", market: "", currency: "CNY" }
+    vi.mocked(api.createHolding).mockResolvedValue(manualHolding)
+
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={manualHolding}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "按金额" }))
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "1000" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+
+    await waitFor(() => expect(api.createHolding).toHaveBeenCalled())
+    expect(api.createHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        shares: "0",
+        price: "0",
+        costPrice: "0",
+        cost: "1000",
+        value: "1000",
+      })
+    )
+  })
 })

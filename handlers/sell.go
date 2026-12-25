@@ -82,10 +82,14 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			}
 
 			costBasis := models.CostBasis(lots)
+			var grossProceeds decimal.Decimal
+			var sellShares decimal.Decimal
+			var sellPrice decimal.Decimal
+
 			switch {
 			case input.Shares.IsPositive():
-				if holding.Symbol == "" {
-					return &httpError{status: consts.StatusBadRequest, msg: "手工持仓必须使用金额卖出，不能使用股数卖出"}
+				if !holding.Shares.IsPositive() {
+					return &httpError{status: consts.StatusBadRequest, msg: "当前持仓份额为 0，请按金额卖出"}
 				}
 				if input.Shares.GreaterThan(holding.Shares) {
 					return &httpError{status: consts.StatusBadRequest, msg: "卖出股数超过持仓"}
@@ -93,41 +97,73 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 				if !input.Price.IsPositive() {
 					return &httpError{status: consts.StatusBadRequest, msg: "价格必须大于0"}
 				}
-				realizedValue = input.Shares.Mul(input.Price).Sub(input.Fee)
-				if holding.Shares.IsPositive() {
-					if input.Shares.GreaterThanOrEqual(holding.Shares) {
-						costReduction = costBasis
-					} else {
-						costReduction = costBasis.Div(holding.Shares).Mul(input.Shares)
-					}
+				grossProceeds = input.Shares.Mul(input.Price)
+				if holding.Symbol == "" && grossProceeds.GreaterThan(holding.Value) {
+					return &httpError{status: consts.StatusBadRequest, msg: "卖出金额超过持仓市值，请先更新持仓估值"}
+				}
+				realizedValue = grossProceeds.Sub(input.Fee)
+				sellShares = input.Shares
+				sellPrice = input.Price
+				if input.Shares.GreaterThanOrEqual(holding.Shares) {
+					costReduction = costBasis
+				} else {
+					costReduction = costBasis.Div(holding.Shares).Mul(input.Shares)
 				}
 			case input.Value.IsPositive():
 				if holding.Symbol != "" {
-					return &httpError{status: consts.StatusBadRequest, msg: "股票类持仓必须使用股数卖出，不能使用金额卖出"}
-				}
-				if input.Value.GreaterThan(holding.Value) {
-					return &httpError{status: consts.StatusBadRequest, msg: "卖出金额超过持仓"}
-				}
-				realizedValue = input.Value.Sub(input.Fee)
-				if holding.Value.IsPositive() {
-					if input.Value.GreaterThanOrEqual(holding.Value) {
+					if !holding.Shares.IsPositive() {
+						return &httpError{status: consts.StatusBadRequest, msg: "卖出股数超过持仓"}
+					}
+					if !input.Price.IsPositive() {
+						return &httpError{status: consts.StatusBadRequest, msg: "价格必须大于0"}
+					}
+					maxProceeds := holding.Shares.Mul(input.Price)
+					if input.Value.GreaterThan(maxProceeds) {
+						return &httpError{status: consts.StatusBadRequest, msg: "卖出金额超过持仓"}
+					}
+					if input.Value.Equal(maxProceeds) {
+						sellShares = holding.Shares
+					} else {
+						sellShares = input.Value.Div(input.Price)
+						if sellShares.GreaterThan(holding.Shares) {
+							sellShares = holding.Shares
+						}
+					}
+					grossProceeds = input.Value
+					realizedValue = input.Value.Sub(input.Fee)
+					sellPrice = input.Price
+					if sellShares.GreaterThanOrEqual(holding.Shares) {
 						costReduction = costBasis
 					} else {
-						costReduction = costBasis.Div(holding.Value).Mul(input.Value)
+						costReduction = costBasis.Div(holding.Shares).Mul(sellShares)
 					}
-				} else if costBasis.IsPositive() {
-					costReduction = costBasis
+				} else {
+					if input.Value.GreaterThan(holding.Value) {
+						return &httpError{status: consts.StatusBadRequest, msg: "卖出金额超过持仓"}
+					}
+					grossProceeds = input.Value
+					realizedValue = input.Value.Sub(input.Fee)
+					if holding.Value.IsPositive() {
+						if input.Value.GreaterThanOrEqual(holding.Value) {
+							costReduction = costBasis
+						} else {
+							costReduction = costBasis.Div(holding.Value).Mul(input.Value)
+						}
+					} else if costBasis.IsPositive() {
+						costReduction = costBasis
+					}
+					if holding.Shares.IsPositive() && holding.Value.IsPositive() {
+						if input.Value.GreaterThanOrEqual(holding.Value) {
+							sellShares = holding.Shares
+						} else {
+							sellShares = holding.Shares.Mul(input.Value).Div(holding.Value)
+						}
+					}
 				}
 			default:
 				return &httpError{status: consts.StatusBadRequest, msg: "需要提供股数或金额"}
 			}
 
-			var grossProceeds decimal.Decimal
-			if input.Shares.IsPositive() {
-				grossProceeds = input.Shares.Mul(input.Price)
-			} else {
-				grossProceeds = input.Value
-			}
 			if input.Fee.IsPositive() && !input.Fee.LessThan(grossProceeds) {
 				return &httpError{status: consts.StatusBadRequest, msg: "手续费不能超过卖出收入"}
 			}
@@ -136,32 +172,17 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			if input.Date != nil && !input.Date.IsZero() {
 				sellDate = *input.Date
 			}
-			var sellPrice decimal.Decimal
-			if input.Shares.IsPositive() {
-				sellPrice = input.Price
-			}
 
 			sellLot := models.HoldingLot{
-				ID:        uuid.New(),
-				HoldingID: holding.ID,
-				Type:      "sell",
-				Date:      sellDate,
-				CostPrice: sellPrice,
-				Cost:      costReduction,
-				Fee:       input.Fee,
-			}
-			if input.Shares.IsPositive() {
-				sellLot.Shares = input.Shares
-				sellLot.ValueAdded = input.Shares.Mul(input.Price)
-			} else {
-				sellLot.ValueAdded = input.Value
-				if holding.Shares.IsPositive() && holding.Value.IsPositive() {
-					if input.Value.GreaterThanOrEqual(holding.Value) {
-						sellLot.Shares = holding.Shares
-					} else {
-						sellLot.Shares = holding.Shares.Mul(input.Value).Div(holding.Value)
-					}
-				}
+				ID:         uuid.New(),
+				HoldingID:  holding.ID,
+				Type:       "sell",
+				Date:       sellDate,
+				Shares:     sellShares,
+				CostPrice:  sellPrice,
+				Cost:       costReduction,
+				ValueAdded: grossProceeds,
+				Fee:        input.Fee,
 			}
 
 			lots = append(lots, sellLot)
