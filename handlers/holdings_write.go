@@ -59,6 +59,11 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 		if input.Symbol != "" && input.Market != "" {
 			input.Symbol = marketsource.NormalizeSymbol(input.Symbol, input.Market)
 		}
+		input.Name = strings.TrimSpace(input.Name)
+		if input.Symbol == "" && input.Name == "" {
+			c.JSON(consts.StatusBadRequest, map[string]string{"error": "手工资产名称不能为空"})
+			return
+		}
 
 		if input.AssetId == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "assetId 不能为空"})

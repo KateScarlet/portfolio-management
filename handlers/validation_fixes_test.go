@@ -150,3 +150,20 @@ func TestUpdateAndDeleteLot_RejectsOrphanDividendReinvestLot(t *testing.T) {
 		t.Fatalf("expected no available_funds created/refunded, got %d rows", fundCount)
 	}
 }
+
+func TestCreateHolding_RejectsEmptyManualName(t *testing.T) {
+	db := setupHoldingsTestDB(t)
+	c := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings", map[string]any{
+		"assetId":  "cash",
+		"symbol":   "",
+		"name":     "   ",
+		"currency": "CNY",
+		"shares":   "0",
+		"cost":     "0",
+		"value":    "0",
+	})
+	CreateHolding(db)(context.Background(), c)
+	if c.Response.StatusCode() != 400 {
+		t.Fatalf("expected 400 for manual holding with empty name, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
+	}
+}

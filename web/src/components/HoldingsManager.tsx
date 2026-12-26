@@ -145,6 +145,16 @@ export default function HoldingsManager({
     [apiAccountIds]
   )
 
+  const getManualHoldingIds = useCallback(
+    (h: MergedHolding) => {
+      if (h.accounts && h.accounts.length > 0) {
+        return h.accounts.filter((a) => !apiAccountIds.has(a.accountId)).map((a) => a.holdingId)
+      }
+      return apiAccountIds.has(h.accountId) ? [] : [h.id]
+    },
+    [apiAccountIds]
+  )
+
   const refreshHoldings = useCallback(
     async (errorFallback: string) => {
       try {
@@ -608,6 +618,7 @@ export default function HoldingsManager({
         <DividendModal
           portfolioId={portfolioId}
           holding={dividendHolding}
+          accounts={accounts}
           onConfirm={handleDividendConfirm}
           onClose={() => setDividendHolding(null)}
         />
@@ -616,13 +627,22 @@ export default function HoldingsManager({
       {deletingHolding && (
         <ConfirmDialog
           title="删除资产"
-          message={
-            deletingHolding.accounts && deletingHolding.accounts.length > 1
-              ? `确定删除 ${deletingHolding.name || deletingHolding.symbol || "此资产"}（包含全部 ${deletingHolding.accounts.length} 个账户的持仓）？此操作不可撤销。`
-              : `确定删除 ${deletingHolding.name || deletingHolding.symbol || "此资产"}？此操作不可撤销。`
-          }
+          message={(() => {
+            const manualIds = getManualHoldingIds(deletingHolding)
+            const hasAPIAccounts = Boolean(
+              deletingHolding.accounts?.some((a) => apiAccountIds.has(a.accountId))
+            )
+            const label = deletingHolding.name || deletingHolding.symbol || "此资产"
+            if (hasAPIAccounts) {
+              return `确定删除 ${label} 的手工账户持仓（共 ${manualIds.length} 个手工账户）？API 托管账户持仓将保留。此操作不可撤销。`
+            }
+            if (deletingHolding.accounts && deletingHolding.accounts.length > 1) {
+              return `确定删除 ${label}（包含全部 ${deletingHolding.accounts.length} 个账户的持仓）？此操作不可撤销。`
+            }
+            return `确定删除 ${label}？此操作不可撤销。`
+          })()}
           onConfirm={async () => {
-            const ids = getHoldingIds(deletingHolding)
+            const ids = getManualHoldingIds(deletingHolding)
             setDeletingHolding(null)
             try {
               for (const hid of ids) {
@@ -714,6 +734,7 @@ export default function HoldingsManager({
               portfolioId={portfolioId}
               holding={h}
               dividend={editingDividend}
+              accounts={accounts}
               onConfirm={async () => {
                 setEditingDividend(null)
                 try {

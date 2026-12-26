@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from "react"
 import Decimal from "decimal.js"
 import { Coins } from "lucide-react"
-import { Dividend, Holding, MergedHolding, MergedHoldingAccount } from "../types"
+import { Account, Dividend, Holding, MergedHolding, MergedHoldingAccount } from "../types"
 import * as api from "../api"
 import { cn, localDateInputToISOString, toLocalDateInputValue } from "../utils"
 import { useToast } from "./toast-context"
@@ -14,6 +14,7 @@ interface DividendModalProps {
   dividend?: Dividend
   onConfirm: (savedDividend: Dividend) => void | Promise<void>
   onClose: () => void
+  accounts?: Account[]
 }
 
 function parseDecimal(value: string): Decimal | null {
@@ -31,9 +32,15 @@ export default function DividendModal({
   dividend,
   onConfirm,
   onClose,
+  accounts = [],
 }: DividendModalProps) {
-  const mergedAccounts: MergedHoldingAccount[] =
+  const apiAccountIds = new Set(accounts.filter((a) => a.managementType === "api").map((a) => a.id))
+  const allMergedAccounts: MergedHoldingAccount[] =
     ("accounts" in holding ? (holding as MergedHolding).accounts : null) || []
+  const mergedAccounts =
+    apiAccountIds.size > 0
+      ? allMergedAccounts.filter((a) => !apiAccountIds.has(a.accountId))
+      : allMergedAccounts
   const [selectedHoldingId, setSelectedHoldingId] = useState(
     dividend?.holdingId || (mergedAccounts.length > 0 ? mergedAccounts[0].holdingId : holding.id)
   )

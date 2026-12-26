@@ -173,6 +173,19 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 				sellDate = *input.Date
 			}
 
+			var valuationLot *models.HoldingLot
+			if holding.Symbol == "" && input.Shares.IsPositive() && sellShares.Equal(holding.Shares) && grossProceeds.LessThan(holding.Value) {
+				valuationLot = &models.HoldingLot{
+					ID:         uuid.New(),
+					HoldingID:  holding.ID,
+					Type:       "valuation",
+					Date:       sellDate,
+					Cost:       decimal.Zero,
+					ValueAdded: grossProceeds.Sub(holding.Value),
+					Source:     "valuation",
+				}
+			}
+
 			sellLot := models.HoldingLot{
 				ID:         uuid.New(),
 				HoldingID:  holding.ID,
@@ -185,6 +198,9 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 				Fee:        input.Fee,
 			}
 
+			if valuationLot != nil {
+				lots = append(lots, *valuationLot)
+			}
 			lots = append(lots, sellLot)
 			if err := models.ValidateLotsTimeline(holding.Symbol, lots); err != nil {
 				return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
@@ -206,6 +222,11 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			}
 			if err := tx.Model(&holding).Updates(updates).Error; err != nil {
 				return err
+			}
+			if valuationLot != nil {
+				if err := models.CreateLot(tx, valuationLot); err != nil {
+					return err
+				}
 			}
 			if err := models.CreateLot(tx, &sellLot); err != nil {
 				return err

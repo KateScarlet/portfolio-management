@@ -234,9 +234,16 @@ describe("BuyModal", () => {
     )
   })
 
-  it("buys manual holding by amount and defaults value to amount when blank", async () => {
+  it("buys manual holding without shares by amount and defaults value to amount when blank", async () => {
     vi.clearAllMocks()
-    const manualHolding: Holding = { ...baseHolding, symbol: "", market: "", currency: "CNY" }
+    const manualHolding: Holding = {
+      ...baseHolding,
+      symbol: "",
+      market: "",
+      currency: "CNY",
+      shares: "0",
+      value: "0",
+    }
     vi.mocked(api.createHolding).mockResolvedValue(manualHolding)
 
     render(
@@ -264,5 +271,66 @@ describe("BuyModal", () => {
         value: "1000",
       })
     )
+  })
+
+  it("computes shares when buying a share-tracked manual holding by amount", async () => {
+    vi.clearAllMocks()
+    const manualHolding: Holding = {
+      ...baseHolding,
+      symbol: "",
+      market: "",
+      currency: "CNY",
+      shares: "100",
+      value: "1000",
+    }
+    vi.mocked(api.createHolding).mockResolvedValue(manualHolding)
+
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={manualHolding}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "按金额" }))
+    const inputs = screen.getAllByRole("spinbutton")
+    // inputs[0]: 买入金额, inputs[1]: 买入单价 (prefilled with 1000 / 100 = 10)
+    expect(inputs[1]).toHaveValue(10)
+    fireEvent.change(inputs[0], { target: { value: "500" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+
+    await waitFor(() => expect(api.createHolding).toHaveBeenCalled())
+    expect(api.createHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        shares: "50",
+        price: "10",
+        costPrice: "10",
+        cost: "500",
+        value: "500",
+      })
+    )
+  })
+
+  it("clears untouched auto-filled holding price when switching costCurrency", () => {
+    vi.clearAllMocks()
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={baseHolding}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    const inputs = screen.getAllByRole("spinbutton")
+    expect(inputs[1]).toHaveValue(10)
+    fireEvent.change(screen.getByDisplayValue("USD"), { target: { value: "CNY" } })
+    expect(inputs[1]).toHaveValue(null)
+
+    fireEvent.change(screen.getByDisplayValue("CNY"), { target: { value: "USD" } })
+    expect(inputs[1]).toHaveValue(10)
   })
 })

@@ -311,4 +311,86 @@ describe("SellModal", () => {
     )
     expect(screen.getByRole("button", { name: "按份额" })).toBeDisabled()
   })
+
+  it("filters out API-managed accounts from mixed merged holdings", async () => {
+    vi.clearAllMocks()
+    const mixedHolding: MergedHolding = {
+      id: "holding-api",
+      portfolioId: "portfolio-1",
+      assetId: "stocks",
+      symbol: "AAPL.US",
+      name: "Apple",
+      market: "US",
+      currency: "USD",
+      shares: "30",
+      price: "150",
+      value: "4500",
+      cost: "3000",
+      accountId: "acc-api",
+      accounts: [
+        {
+          holdingId: "holding-api",
+          accountId: "acc-api",
+          accountName: "Schwab API",
+          shares: "10",
+          cost: "1000",
+          value: "1500",
+        },
+        {
+          holdingId: "holding-manual",
+          accountId: "acc-manual",
+          accountName: "Manual Broker",
+          shares: "20",
+          cost: "2000",
+          value: "3000",
+        },
+      ],
+    }
+    vi.mocked(api.sellHolding).mockResolvedValue({
+      soldHolding: mixedHolding,
+      availableFunds: "3000",
+    })
+
+    render(
+      <SellModal
+        portfolioId="portfolio-1"
+        holding={mixedHolding}
+        displayCurrency="USD"
+        accounts={[
+          {
+            id: "acc-api",
+            userId: "u1",
+            name: "Schwab API",
+            managementType: "api",
+            isDefault: false,
+            createdAt: "",
+          },
+          {
+            id: "acc-manual",
+            userId: "u1",
+            name: "Manual Broker",
+            managementType: "manual",
+            isDefault: true,
+            createdAt: "",
+          },
+        ]}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText("卖出份额 (最多: 20)")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "确认卖出" }))
+
+    await waitFor(() => expect(api.sellHolding).toHaveBeenCalled())
+    expect(api.sellHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      "holding-manual",
+      "20",
+      "150",
+      "0",
+      "0",
+      expect.any(String)
+    )
+  })
 })

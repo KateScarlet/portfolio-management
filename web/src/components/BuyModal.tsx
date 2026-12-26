@@ -36,14 +36,39 @@ export default function BuyModal({
   accountId: selectedAccountId,
 }: BuyModalProps) {
   const isSymbolBased = !!holding.symbol
+  const holdingCurrency = holding.currency || "CNY"
+  const initialHoldingPrice = holding.price ? holding.price.toString() : ""
   const validHoldingAccountId =
     holding.accountId && holding.accountId !== NIL_UUID ? holding.accountId : ""
+
+  const existingManualShares = (() => {
+    try {
+      const d = new Decimal(String(holding.shares || "0"))
+      return d.isFinite() && d.gt(0) ? d : null
+    } catch {
+      return null
+    }
+  })()
+  const manualHasExistingShares = !isSymbolBased && existingManualShares !== null
+  const initialManualRefPrice = (() => {
+    if (!manualHasExistingShares || !existingManualShares) return ""
+    try {
+      const val = new Decimal(String(holding.value || "0"))
+      if (val.isFinite() && val.gt(0)) {
+        return val.div(existingManualShares).toDecimalPlaces(6).toString()
+      }
+    } catch {
+      // ignore
+    }
+    return ""
+  })()
 
   const [buyMode, setBuyMode] = useState<TradeMode>("shares")
   const [buyShares, setBuyShares] = useState("")
   const [buyAmount, setBuyAmount] = useState("")
-  const [buyPrice, setBuyPrice] = useState(holding.price ? holding.price.toString() : "")
-  const [costCurrency, setCostCurrency] = useState(holding.currency || "CNY")
+  const [buyPrice, setBuyPrice] = useState(initialHoldingPrice)
+  const [buyPriceTouched, setBuyPriceTouched] = useState(false)
+  const [costCurrency, setCostCurrency] = useState(holdingCurrency)
   const [buyFee, setBuyFee] = useState("")
   const [buyDate, setBuyDate] = useState(() => toLocalDateInputValue())
   const manualAccounts = accounts.filter((a) => a.managementType !== "api")
@@ -58,7 +83,15 @@ export default function BuyModal({
   const [manualPrice, setManualPrice] = useState("")
   const [manualShares, setManualShares] = useState("")
   const [manualAmount, setManualAmount] = useState("")
+  const [manualAmountPrice, setManualAmountPrice] = useState(initialManualRefPrice)
   const [manualValue, setManualValue] = useState("")
+
+  const handleCostCurrencyChange = (nextCurrency: string) => {
+    setCostCurrency(nextCurrency)
+    if (!buyPriceTouched) {
+      setBuyPrice(nextCurrency === holdingCurrency ? initialHoldingPrice : "")
+    }
+  }
 
   const titleId = useId()
   const [submitting, setSubmitting] = useState(false)
@@ -85,6 +118,8 @@ export default function BuyModal({
   const parsedBuyPrice = tryDecimal(buyPrice)
   const parsedManualPrice = tryDecimal(manualPrice)
   const parsedManualShares = tryDecimal(manualShares)
+  const parsedManualAmount = tryDecimal(manualAmount)
+  const parsedManualAmountPrice = tryDecimal(manualAmountPrice)
 
   const estimatedSymbolAmount =
     isSymbolBased &&
@@ -114,6 +149,16 @@ export default function BuyModal({
     parsedManualShares &&
     parsedManualShares.gt(0)
       ? parsedManualPrice.times(parsedManualShares)
+      : null
+
+  const estimatedManualAmountShares =
+    manualHasExistingShares &&
+    buyMode === "amount" &&
+    parsedManualAmount &&
+    parsedManualAmount.gt(0) &&
+    parsedManualAmountPrice &&
+    parsedManualAmountPrice.gt(0)
+      ? parsedManualAmount.div(parsedManualAmountPrice)
       : null
 
   const handleConfirm = async () => {
@@ -251,6 +296,18 @@ export default function BuyModal({
         return
       }
 
+      let computedShares = "0"
+      let computedPrice = "0"
+      if (manualHasExistingShares) {
+        const unitPrice = tryDecimal(manualAmountPrice)
+        if (!unitPrice || !unitPrice.gt(0)) {
+          showToast("当前持仓已有份额，按金额买入时请输入大于 0 的买入单价", "error")
+          return
+        }
+        computedShares = amountNum.div(unitPrice).toString()
+        computedPrice = unitPrice.toString()
+      }
+
       const val = manualValue.trim() ? tryDecimal(manualValue) : amountNum
       if (!val || val.isNegative() || val.isZero()) {
         showToast("请输入有效的当前价值", "error")
@@ -264,10 +321,10 @@ export default function BuyModal({
           symbol: "",
           name: holding.name,
           market: holding.market,
-          currency: holding.currency || "CNY",
-          shares: "0",
-          price: "0",
-          costPrice: "0",
+          currency: holdingCurrency,
+          shares: computedShares,
+          price: computedPrice,
+          costPrice: computedPrice,
           value: val.toString(),
           cost: amountNum.toString(),
           fee: feeNum.toString(),
@@ -368,12 +425,15 @@ export default function BuyModal({
               </div>
               <div className="flex flex-col gap-1.5">
                 <label className={LABEL_CLASS}>
-                  买入单价 {holding.price && holding.price !== "0" && `(当前: ${holding.price})`}
+                  买入单价{" "}
+                  {holding.price &&
+                    holding.price !== "0" &&
+                    `(当前: ${holding.price} ${holdingCurrency})`}
                 </label>
                 <div className="flex w-full">
                   <select
                     value={costCurrency}
-                    onChange={(e) => setCostCurrency(e.target.value)}
+                    onChange={(e) => handleCostCurrencyChange(e.target.value)}
                     className="h-10 w-20 shrink-0 rounded-l-xl border border-r-0 border-[#DCE0E8] bg-[#FAFBFD] px-2.5 text-base font-medium text-[#374151] outline-none transition-all hover:border-[#BFC6D2] focus:z-10 focus:border-[#14161A] focus:ring-3 focus:ring-[#14161A]/8 sm:text-xs"
                   >
                     {currencyOptions.map((cur) => (
@@ -386,7 +446,10 @@ export default function BuyModal({
                     type="number"
                     inputMode="decimal"
                     value={buyPrice}
-                    onChange={(e) => setBuyPrice(e.target.value)}
+                    onChange={(e) => {
+                      setBuyPriceTouched(true)
+                      setBuyPrice(e.target.value)
+                    }}
                     placeholder="均价"
                     className={cn(INPUT_CLASS, "min-w-0 rounded-l-none font-mono")}
                   />
@@ -408,7 +471,7 @@ export default function BuyModal({
                 <div className="flex w-full">
                   <select
                     value={costCurrency}
-                    onChange={(e) => setCostCurrency(e.target.value)}
+                    onChange={(e) => handleCostCurrencyChange(e.target.value)}
                     className="h-10 w-20 shrink-0 rounded-l-xl border border-r-0 border-[#DCE0E8] bg-[#FAFBFD] px-2.5 text-base font-medium text-[#374151] outline-none transition-all hover:border-[#BFC6D2] focus:z-10 focus:border-[#14161A] focus:ring-3 focus:ring-[#14161A]/8 sm:text-xs"
                   >
                     {currencyOptions.map((cur) => (
@@ -430,13 +493,18 @@ export default function BuyModal({
               <div className="flex flex-col gap-1.5">
                 <label className={LABEL_CLASS}>
                   买入单价 ({costCurrency})
-                  {holding.price && holding.price !== "0" && ` (当前: ${holding.price})`}
+                  {holding.price &&
+                    holding.price !== "0" &&
+                    ` (当前: ${holding.price} ${holdingCurrency})`}
                 </label>
                 <input
                   type="number"
                   inputMode="decimal"
                   value={buyPrice}
-                  onChange={(e) => setBuyPrice(e.target.value)}
+                  onChange={(e) => {
+                    setBuyPriceTouched(true)
+                    setBuyPrice(e.target.value)
+                  }}
                   placeholder="均价"
                   className={cn(INPUT_CLASS, "font-mono")}
                 />
@@ -511,6 +579,29 @@ export default function BuyModal({
                 className={cn(INPUT_CLASS, "font-mono")}
               />
             </div>
+            {manualHasExistingShares && (
+              <div className="flex flex-col gap-1.5">
+                <label className={LABEL_CLASS}>
+                  买入单价{initialManualRefPrice ? ` (参考: ${initialManualRefPrice})` : ""}
+                </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={manualAmountPrice}
+                  onChange={(e) => setManualAmountPrice(e.target.value)}
+                  placeholder="用于换算新增份额"
+                  className={cn(INPUT_CLASS, "font-mono")}
+                />
+                {estimatedManualAmountShares && (
+                  <p className="text-xs text-[#6B7280]">
+                    预计新增份额:{" "}
+                    <span className="font-mono font-medium text-[#14161A]">
+                      {estimatedManualAmountShares.toDecimalPlaces(8).toString()}
+                    </span>
+                  </p>
+                )}
+              </div>
+            )}
             <div className="flex flex-col gap-1.5">
               <label className={LABEL_CLASS}>当前价值 (选填)</label>
               <input
@@ -536,7 +627,10 @@ export default function BuyModal({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label className={LABEL_CLASS}>手续费 (选填)</label>
+          <label className={LABEL_CLASS}>
+            手续费 ({isSymbolBased && costCurrency !== holdingCurrency ? `${costCurrency}, ` : ""}
+            选填)
+          </label>
           <input
             type="number"
             inputMode="decimal"

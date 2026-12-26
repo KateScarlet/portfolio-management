@@ -145,4 +145,73 @@ describe("DividendModal", () => {
       })
     )
   })
+
+  it("filters out API-managed accounts when recording dividend on mixed merged holding", async () => {
+    const mixed: MergedHolding = {
+      ...holding,
+      id: "holding-api",
+      accountId: "acc-api",
+      accounts: [
+        {
+          holdingId: "holding-api",
+          accountId: "acc-api",
+          accountName: "API Broker",
+          shares: "4",
+          cost: "80",
+          value: "80",
+        },
+        {
+          holdingId: "holding-manual",
+          accountId: "acc-manual",
+          accountName: "Manual Broker",
+          shares: "6",
+          cost: "120",
+          value: "120",
+        },
+      ],
+    }
+    vi.mocked(api.recordDividend).mockResolvedValue({
+      ...dividendResult(),
+      holdingId: "holding-manual",
+    })
+
+    render(
+      <DividendModal
+        portfolioId="portfolio-1"
+        holding={mixed}
+        accounts={[
+          {
+            id: "acc-api",
+            userId: "u1",
+            name: "API Broker",
+            managementType: "api",
+            isDefault: false,
+            createdAt: "",
+          },
+          {
+            id: "acc-manual",
+            userId: "u1",
+            name: "Manual Broker",
+            managementType: "manual",
+            isDefault: true,
+            createdAt: "",
+          },
+        ]}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.change(screen.getByLabelText("分红总额"), { target: { value: "50" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认" }))
+
+    await waitFor(() => expect(api.recordDividend).toHaveBeenCalled())
+    expect(api.recordDividend).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        holdingId: "holding-manual",
+        grossAmount: "50",
+      })
+    )
+  })
 })

@@ -73,12 +73,17 @@ export default function AddHoldingForm({
     if (submitting) return
 
     if (isManual) {
+      const trimmedName = name.trim()
+      if (!trimmedName) {
+        showToast("请输入资产名称", "error")
+        return
+      }
       setSubmitting(true)
       try {
         await onAddHolding({
           assetId,
           symbol: "",
-          name: name.trim(),
+          name: trimmedName,
           market: "",
           currency,
           shares: "0",

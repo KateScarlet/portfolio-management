@@ -385,6 +385,26 @@ func TestSellHolding_ManualHoldingByShares(t *testing.T) {
 	if cOver.Response.StatusCode() != 400 {
 		t.Fatalf("expected 400 when share sell exceeds manual holding value, got %d: %s", cOver.Response.StatusCode(), cOver.Response.Body())
 	}
+
+	// Full liquidation of remaining 8 shares at a lower price (80) clears both shares and value to 0
+	cClear := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/sell", map[string]any{
+		"shares": "8",
+		"price":  "80",
+	})
+	cClear.Params = append(cClear.Params, param.Param{Key: "id", Value: h.ID.String()})
+	SellHolding(db)(context.Background(), cClear)
+	if cClear.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 when fully liquidating manual holding by shares at lower price, got %d: %s", cClear.Response.StatusCode(), cClear.Response.Body())
+	}
+	if err := db.First(&updated, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Shares.IsZero() {
+		t.Errorf("expected 0 remaining shares after full sell, got %s", updated.Shares)
+	}
+	if !updated.Value.IsZero() {
+		t.Errorf("expected 0 remaining value after full sell, got %s", updated.Value)
+	}
 }
 
 func TestSellHolding_SymbolHoldingByAmount(t *testing.T) {

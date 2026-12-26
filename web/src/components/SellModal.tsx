@@ -43,9 +43,15 @@ export default function SellModal({
   displayCurrency,
   onConfirm,
   onClose,
+  accounts = [],
 }: SellModalProps) {
-  const mergedAccounts: MergedHoldingAccount[] =
+  const apiAccountIds = new Set(accounts.filter((a) => a.managementType === "api").map((a) => a.id))
+  const allMergedAccounts: MergedHoldingAccount[] =
     ("accounts" in holding ? (holding as MergedHolding).accounts : null) || []
+  const mergedAccounts =
+    apiAccountIds.size > 0
+      ? allMergedAccounts.filter((a) => !apiAccountIds.has(a.accountId))
+      : allMergedAccounts
   const initialAccountId =
     mergedAccounts.length > 0
       ? mergedAccounts[0].accountId
