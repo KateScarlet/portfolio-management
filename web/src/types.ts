@@ -203,14 +203,14 @@ export interface AssetInfo {
 
 export interface HoldingLot {
   id: string
-  type?: string // 'sell' for sell records, empty/undefined for buy
+  type?: string // 'sell' for sell records, 'valuation' for valuation adjustments, empty/undefined for buy
   date: string
   shares: string
   costPrice?: string
   cost?: string
   valueAdded?: string
   fee?: string // 手续费
-  source?: "trade" | "dividend_reinvest"
+  source?: "trade" | "dividend_reinvest" | "valuation" | "api_sync" | "api_cost_override"
 }
 
 export interface Holding {

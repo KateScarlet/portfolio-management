@@ -333,4 +333,56 @@ describe("BuyModal", () => {
     fireEvent.change(screen.getByDisplayValue("CNY"), { target: { value: "USD" } })
     expect(inputs[1]).toHaveValue(10)
   })
+
+  it("updates manual share requirement and ref price when switching target account", async () => {
+    vi.clearAllMocks()
+    const manualHolding: Holding = {
+      ...baseHolding,
+      symbol: "",
+      market: "",
+      currency: "CNY",
+      shares: "100",
+      value: "1000",
+      accountId: "acc-1",
+    }
+    vi.mocked(api.createHolding).mockResolvedValue(manualHolding)
+
+    render(
+      <BuyModal
+        portfolioId="portfolio-1"
+        holding={manualHolding}
+        accounts={[
+          { id: "acc-1", userId: "u1", name: "Account 1", isDefault: true, createdAt: "" },
+          { id: "acc-2", userId: "u1", name: "Account 2", isDefault: false, createdAt: "" },
+        ]}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "按金额" }))
+    // Initially on acc-1 (100 shares, value 1000 -> ref price 10)
+    expect(screen.getByText(/买入单价 \(参考: 10\)/)).toBeInTheDocument()
+
+    // Switch to acc-2 which does not hold this asset yet -> unit price input should disappear
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "acc-2" } })
+    expect(screen.queryByText(/买入单价/)).not.toBeInTheDocument()
+
+    const inputs = screen.getAllByRole("spinbutton")
+    fireEvent.change(inputs[0], { target: { value: "500" } })
+    fireEvent.click(screen.getByRole("button", { name: "确认买入" }))
+
+    await waitFor(() => expect(api.createHolding).toHaveBeenCalled())
+    expect(api.createHolding).toHaveBeenCalledWith(
+      "portfolio-1",
+      expect.objectContaining({
+        accountId: "acc-2",
+        shares: "0",
+        price: "0",
+        costPrice: "0",
+        cost: "500",
+        value: "500",
+      })
+    )
+  })
 })

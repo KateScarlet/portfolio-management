@@ -209,13 +209,6 @@ export default function SellModal({
         return
       }
       const grossProceeds = sShares.times(sPrice)
-      if (!isSymbolBased && grossProceeds.greaterThan(maxValue)) {
-        showToast(
-          `卖出金额不能超过持有值 ${formatCurrencyByCode(maxValue, holdingCurrency)}，请先更新持仓估值`,
-          "error"
-        )
-        return
-      }
       if (parsedFee.gt(0) && !parsedFee.lessThan(grossProceeds)) {
         showToast("手续费不能超过卖出收入", "error")
         return

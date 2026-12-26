@@ -103,6 +103,48 @@ func changeAvailableFund(tx *gorm.DB, userID, portfolioID uuid.UUID, currency st
 	return nil
 }
 
+func rebalanceCrossPortfolioDividendPrincipal(tx *gorm.DB, userID, fundPortfolioID, holdingPortfolioID, holdingID uuid.UUID, currency string, cashDelta decimal.Decimal) error {
+	if fundPortfolioID == holdingPortfolioID || cashDelta.IsZero() {
+		return nil
+	}
+	currency = normalizeCurrency(currency)
+	if currency == "" {
+		currency = "CNY"
+	}
+	fundType := "transfer_in"
+	holdingType := "transfer_out"
+	amt := cashDelta
+	if cashDelta.IsNegative() {
+		fundType = "transfer_out"
+		holdingType = "transfer_in"
+		amt = cashDelta.Abs()
+	}
+	if err := tx.Create(&models.FundTransaction{
+		ID:                uuid.New(),
+		UserID:            userID,
+		PortfolioID:       fundPortfolioID,
+		Type:              fundType,
+		Amount:            amt,
+		Currency:          currency,
+		TargetPortfolioID: &holdingPortfolioID,
+		HoldingID:         &holdingID,
+		Note:              "跨组合分红调整本金对冲",
+	}).Error; err != nil {
+		return err
+	}
+	return tx.Create(&models.FundTransaction{
+		ID:                uuid.New(),
+		UserID:            userID,
+		PortfolioID:       holdingPortfolioID,
+		Type:              holdingType,
+		Amount:            amt,
+		Currency:          currency,
+		TargetPortfolioID: &fundPortfolioID,
+		HoldingID:         &holdingID,
+		Note:              "跨组合分红调整本金对冲",
+	}).Error
+}
+
 func ensureReinvestmentReversible(tx *gorm.DB, dividend models.Dividend) error {
 	if dividend.Type != DividendTypeReinvest || dividend.HoldingLotID == nil {
 		return nil
@@ -325,6 +367,9 @@ func UpdateDividend(db *gorm.DB) app.HandlerFunc {
 				if err := changeAvailableFund(tx, user.UserID, fundPortfolioID, dividend.Currency, cashDelta); err != nil {
 					return err
 				}
+				if err := rebalanceCrossPortfolioDividendPrincipal(tx, user.UserID, fundPortfolioID, portfolioID, holding.ID, dividend.Currency, cashDelta); err != nil {
+					return err
+				}
 			}
 
 			if !isUnlinkedSynced {
@@ -460,6 +505,9 @@ func DeleteDividend(db *gorm.DB) app.HandlerFunc {
 						return err
 					}
 					if err := changeAvailableFund(tx, user.UserID, fundPortfolioID, dividend.Currency, dividend.NetAmount.Neg()); err != nil {
+						return err
+					}
+					if err := rebalanceCrossPortfolioDividendPrincipal(tx, user.UserID, fundPortfolioID, portfolioID, holding.ID, dividend.Currency, dividend.NetAmount.Neg()); err != nil {
 						return err
 					}
 				}

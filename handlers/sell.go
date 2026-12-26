@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"errors"
+	"sort"
+	"strings"
 	"time"
 	"uuid"
 
@@ -21,6 +23,111 @@ type SellRequest struct {
 	Value  decimal.Decimal `json:"value"`
 	Fee    decimal.Decimal `json:"fee"`
 	Date   *time.Time      `json:"date,omitempty"`
+}
+
+const sellValuationExternalIDPrefix = "sell_valuation:"
+
+func sellValuationExternalID(sellLotID uuid.UUID) string {
+	return sellValuationExternalIDPrefix + sellLotID.String()
+}
+
+// reconcileManualSellValuations walks all lots for a manual holding chronologically and
+// creates, updates, or deletes sell-linked companion valuation lots so every share-based
+// sell revalues the position as of its own date (including after backdated inserts/edits/deletes).
+func reconcileManualSellValuations(tx *gorm.DB, holdingID uuid.UUID) error {
+	allLots, err := models.LoadLots(tx, holdingID)
+	if err != nil {
+		return err
+	}
+
+	existingCompanions := make(map[string]models.HoldingLot)
+	nonCompanionLots := make([]models.HoldingLot, 0, len(allLots))
+	for i := range allLots {
+		lot := allLots[i]
+		if strings.HasPrefix(lot.ExternalID, sellValuationExternalIDPrefix) {
+			existingCompanions[lot.ExternalID] = lot
+			continue
+		}
+		nonCompanionLots = append(nonCompanionLots, lot)
+	}
+
+	sort.SliceStable(nonCompanionLots, func(i, j int) bool {
+		a := nonCompanionLots[i]
+		b := nonCompanionLots[j]
+		if !a.Date.Equal(b.Date) {
+			return a.Date.Before(b.Date)
+		}
+		aSell := a.Type == "sell"
+		bSell := b.Type == "sell"
+		if aSell != bSell {
+			return !aSell
+		}
+		return false
+	})
+
+	runningShares := decimal.Zero
+	runningValue := decimal.Zero
+	keptCompanions := make(map[string]bool)
+
+	for i := range nonCompanionLots {
+		lot := nonCompanionLots[i]
+		if lot.Type != "sell" {
+			runningShares = runningShares.Add(lot.Shares)
+			runningValue = runningValue.Add(lot.ValueAdded)
+			continue
+		}
+
+		extID := sellValuationExternalID(lot.ID)
+		existing, hasExisting := existingCompanions[extID]
+		isShareBasedSell := lot.Shares.IsPositive() && lot.ValueAdded.IsPositive() &&
+			(lot.CostPrice.IsPositive() || hasExisting)
+
+		if isShareBasedSell && runningShares.IsPositive() {
+			effectivePrice := lot.ValueAdded.Div(lot.Shares)
+			expectedValue := runningShares.Mul(effectivePrice)
+			diff := expectedValue.Sub(runningValue)
+			if !diff.IsZero() {
+				keptCompanions[extID] = true
+				if hasExisting {
+					if !existing.Date.Equal(lot.Date) || !existing.ValueAdded.Equal(diff) {
+						if err := tx.Model(&models.HoldingLot{}).
+							Where("id = ? AND holding_id = ?", existing.ID, holdingID).
+							Updates(map[string]any{"date": lot.Date, "value_added": diff}).Error; err != nil {
+							return err
+						}
+					}
+				} else {
+					newComp := &models.HoldingLot{
+						ID:         uuid.New(),
+						HoldingID:  holdingID,
+						Type:       "valuation",
+						Date:       lot.Date,
+						Cost:       decimal.Zero,
+						ValueAdded: diff,
+						Source:     "valuation",
+						ExternalID: extID,
+					}
+					if err := models.CreateLot(tx, newComp); err != nil {
+						return err
+					}
+				}
+				runningValue = expectedValue
+			}
+		}
+
+		runningShares = runningShares.Sub(lot.Shares)
+		runningValue = runningValue.Sub(lot.ValueAdded)
+	}
+
+	for extID, comp := range existingCompanions {
+		if !keptCompanions[extID] {
+			if err := tx.Where("id = ? AND holding_id = ?", comp.ID, holdingID).Delete(&models.HoldingLot{}).Error; err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func SellHolding(db *gorm.DB) app.HandlerFunc {
@@ -98,9 +205,6 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 					return &httpError{status: consts.StatusBadRequest, msg: "价格必须大于0"}
 				}
 				grossProceeds = input.Shares.Mul(input.Price)
-				if holding.Symbol == "" && grossProceeds.GreaterThan(holding.Value) {
-					return &httpError{status: consts.StatusBadRequest, msg: "卖出金额超过持仓市值，请先更新持仓估值"}
-				}
 				realizedValue = grossProceeds.Sub(input.Fee)
 				sellShares = input.Shares
 				sellPrice = input.Price
@@ -173,19 +277,6 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 				sellDate = *input.Date
 			}
 
-			var valuationLot *models.HoldingLot
-			if holding.Symbol == "" && input.Shares.IsPositive() && sellShares.Equal(holding.Shares) && grossProceeds.LessThan(holding.Value) {
-				valuationLot = &models.HoldingLot{
-					ID:         uuid.New(),
-					HoldingID:  holding.ID,
-					Type:       "valuation",
-					Date:       sellDate,
-					Cost:       decimal.Zero,
-					ValueAdded: grossProceeds.Sub(holding.Value),
-					Source:     "valuation",
-				}
-			}
-
 			sellLot := models.HoldingLot{
 				ID:         uuid.New(),
 				HoldingID:  holding.ID,
@@ -198,15 +289,22 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 				Fee:        input.Fee,
 			}
 
-			if valuationLot != nil {
-				lots = append(lots, *valuationLot)
+			if err := models.CreateLot(tx, &sellLot); err != nil {
+				return err
 			}
-			lots = append(lots, sellLot)
+			if holding.Symbol == "" {
+				if err := reconcileManualSellValuations(tx, holding.ID); err != nil {
+					return err
+				}
+			}
+			lots, err = models.LoadLots(tx, holding.ID)
+			if err != nil {
+				return err
+			}
 			if err := models.ValidateLotsTimeline(holding.Symbol, lots); err != nil {
 				return &httpError{status: consts.StatusBadRequest, msg: err.Error()}
 			}
 			changedLots := models.RecalcSellLotCosts(holding.Symbol, lots, uuid.Nil())
-			sellLot.Cost = lots[len(lots)-1].Cost
 			if err := recalcHoldingWithCashDividends(tx, &holding, lots); err != nil {
 				return err
 			}
@@ -223,18 +321,7 @@ func SellHolding(db *gorm.DB) app.HandlerFunc {
 			if err := tx.Model(&holding).Updates(updates).Error; err != nil {
 				return err
 			}
-			if valuationLot != nil {
-				if err := models.CreateLot(tx, valuationLot); err != nil {
-					return err
-				}
-			}
-			if err := models.CreateLot(tx, &sellLot); err != nil {
-				return err
-			}
 			for i := range changedLots {
-				if changedLots[i].ID == sellLot.ID {
-					continue
-				}
 				if err := tx.Model(&models.HoldingLot{}).
 					Where("id = ? AND holding_id = ?", changedLots[i].ID, holding.ID).
 					Update("cost", changedLots[i].Cost).Error; err != nil {

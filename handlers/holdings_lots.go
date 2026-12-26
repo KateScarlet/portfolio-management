@@ -112,7 +112,10 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 				}
 				return err
 			}
-			if input.ValueAdded != nil && input.ValueAdded.IsNegative() && existingLot.Source != "valuation" {
+			if existingLot.Type == "valuation" || existingLot.Source == "valuation" {
+				return &httpError{status: consts.StatusConflict, msg: "估值调整记录不支持直接编辑，请通过更新持仓估值修改"}
+			}
+			if input.ValueAdded != nil && input.ValueAdded.IsNegative() {
 				return &httpError{status: consts.StatusBadRequest, msg: "交易记录市值变动不能为负数"}
 			}
 			if existingLot.Source == "dividend_reinvest" {
@@ -200,8 +203,26 @@ func UpdateLot(db *gorm.DB) app.HandlerFunc {
 				}
 			}
 
+			if holding.Symbol == "" && existingLot.Type == "sell" && input.CostPrice == nil && existingLot.CostPrice.IsPositive() {
+				newShares := existingLot.Shares
+				if input.Shares != nil {
+					newShares = *input.Shares
+				}
+				newValueAdded := existingLot.ValueAdded
+				if input.ValueAdded != nil {
+					newValueAdded = *input.ValueAdded
+				}
+				if newShares.IsPositive() && newValueAdded.IsPositive() {
+					updates["cost_price"] = newValueAdded.Div(newShares)
+				}
+			}
 			if err := tx.Model(&models.HoldingLot{}).Where("id = ? AND holding_id = ?", lotID, holding.ID).Updates(updates).Error; err != nil {
 				return err
+			}
+			if holding.Symbol == "" {
+				if err := reconcileManualSellValuations(tx, holding.ID); err != nil {
+					return err
+				}
 			}
 			remainingLots, err = models.LoadLots(tx, holding.ID)
 			if err != nil {
@@ -283,6 +304,9 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 				}
 				return err
 			}
+			if lot.Type == "valuation" || lot.Source == "valuation" {
+				return &httpError{status: consts.StatusConflict, msg: "估值调整记录不支持直接删除，请通过更新持仓估值修改"}
+			}
 			if lot.Source == "dividend_reinvest" {
 				return &httpError{status: consts.StatusConflict, msg: "分红再投资批次只能通过删除分红记录撤销"}
 			}
@@ -341,6 +365,11 @@ func DeleteLot(db *gorm.DB) app.HandlerFunc {
 
 			if err := tx.Where("id = ? AND holding_id = ?", lotID, holding.ID).Delete(&models.HoldingLot{}).Error; err != nil {
 				return err
+			}
+			if holding.Symbol == "" {
+				if err := reconcileManualSellValuations(tx, holding.ID); err != nil {
+					return err
+				}
 			}
 			remainingLots, err = models.LoadLots(tx, holding.ID)
 			if err != nil {

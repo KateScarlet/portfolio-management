@@ -375,20 +375,29 @@ func TestSellHolding_ManualHoldingByShares(t *testing.T) {
 		t.Errorf("expected 800 remaining value, got %s", updated.Value)
 	}
 
-	// Selling more value than remaining valuation returns 400
-	cOver := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/sell", map[string]any{
-		"shares": "8",
+	// Partial sell at a higher price (120) revalues remaining shares to 5 * 120 = 600
+	cPartialHigher := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/sell", map[string]any{
+		"shares": "3",
 		"price":  "120",
 	})
-	cOver.Params = append(cOver.Params, param.Param{Key: "id", Value: h.ID.String()})
-	SellHolding(db)(context.Background(), cOver)
-	if cOver.Response.StatusCode() != 400 {
-		t.Fatalf("expected 400 when share sell exceeds manual holding value, got %d: %s", cOver.Response.StatusCode(), cOver.Response.Body())
+	cPartialHigher.Params = append(cPartialHigher.Params, param.Param{Key: "id", Value: h.ID.String()})
+	SellHolding(db)(context.Background(), cPartialHigher)
+	if cPartialHigher.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 when partial share sell uses higher price, got %d: %s", cPartialHigher.Response.StatusCode(), cPartialHigher.Response.Body())
+	}
+	if err := db.First(&updated, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Shares.Equal(decimal.NewFromInt(5)) {
+		t.Errorf("expected 5 remaining shares, got %s", updated.Shares)
+	}
+	if !updated.Value.Equal(decimal.NewFromInt(600)) {
+		t.Errorf("expected 600 remaining value (5 * 120), got %s", updated.Value)
 	}
 
-	// Full liquidation of remaining 8 shares at a lower price (80) clears both shares and value to 0
+	// Full liquidation of remaining 5 shares at a lower price (80) clears both shares and value to 0
 	cClear := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/sell", map[string]any{
-		"shares": "8",
+		"shares": "5",
 		"price":  "80",
 	})
 	cClear.Params = append(cClear.Params, param.Param{Key: "id", Value: h.ID.String()})
@@ -459,5 +468,75 @@ func TestSellHolding_SymbolHoldingByAmount(t *testing.T) {
 	}
 	if !holding.Shares.IsZero() {
 		t.Errorf("expected 0 remaining shares after full sell, got %s", holding.Shares)
+	}
+}
+
+func TestSellHolding_ManualBackdatedShareSellWithSubsequentBuy(t *testing.T) {
+	db := setupTestDB(t)
+	h := models.Holding{
+		ID: uuid.New(), UserID: testUserID, PortfolioID: testPortfolioID, AccountID: ensureTestDefaultAccount(t, db),
+		AssetId: "cash", Symbol: "", Name: "Manual Backdated", Currency: "CNY",
+		Shares: decimal.NewFromInt(20), Value: decimal.NewFromInt(2000), Cost: decimal.NewFromInt(2000),
+	}
+	if err := db.Create(&h).Error; err != nil {
+		t.Fatal(err)
+	}
+	d1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	d2 := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	d3 := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+
+	// D1 buy 10 shares / 1000, D3 buy 10 shares / 1000.
+	if err := models.CreateLot(db, &models.HoldingLot{
+		ID: uuid.New(), HoldingID: h.ID, Type: "buy", Date: d1,
+		Shares: decimal.NewFromInt(10), Cost: decimal.NewFromInt(1000), ValueAdded: decimal.NewFromInt(1000),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := models.CreateLot(db, &models.HoldingLot{
+		ID: uuid.New(), HoldingID: h.ID, Type: "buy", Date: d3,
+		Shares: decimal.NewFromInt(10), Cost: decimal.NewFromInt(1000), ValueAdded: decimal.NewFromInt(1000),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Backdated D2 sell 5 shares @50 should only revalue D1's 10 shares (-500), not D3's 10 shares.
+	c := newUserCtx("POST", "/api/portfolios/"+testPortfolioID.String()+"/holdings/"+h.ID.String()+"/sell", map[string]any{
+		"shares": "5",
+		"price":  "50",
+		"date":   d2.Format(time.RFC3339),
+	})
+	c.Params = append(c.Params, param.Param{Key: "id", Value: h.ID.String()})
+	SellHolding(db)(context.Background(), c)
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("expected 200 for backdated manual share sell, got %d: %s", c.Response.StatusCode(), string(c.Response.Body()))
+	}
+
+	var updated models.Holding
+	if err := db.First(&updated, "id = ?", h.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Shares.Equal(decimal.NewFromInt(15)) {
+		t.Errorf("expected 15 remaining shares, got %s", updated.Shares)
+	}
+	if !updated.Value.Equal(decimal.NewFromInt(1250)) {
+		t.Errorf("expected 1250 remaining value (5*50 + 1000), got %s", updated.Value)
+	}
+	if !updated.Cost.Equal(decimal.NewFromInt(1500)) {
+		t.Errorf("expected 1500 remaining cost, got %s", updated.Cost)
+	}
+
+	var sellLot models.HoldingLot
+	if err := db.Where("holding_id = ? AND type = ?", h.ID, "sell").First(&sellLot).Error; err != nil {
+		t.Fatal(err)
+	}
+	var valLot models.HoldingLot
+	if err := db.Where("holding_id = ? AND type = ?", h.ID, "valuation").First(&valLot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if valLot.ExternalID != sellValuationExternalID(sellLot.ID) {
+		t.Errorf("expected valuation ExternalID=%q, got %q", sellValuationExternalID(sellLot.ID), valLot.ExternalID)
+	}
+	if !valLot.ValueAdded.Equal(decimal.NewFromInt(-500)) {
+		t.Errorf("expected valuation ValueAdded=-500, got %s", valLot.ValueAdded)
 	}
 }

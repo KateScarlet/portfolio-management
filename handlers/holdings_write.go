@@ -59,6 +59,10 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 		if input.Symbol != "" && input.Market != "" {
 			input.Symbol = marketsource.NormalizeSymbol(input.Symbol, input.Market)
 		}
+		input.Currency = normalizeCurrency(input.Currency)
+		if input.Currency == "" {
+			input.Currency = "CNY"
+		}
 		input.Name = strings.TrimSpace(input.Name)
 		if input.Symbol == "" && input.Name == "" {
 			c.JSON(consts.StatusBadRequest, map[string]string{"error": "手工资产名称不能为空"})
@@ -145,11 +149,11 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				if isRegisterOnly {
 					return &httpError{status: consts.StatusBadRequest, msg: "该资产已存在"}
 				}
-				inputCurrency := input.Currency
+				inputCurrency := normalizeCurrency(input.Currency)
 				if inputCurrency == "" {
 					inputCurrency = "CNY"
 				}
-				existingCurrency := existing.Currency
+				existingCurrency := normalizeCurrency(existing.Currency)
 				if existingCurrency == "" {
 					existingCurrency = "CNY"
 				}
@@ -233,7 +237,8 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 				input.ID = uuid.New()
 				input.UserID = user.UserID
 				input.PortfolioID = portfolioID
-				if strings.TrimSpace(input.Currency) == "" {
+				input.Currency = normalizeCurrency(input.Currency)
+				if input.Currency == "" {
 					input.Currency = "CNY"
 				}
 				created = true
@@ -278,7 +283,7 @@ func CreateHolding(db *gorm.DB) app.HandlerFunc {
 			if !isRegisterOnly {
 				addedCost := input.Cost.Add(input.Fee)
 				if addedCost.IsPositive() {
-					holdingCurrency := result.Currency
+					holdingCurrency := normalizeCurrency(result.Currency)
 					if holdingCurrency == "" {
 						holdingCurrency = "CNY"
 					}
@@ -464,7 +469,11 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 
 			effectiveSymbol := holding.Symbol
 			if symRaw, ok := safeUpdates["symbol"]; ok {
-				effectiveSymbol = fmt.Sprint(symRaw)
+				effectiveSymbol = strings.TrimSpace(fmt.Sprint(symRaw))
+				safeUpdates["symbol"] = effectiveSymbol
+			}
+			if (holding.Symbol == "") != (effectiveSymbol == "") {
+				return &httpError{status: consts.StatusBadRequest, msg: "不能在行情代码资产与手工资产之间切换 symbol"}
 			}
 			effectiveMarket := holding.Market
 			if marketRaw, ok := safeUpdates["market"]; ok {
@@ -510,9 +519,13 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 			effectiveName := holding.Name
 			if nameRaw, ok := safeUpdates["name"]; ok {
 				effectiveName = strings.TrimSpace(fmt.Sprint(nameRaw))
+				if effectiveSymbol == "" && effectiveName == "" {
+					return &httpError{status: consts.StatusBadRequest, msg: "手工资产名称不能为空"}
+				}
+				safeUpdates["name"] = effectiveName
 			}
 
-			if effectivePortfolioID != holding.PortfolioID || effectiveAccountID != holding.AccountID {
+			if effectivePortfolioID != holding.PortfolioID || effectiveAccountID != holding.AccountID || effectiveSymbol != holding.Symbol || (effectiveSymbol == "" && effectiveName != holding.Name) {
 				var dupCount int64
 				dupQuery := tx.Model(&models.Holding{}).Where(
 					"user_id = ? AND portfolio_id = ? AND account_id = ? AND id != ?",
@@ -615,7 +628,7 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				}
 				updatedSnapshotBuy := false
 				for i := range loadedLots {
-					if loadedLots[i].ExternalID == "" && loadedLots[i].Type != "sell" && loadedLots[i].Source != "dividend_reinvest" {
+					if loadedLots[i].ExternalID == "" && loadedLots[i].Type != "sell" && loadedLots[i].Type != "valuation" && loadedLots[i].Source != "dividend_reinvest" && loadedLots[i].Source != "valuation" {
 						loadedLots[i].CostPrice = newCostPrice
 						loadedLots[i].Cost = loadedLots[i].Shares.Mul(newCostPrice)
 						if isAPIManaged {

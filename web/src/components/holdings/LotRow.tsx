@@ -15,6 +15,7 @@ import {
   BADGE_BUY,
   BADGE_DIVIDEND,
   BADGE_SELL,
+  BADGE_VALUATION,
   BTN_PRIMARY,
   BTN_SECONDARY,
   INPUT_COMPACT_CLASS,
@@ -60,8 +61,9 @@ export default function LotRow({
   const [editingLotDate, setEditingLotDate] = useState("")
 
   const isSell = lot.type === "sell"
+  const isValuation = lot.type === "valuation" || lot.source === "valuation"
 
-  if (isEditing && !readOnly) {
+  if (isEditing && !readOnly && !isValuation) {
     return (
       <div className="rounded-xl border border-[#DCE0E8] bg-[#FAFBFD] p-3.5">
         <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-end sm:gap-3">
@@ -239,6 +241,8 @@ export default function LotRow({
       <span className="flex shrink-0 items-center gap-2">
         {isDividendReinvest ? (
           <span className={BADGE_DIVIDEND}>分红再投资</span>
+        ) : isValuation ? (
+          <span className={BADGE_VALUATION}>估值调整</span>
         ) : lot.type === "sell" ? (
           <span className={BADGE_SELL}>卖出</span>
         ) : (
@@ -258,6 +262,14 @@ export default function LotRow({
               {formatShares(lot.shares)}
             </span>
           </>
+        ) : isValuation ? (
+          <span className="text-[#14161A] sm:w-32 sm:text-right">
+            <span className="font-sans text-[#9AA2B1]">估值变动 </span>
+            <span className="privacy-sensitive">
+              {toDecimal(lot.valueAdded).gt(0) ? "+" : ""}
+              {formatCurrencyByCode(lot.valueAdded || 0, holding.currency || "CNY")}
+            </span>
+          </span>
         ) : (
           <>
             <span className="text-[#4B5262] sm:w-20 sm:text-right">
@@ -291,6 +303,8 @@ export default function LotRow({
             <span className="whitespace-nowrap px-2 text-[11px] text-[#9AA2B1]">API 只读</span>
           ) : isDividendReinvest ? (
             <span className="whitespace-nowrap px-2 text-[11px] text-[#9AA2B1]">分红记录管理</span>
+          ) : isValuation ? (
+            <span className="whitespace-nowrap px-2 text-[11px] text-[#9AA2B1]">持仓估值管理</span>
           ) : (
             <>
               <button

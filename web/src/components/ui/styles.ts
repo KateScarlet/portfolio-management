@@ -49,6 +49,9 @@ export const BADGE_SELL =
 export const BADGE_DIVIDEND =
   "inline-flex items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-inset ring-amber-600/20"
 
+export const BADGE_VALUATION =
+  "inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-inset ring-slate-500/20"
+
 export const ACTION_PILL =
   "inline-flex items-center rounded-md px-2.5 py-1.5 text-xs font-medium text-[#4B5262] transition-colors hover:bg-[#EEF0F4] hover:text-[#14161A] sm:px-2 sm:py-1"
 

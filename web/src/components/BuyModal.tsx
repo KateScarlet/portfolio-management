@@ -1,7 +1,7 @@
 import { useId, useState } from "react"
 import Decimal from "decimal.js"
 import { TrendingUp } from "lucide-react"
-import { Account, Holding } from "../types"
+import { Account, Holding, MergedHolding, MergedHoldingAccount } from "../types"
 import * as api from "../api"
 import {
   cn,
@@ -40,28 +40,55 @@ export default function BuyModal({
   const initialHoldingPrice = holding.price ? holding.price.toString() : ""
   const validHoldingAccountId =
     holding.accountId && holding.accountId !== NIL_UUID ? holding.accountId : ""
+  const mergedAccounts: MergedHoldingAccount[] =
+    ("accounts" in holding ? (holding as MergedHolding).accounts : null) || []
 
-  const existingManualShares = (() => {
+  const getManualAccountSnapshot = (targetAccountId: string) => {
+    if (mergedAccounts.length > 0) {
+      const matched = mergedAccounts.find((a) => a.accountId === targetAccountId)
+      return matched
+        ? { shares: String(matched.shares || "0"), value: String(matched.value || "0") }
+        : { shares: "0", value: "0" }
+    }
+    if (!targetAccountId || !validHoldingAccountId || targetAccountId === validHoldingAccountId) {
+      return { shares: String(holding.shares || "0"), value: String(holding.value || "0") }
+    }
+    return { shares: "0", value: "0" }
+  }
+
+  const parsePositiveDecimal = (raw: string): Decimal | null => {
     try {
-      const d = new Decimal(String(holding.shares || "0"))
+      const d = new Decimal(raw)
       return d.isFinite() && d.gt(0) ? d : null
     } catch {
       return null
     }
-  })()
-  const manualHasExistingShares = !isSymbolBased && existingManualShares !== null
-  const initialManualRefPrice = (() => {
-    if (!manualHasExistingShares || !existingManualShares) return ""
-    try {
-      const val = new Decimal(String(holding.value || "0"))
-      if (val.isFinite() && val.gt(0)) {
-        return val.div(existingManualShares).toDecimalPlaces(6).toString()
-      }
-    } catch {
-      // ignore
+  }
+
+  const computeManualRefPrice = (sharesStr: string, valueStr: string) => {
+    const s = parsePositiveDecimal(sharesStr)
+    const v = parsePositiveDecimal(valueStr)
+    if (s && v) {
+      return v.div(s).toDecimalPlaces(6).toString()
     }
     return ""
-  })()
+  }
+
+  const manualAccounts = accounts.filter((a) => a.managementType !== "api")
+  const initialAccountId =
+    selectedAccountId ||
+    (manualAccounts.some((a) => a.id === validHoldingAccountId) ? validHoldingAccountId : "") ||
+    manualAccounts.find((a) => a.isDefault)?.id ||
+    manualAccounts[0]?.id ||
+    ""
+  const [accountId, setAccountId] = useState(initialAccountId)
+
+  const currentManualSnapshot = getManualAccountSnapshot(accountId)
+  const existingManualShares = parsePositiveDecimal(currentManualSnapshot.shares)
+  const manualHasExistingShares = !isSymbolBased && existingManualShares !== null
+  const currentManualRefPrice = manualHasExistingShares
+    ? computeManualRefPrice(currentManualSnapshot.shares, currentManualSnapshot.value)
+    : ""
 
   const [buyMode, setBuyMode] = useState<TradeMode>("shares")
   const [buyShares, setBuyShares] = useState("")
@@ -71,20 +98,24 @@ export default function BuyModal({
   const [costCurrency, setCostCurrency] = useState(holdingCurrency)
   const [buyFee, setBuyFee] = useState("")
   const [buyDate, setBuyDate] = useState(() => toLocalDateInputValue())
-  const manualAccounts = accounts.filter((a) => a.managementType !== "api")
-  const [accountId, setAccountId] = useState(
-    selectedAccountId ||
-      (manualAccounts.some((a) => a.id === validHoldingAccountId) ? validHoldingAccountId : "") ||
-      manualAccounts.find((a) => a.isDefault)?.id ||
-      manualAccounts[0]?.id ||
-      ""
-  )
 
   const [manualPrice, setManualPrice] = useState("")
   const [manualShares, setManualShares] = useState("")
   const [manualAmount, setManualAmount] = useState("")
-  const [manualAmountPrice, setManualAmountPrice] = useState(initialManualRefPrice)
+  const [manualAmountPrice, setManualAmountPrice] = useState(() => {
+    if (isSymbolBased) return ""
+    const initSnap = getManualAccountSnapshot(initialAccountId)
+    return computeManualRefPrice(initSnap.shares, initSnap.value)
+  })
   const [manualValue, setManualValue] = useState("")
+
+  const handleAccountChange = (nextAccountId: string) => {
+    setAccountId(nextAccountId)
+    if (!isSymbolBased) {
+      const nextSnap = getManualAccountSnapshot(nextAccountId)
+      setManualAmountPrice(computeManualRefPrice(nextSnap.shares, nextSnap.value))
+    }
+  }
 
   const handleCostCurrencyChange = (nextCurrency: string) => {
     setCostCurrency(nextCurrency)
@@ -394,7 +425,7 @@ export default function BuyModal({
             <label className={LABEL_CLASS}>账户</label>
             <select
               value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
+              onChange={(e) => handleAccountChange(e.target.value)}
               className={INPUT_CLASS}
             >
               {accounts
@@ -582,7 +613,7 @@ export default function BuyModal({
             {manualHasExistingShares && (
               <div className="flex flex-col gap-1.5">
                 <label className={LABEL_CLASS}>
-                  买入单价{initialManualRefPrice ? ` (参考: ${initialManualRefPrice})` : ""}
+                  买入单价{currentManualRefPrice ? ` (参考: ${currentManualRefPrice})` : ""}
                 </label>
                 <input
                   type="number"
