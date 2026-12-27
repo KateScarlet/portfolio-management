@@ -216,7 +216,7 @@ func (c *Client) postToken(ctx context.Context, creds accountsync.Credentials, f
 	if err != nil {
 		return nil, fmt.Errorf("request schwab token: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -435,14 +435,14 @@ func encodeSyncCursor(cur syncCursor) string {
 	return string(b)
 }
 
-func mapAssetType(assetType string) (assetID, market string) {
+func mapAssetType(assetType string) string {
 	switch strings.ToUpper(strings.TrimSpace(assetType)) {
 	case "FIXED_INCOME":
-		return models.AssetBonds, "US"
+		return models.AssetBonds
 	case "CASH_EQUIVALENT":
-		return models.AssetCash, "US"
+		return models.AssetCash
 	default:
-		return models.AssetStocks, "US"
+		return models.AssetStocks
 	}
 }
 
@@ -550,7 +550,8 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		if rawSym == "" {
 			continue
 		}
-		assetID, market := mapAssetType(p.Instrument.AssetType)
+		assetID := mapAssetType(p.Instrument.AssetType)
+		market := "US"
 		normSym := normalizeSchwabSymbol(rawSym, p.Instrument.AssetType)
 		avgPrice := decimal.NewFromFloat(p.AveragePrice)
 		mktVal := decimal.NewFromFloat(p.MarketValue)
@@ -655,7 +656,8 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 				if qty.IsNegative() {
 					side = "sell"
 				}
-				assetID, market := mapAssetType(assetType)
+				assetID := mapAssetType(assetType)
+				market := "US"
 				name := strings.TrimSpace(desc)
 				if name == "" {
 					name = strings.ToUpper(sym)
@@ -708,7 +710,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 				if sym == "" {
 					continue
 				}
-				_, market := mapAssetType(assetType)
+				market := "US"
 				note := strings.TrimSpace(tx.Description)
 				if note == "" {
 					note = "Charles Schwab 现金分红"

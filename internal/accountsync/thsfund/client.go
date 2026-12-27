@@ -555,7 +555,7 @@ func (c *Client) postGatewayJSON(ctx context.Context, path string, payload map[s
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
@@ -650,7 +650,7 @@ func (c *Client) doBusinessJSON(
 			return nil, err
 		}
 		respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, readErr
 		}

@@ -239,30 +239,32 @@ func (s *PriceScheduler) StopUser(userID uuid.UUID) {
 	stoppedCount := 0
 	s.mu.Lock()
 	for key, state := range s.states {
-		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
-			state.mu.Lock()
-			if state.timer != nil {
-				state.timer.Stop()
-				state.timer = nil
-			}
-			state.scheduleVersion++
-			state.mu.Unlock()
-			delete(s.states, key)
-			stoppedCount++
+		if len(key) < len(prefix) || key[:len(prefix)] != prefix {
+			continue
 		}
+		state.mu.Lock()
+		if state.timer != nil {
+			state.timer.Stop()
+			state.timer = nil
+		}
+		state.scheduleVersion++
+		state.mu.Unlock()
+		delete(s.states, key)
+		stoppedCount++
 	}
 	for key, st := range s.snapshotStates {
-		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
-			st.mu.Lock()
-			if st.timer != nil {
-				st.timer.Stop()
-				st.timer = nil
-			}
-			st.scheduleVersion++
-			st.nextRunAt = time.Time{}
-			st.mu.Unlock()
-			delete(s.snapshotStates, key)
+		if len(key) < len(prefix) || key[:len(prefix)] != prefix {
+			continue
 		}
+		st.mu.Lock()
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.scheduleVersion++
+		st.nextRunAt = time.Time{}
+		st.mu.Unlock()
+		delete(s.snapshotStates, key)
 	}
 	n := s.notifier
 	s.mu.Unlock()

@@ -32,14 +32,11 @@ func NormalizeSymbol(symbol, market string) string {
 	}
 }
 
-func stripPrefixes(s string, market string) string {
+func stripPrefixes(s, market string) string {
 	// sh/sz/bj prefix (e.g., sh600519 -> 600519) — only for CN market
-	if market == "CN" {
-		if strings.HasPrefix(s, "SH") && len(s) > 2 {
-			s = s[2:]
-		} else if strings.HasPrefix(s, "SZ") && len(s) > 2 {
-			s = s[2:]
-		} else if strings.HasPrefix(s, "BJ") && len(s) > 2 {
+	if market == "CN" && len(s) > 2 {
+		switch {
+		case strings.HasPrefix(s, "SH"), strings.HasPrefix(s, "SZ"), strings.HasPrefix(s, "BJ"):
 			s = s[2:]
 		}
 	}

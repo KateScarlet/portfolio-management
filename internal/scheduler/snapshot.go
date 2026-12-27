@@ -267,23 +267,25 @@ func (s *PriceScheduler) executeAndRescheduleSnapshot(
 	stopped := s.stopped
 	state.mu.Lock()
 	state.running = false
-	if err == nil {
+	switch {
+	case err == nil:
 		state.lastRunAt = record.Timestamp
 		state.lastError = ""
-	} else if errors.Is(err, snapshot.ErrEmptyPortfolio) {
+	case errors.Is(err, snapshot.ErrEmptyPortfolio):
 		state.lastError = ""
-	} else {
+	default:
 		state.lastError = err.Error()
 	}
 
-	if !stopped && state.scheduleVersion == version && hasNext {
+	switch {
+	case !stopped && state.scheduleVersion == version && hasNext:
 		state.nextRunAt = nextRun
 		nr := nextRun
 		nextPtr = &nr
 		s.armSnapshotTimerLocked(userID, portfolioID, state, version, nextRun, s.now())
-	} else if state.scheduleVersion == version && !hasNext {
+	case state.scheduleVersion == version && !hasNext:
 		state.nextRunAt = time.Time{}
-	} else if !stopped && state.scheduleVersion != version && state.pendingReschedule {
+	case !stopped && state.scheduleVersion != version && state.pendingReschedule:
 		state.pendingReschedule = false
 		if state.config.Frequency != snapshot.FrequencyOff {
 			now := s.now()
