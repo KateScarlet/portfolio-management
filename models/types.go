@@ -433,21 +433,22 @@ func RecalcSellLotCosts(symbol string, lots []HoldingLot, preserveCostLotID uuid
 		lot := &lots[idx]
 		if lot.Type == "sell" {
 			var newCost decimal.Decimal
-			if preserveCostLotID != uuid.Nil() && lot.ID == preserveCostLotID {
+			switch {
+			case preserveCostLotID != uuid.Nil() && lot.ID == preserveCostLotID:
 				newCost = lot.Cost
-			} else if lot.Shares.IsPositive() && runningShares.IsPositive() {
+			case lot.Shares.IsPositive() && runningShares.IsPositive():
 				if lot.Shares.GreaterThanOrEqual(runningShares) {
 					newCost = runningBasis
 				} else {
 					newCost = runningBasis.Div(runningShares).Mul(lot.Shares)
 				}
-			} else if symbol == "" && lot.ValueAdded.IsPositive() && runningValue.IsPositive() {
+			case symbol == "" && lot.ValueAdded.IsPositive() && runningValue.IsPositive():
 				if lot.ValueAdded.GreaterThanOrEqual(runningValue) {
 					newCost = runningBasis
 				} else {
 					newCost = runningBasis.Div(runningValue).Mul(lot.ValueAdded)
 				}
-			} else {
+			default:
 				newCost = decimal.Zero
 			}
 			if !lot.Cost.Equal(newCost) {

@@ -298,7 +298,8 @@ func (s *PriceScheduler) executeAndRescheduleSnapshot(
 	state.mu.Unlock()
 	s.mu.RUnlock()
 
-	if err == nil {
+	switch {
+	case err == nil:
 		slog.Info("auto snapshot created",
 			"userId", userID.String(),
 			"portfolioId", portfolioID.String(),
@@ -309,9 +310,9 @@ func (s *PriceScheduler) executeAndRescheduleSnapshot(
 			Record:    *record,
 			NextRunAt: nextPtr,
 		})
-	} else if errors.Is(err, snapshot.ErrEmptyPortfolio) {
+	case errors.Is(err, snapshot.ErrEmptyPortfolio):
 		slog.Info("auto snapshot skipped for empty portfolio", "userId", userID.String(), "portfolioId", portfolioID.String())
-	} else {
+	default:
 		slog.Error("auto snapshot failed", "userId", userID.String(), "portfolioId", portfolioID.String(), "error", err)
 		s.publishEvent(userID, portfolioID, EventSnapshotFailed, SnapshotFailedData{
 			Error:     err.Error(),
