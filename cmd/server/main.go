@@ -272,6 +272,22 @@ func main() {
 }
 
 func serveFrontend(h *server.Hertz) {
+	if mygoDir := strings.TrimSpace(os.Getenv("MYGO_WEB_DIR")); mygoDir != "" {
+		mygoFS := os.DirFS(mygoDir)
+		mygoServer := http.StripPrefix("/mygo", http.FileServer(http.FS(mygoFS)))
+		h.GET("/mygo/*filepath", adaptor.HertzHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			trimmed := strings.TrimPrefix(r.URL.Path, "/mygo")
+			if strings.HasSuffix(trimmed, ".wasm") {
+				w.Header().Set("Content-Type", "application/wasm")
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if trimmed == "" || trimmed == "/" || trimmed == "/index.html" {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+			mygoServer.ServeHTTP(w, r)
+		})))
+		slog.Info("serving MyGo web client", "dir", mygoDir, "path", "/mygo/")
+	}
+
 	subFS, err := fs.Sub(frontend.FS, "web/dist")
 	if err != nil {
 		slog.Error("failed to create sub filesystem", "error", err)

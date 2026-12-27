@@ -72,3 +72,15 @@ fmt-frontend:
 # 前端格式检查
 fmt-check:
     cd {{frontend_dir}} && vp fmt --check --ignore-path .oxfmtignore .
+
+# MyGo Web 客户端开发（WASM 热重载）
+dev-mygo-web:
+    cd client && go tool mygo dev -web
+
+# MyGo Web 客户端生产构建（输出到 client/dist/web）
+build-mygo-web:
+    cd client && go tool mygo build -platform web -o dist
+
+# MyGo 客户端单元测试（含无头 UI 测试）
+test-mygo:
+    cd client && go test -race -count=1 ./...

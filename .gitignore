@@ -33,3 +33,4 @@ Thumbs.db
 # Node
 web/node_modules/
 web/dist/
+client/dist/
