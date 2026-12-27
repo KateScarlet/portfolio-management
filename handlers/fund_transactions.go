@@ -464,10 +464,12 @@ func lockAvailableFundsInOrder(tx *gorm.DB, userID uuid.UUID, keys []fundLockKey
 		}
 		return strings.Compare(a.currency, b.currency)
 	})
+	var prev fundLockKey
 	for i, k := range keys {
-		if i > 0 && keys[i] == keys[i-1] {
+		if i > 0 && k == prev {
 			continue
 		}
+		prev = k
 		var rows []models.AvailableFund
 		err := tx.Model(&models.AvailableFund{}).
 			Clauses(clause.Locking{Strength: "UPDATE"}).

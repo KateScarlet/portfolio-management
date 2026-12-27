@@ -31,6 +31,8 @@ linters:
       disabled-checks:
         - commentedOutCode
         - unnamedResult
+        - hugeParam
+        - rangeValCopy
   exclusions:
     rules:
       - path: _test\.go

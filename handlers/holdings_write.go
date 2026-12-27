@@ -628,17 +628,18 @@ func UpdateHolding(db *gorm.DB) app.HandlerFunc {
 				}
 				updatedSnapshotBuy := false
 				for i := range loadedLots {
-					if loadedLots[i].ExternalID == "" && loadedLots[i].Type != "sell" && loadedLots[i].Type != "valuation" && loadedLots[i].Source != "dividend_reinvest" && loadedLots[i].Source != "valuation" {
-						loadedLots[i].CostPrice = newCostPrice
-						loadedLots[i].Cost = loadedLots[i].Shares.Mul(newCostPrice)
-						if isAPIManaged {
-							loadedLots[i].Source = "api_cost_override"
-						}
-						if err := tx.Save(&loadedLots[i]).Error; err != nil {
-							return err
-						}
-						updatedSnapshotBuy = true
+					if loadedLots[i].ExternalID != "" || loadedLots[i].Type == "sell" || loadedLots[i].Type == "valuation" || loadedLots[i].Source == "dividend_reinvest" || loadedLots[i].Source == "valuation" {
+						continue
 					}
+					loadedLots[i].CostPrice = newCostPrice
+					loadedLots[i].Cost = loadedLots[i].Shares.Mul(newCostPrice)
+					if isAPIManaged {
+						loadedLots[i].Source = "api_cost_override"
+					}
+					if err := tx.Save(&loadedLots[i]).Error; err != nil {
+						return err
+					}
+					updatedSnapshotBuy = true
 				}
 				if !updatedSnapshotBuy {
 					if len(loadedLots) == 0 && holding.Shares.IsPositive() {

@@ -313,12 +313,12 @@ func (c *Client) ensureAccessToken(ctx context.Context, creds accountsync.Creden
 	return tok.AccessToken, updated, true, nil
 }
 
-func (c *Client) doBearerGET(ctx context.Context, accessToken, path string, query url.Values, creds accountsync.Credentials) ([]byte, error) {
+func (c *Client) doBearerGET(ctx context.Context, accessToken, path string, query url.Values) ([]byte, error) {
 	endpoint := fmt.Sprintf("%s%s", c.apiBaseURL(), path)
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("build schwab request %s: %w", path, err)
 	}
@@ -329,7 +329,7 @@ func (c *Client) doBearerGET(ctx context.Context, accessToken, path string, quer
 	if err != nil {
 		return nil, fmt.Errorf("request schwab %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
@@ -347,7 +347,7 @@ type accountNumberItem struct {
 }
 
 func (c *Client) resolveAccountHash(ctx context.Context, accessToken string, creds accountsync.Credentials) (accountNumberItem, error) {
-	body, err := c.doBearerGET(ctx, accessToken, "/trader/v1/accounts/accountNumbers", nil, creds)
+	body, err := c.doBearerGET(ctx, accessToken, "/trader/v1/accounts/accountNumbers", nil)
 	if err != nil {
 		return accountNumberItem{}, err
 	}
@@ -435,7 +435,7 @@ func encodeSyncCursor(cur syncCursor) string {
 	return string(b)
 }
 
-func mapAssetType(assetType string) (assetID string, market string) {
+func mapAssetType(assetType string) (assetID, market string) {
 	switch strings.ToUpper(strings.TrimSpace(assetType)) {
 	case "FIXED_INCOME":
 		return models.AssetBonds, "US"
@@ -489,7 +489,6 @@ func (c *Client) fetchTransactionsByType(
 	ctx context.Context,
 	accessToken, accountHash, txType string,
 	start, end time.Time,
-	creds accountsync.Credentials,
 ) ([]schwabTransaction, error) {
 	var all []schwabTransaction
 	for winStart := start; winStart.Before(end); winStart = winStart.Add(schwabMaxTxWindow) {
@@ -502,7 +501,7 @@ func (c *Client) fetchTransactionsByType(
 		q.Set("endDate", winEnd.UTC().Format(schwabDateRFC3339Ms))
 		q.Set("types", txType)
 
-		body, err := c.doBearerGET(ctx, accessToken, "/trader/v1/accounts/"+url.PathEscape(accountHash)+"/transactions", q, creds)
+		body, err := c.doBearerGET(ctx, accessToken, "/trader/v1/accounts/"+url.PathEscape(accountHash)+"/transactions", q)
 		if err != nil {
 			return all, err
 		}
@@ -531,7 +530,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 
 	q := url.Values{}
 	q.Set("fields", "positions")
-	body, err := c.doBearerGET(ctx, accessToken, "/trader/v1/accounts/"+url.PathEscape(accInfo.HashValue), q, updatedCreds)
+	body, err := c.doBearerGET(ctx, accessToken, "/trader/v1/accounts/"+url.PathEscape(accInfo.HashValue), q)
 	if err != nil {
 		return nil, err
 	}
@@ -616,7 +615,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		maxTxMs := cur.TxLastMs
 		txFetchFailed := false
 		seenTrade := make(map[int64]bool)
-		if rawTrades, err := c.fetchTransactionsByType(ctx, accessToken, accInfo.HashValue, "TRADE", start, now, updatedCreds); err == nil {
+		if rawTrades, err := c.fetchTransactionsByType(ctx, accessToken, accInfo.HashValue, "TRADE", start, now); err == nil {
 			for _, tx := range rawTrades {
 				if tx.ActivityID <= 0 || seenTrade[tx.ActivityID] {
 					continue
@@ -682,7 +681,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 		}
 
 		seenDiv := make(map[int64]bool)
-		if rawDivs, err := c.fetchTransactionsByType(ctx, accessToken, accInfo.HashValue, "DIVIDEND_OR_INTEREST", start, now, updatedCreds); err == nil {
+		if rawDivs, err := c.fetchTransactionsByType(ctx, accessToken, accInfo.HashValue, "DIVIDEND_OR_INTEREST", start, now); err == nil {
 			for _, tx := range rawDivs {
 				if tx.ActivityID <= 0 || seenDiv[tx.ActivityID] {
 					continue

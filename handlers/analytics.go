@@ -60,7 +60,7 @@ func attachBenchmark(router *marketsource.Router, userID uuid.UUID, spec analyti
 	analytics.ApplyBenchmark(result, spec, benchPoints)
 }
 
-func parseAnalyticsParams(c *app.RequestContext) (rng string, displayCurrency string, benchSpec analytics.BenchmarkSpec, hasBenchmark bool, ok bool) {
+func parseAnalyticsParams(c *app.RequestContext) (rng, displayCurrency string, benchSpec analytics.BenchmarkSpec, hasBenchmark, ok bool) {
 	rng, err := analytics.ValidateRange(c.Query("range"))
 	if err != nil {
 		c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 range 参数，支持 1M/3M/6M/YTD/1Y/ALL"})

@@ -113,7 +113,7 @@ func ValidateServerURL(raw string) (string, error) {
 
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidServerURL, err)
+		return "", fmt.Errorf("%w: %w", ErrInvalidServerURL, err)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "https" && scheme != "http" {
@@ -170,7 +170,7 @@ func newSafeHTTPClient() *http.Client {
 			}
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrInvalidServerURL, err)
+				return nil, fmt.Errorf("%w: %w", ErrInvalidServerURL, err)
 			}
 			if isDisallowedHostname(host) {
 				return nil, fmt.Errorf("%w: private or local host is not allowed", ErrInvalidServerURL)
@@ -232,7 +232,7 @@ func NewClient(deviceKey, serverURL string) (*Client, error) {
 	}
 	parsed, err := url.Parse(normalized)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidServerURL, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidServerURL, err)
 	}
 	pushURL := *parsed
 	pushURL.Path = strings.TrimRight(parsed.Path, "/") + "/push"

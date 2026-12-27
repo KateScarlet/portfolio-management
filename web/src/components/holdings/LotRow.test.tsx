@@ -5,6 +5,7 @@ import LotRow from "./LotRow"
 
 const manualHolding: MergedHolding = {
   id: "holding-1",
+  accountId: "account-1",
   assetId: "cash",
   symbol: "",
   name: "手工理财",

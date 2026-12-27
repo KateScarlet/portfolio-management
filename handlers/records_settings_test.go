@@ -540,10 +540,10 @@ func (m *streamingMockSSEWriter) Write(p []byte) (int, error) {
 
 func (m *streamingMockSSEWriter) Flush() error {
 	m.mu.Lock()
-	snapshot := m.buf.String()
+	bufContent := m.buf.String()
 	m.mu.Unlock()
 	select {
-	case m.flushed <- snapshot:
+	case m.flushed <- bufContent:
 	default:
 	}
 	return nil

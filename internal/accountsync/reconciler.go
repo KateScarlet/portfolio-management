@@ -183,7 +183,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 		}
 
 		dirtyKeys := make(map[string]bool)
-		ensureHolding := func(symbol, name, market, assetID, currency string, price decimal.Decimal, date time.Time, fromLivePosition bool) (*models.Holding, string, bool, error) {
+		ensureHolding := func(symbol, name, market, assetID, currency string, price decimal.Decimal, date time.Time, fromLivePosition bool) (string, bool, error) {
 			symbol, name, market, assetID, currency = normalizePositionIdentity(symbol, name, market, assetID, currency)
 			key := holdingKey(symbol, name, assetID)
 			if h, ok := byKey[key]; ok {
@@ -211,7 +211,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 				if price.IsPositive() && (fromLivePosition || !h.Price.IsPositive()) {
 					h.Price = price
 				}
-				return h, key, false, nil
+				return key, false, nil
 			}
 			if date.IsZero() {
 				date = now
@@ -230,10 +230,10 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 				Date:        date,
 			}
 			if err := tx.Create(newHolding).Error; err != nil {
-				return nil, "", false, fmt.Errorf("create synced holding %s: %w", symbol, err)
+				return "", false, fmt.Errorf("create synced holding %s: %w", symbol, err)
 			}
 			byKey[key] = newHolding
-			return newHolding, key, true, nil
+			return key, true, nil
 		}
 
 		posByKey := make(map[string]SyncedPosition, len(payload.Positions))
@@ -254,7 +254,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 			pos.AssetId = assetID
 			pos.Currency = currency
 
-			_, key, created, err := ensureHolding(sym, name, market, assetID, currency, pos.Price, now, true)
+			key, created, err := ensureHolding(sym, name, market, assetID, currency, pos.Price, now, true)
 			if err != nil {
 				return err
 			}
@@ -278,7 +278,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 			sym, name, market, assetID, currency := normalizePositionIdentity(
 				tr.Symbol, tr.Name, tr.Market, tr.AssetId, tr.Currency,
 			)
-			_, key, created, err := ensureHolding(sym, name, market, assetID, currency, tr.Price, tr.Date, false)
+			key, created, err := ensureHolding(sym, name, market, assetID, currency, tr.Price, tr.Date, false)
 			if err != nil {
 				return err
 			}
@@ -752,7 +752,7 @@ func ReconcileTx(tx *gorm.DB, cfg models.AccountSyncConfig, payload *SyncPayload
 			sym, name, market, assetID, currency := normalizePositionIdentity(
 				div.Symbol, div.Symbol, div.Market, models.AssetStocks, div.Currency,
 			)
-			_, key, created, err := ensureHolding(sym, name, market, assetID, currency, decimal.Zero, div.PaymentDate, false)
+			key, created, err := ensureHolding(sym, name, market, assetID, currency, decimal.Zero, div.PaymentDate, false)
 			if err != nil {
 				return err
 			}

@@ -521,13 +521,16 @@ func TestSellHolding_ManualBackdatedShareSellWithSubsequentBuy(t *testing.T) {
 	if !updated.Value.Equal(decimal.NewFromInt(1250)) {
 		t.Errorf("expected 1250 remaining value (5*50 + 1000), got %s", updated.Value)
 	}
-	if !updated.Cost.Equal(decimal.NewFromInt(1500)) {
-		t.Errorf("expected 1500 remaining cost, got %s", updated.Cost)
+	if !updated.Cost.Equal(decimal.NewFromInt(1750)) {
+		t.Errorf("expected 1750 net investment cost (2000 - 250), got %s", updated.Cost)
 	}
 
 	var sellLot models.HoldingLot
 	if err := db.Where("holding_id = ? AND type = ?", h.ID, "sell").First(&sellLot).Error; err != nil {
 		t.Fatal(err)
+	}
+	if !sellLot.Cost.Equal(decimal.NewFromInt(500)) {
+		t.Errorf("expected 500 sell lot cost basis, got %s", sellLot.Cost)
 	}
 	var valLot models.HoldingLot
 	if err := db.Where("holding_id = ? AND type = ?", h.ID, "valuation").First(&valLot).Error; err != nil {

@@ -39,7 +39,7 @@ const (
 	scanCreatePath   = "/v2/credential/scan-login/session"
 	scanPollPath     = "/v2/credential/scan-login/polling-status"
 	scanExchangePath = "/v2/credential/scan-login/exchange"
-	workTokenPath    = "/v2/token/work"
+	workTokenPath    = "/v2/token/work" //nolint:gosec // API endpoint path, not a credential
 
 	walletHomePath  = "/openapi/v1/query_wallet_home"
 	holdingListPath = "/openapi/holdposition/v2/ai/list"
@@ -988,7 +988,7 @@ func extractWalletTotal(data map[string]any) decimal.Decimal {
 }
 
 func extractFundRecords(data map[string]any) []map[string]any {
-	// Upstream gateway spells "Positon" without the second "i".
+	// Upstream gateway omits the second "i" in the JSON field name.
 	records := sliceOfMaps(data, "fundPositonCombinedList")
 	if len(records) == 0 {
 		records = sliceOfMaps(data, "fundPositionCombinedList")

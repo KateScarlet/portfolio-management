@@ -1,5 +1,5 @@
 # ---- Build frontend ----
-FROM ghcr.io/voidzero-dev/vite-plus:latest AS frontend
+FROM --platform=$BUILDPLATFORM ghcr.io/voidzero-dev/vite-plus:latest AS frontend
 WORKDIR /app
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
@@ -8,7 +8,9 @@ COPY web/ ./
 RUN vp build
 
 # ---- Build backend ----
-FROM chainguard/go:latest AS backend
+FROM --platform=$BUILDPLATFORM chainguard/go:latest AS backend
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -17,7 +19,7 @@ COPY . .
 COPY --from=frontend /app/dist ./web/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/server ./cmd/server
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o bin/server ./cmd/server
 
 # ---- Runtime ----
 FROM chainguard/static:latest AS runtime

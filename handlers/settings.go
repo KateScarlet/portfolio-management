@@ -63,7 +63,8 @@ func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 			return
 		}
 
-		if key == "syncInterval" {
+		switch {
+		case key == "syncInterval":
 			mins, err := strconv.Atoi(body.Value)
 			if err != nil {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "syncInterval 必须为有效整数"})
@@ -73,12 +74,12 @@ func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "syncInterval 必须在 0 到 10080 分钟之间（7天）"})
 				return
 			}
-		} else if key == "barkServerURL" {
+		case key == "barkServerURL":
 			if _, err := bark.ValidateServerURL(body.Value); err != nil {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 Bark 服务器地址"})
 				return
 			}
-		} else if snapshot.IsSnapshotSettingKey(key) {
+		case snapshot.IsSnapshotSettingKey(key):
 			if err := snapshot.ValidateSetting(key, body.Value); err != nil {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
 				return

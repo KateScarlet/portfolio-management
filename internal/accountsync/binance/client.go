@@ -382,11 +382,11 @@ func signQuery(query, secret string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (c *Client) doSignedRequest(ctx context.Context, method, path string, extra url.Values, creds accountsync.Credentials) ([]byte, int, error) {
+func (c *Client) doSignedRequest(ctx context.Context, method, path string, extra url.Values, creds accountsync.Credentials) ([]byte, error) {
 	apiKey := strings.TrimSpace(creds["apiKey"])
 	apiSecret := strings.TrimSpace(creds["apiSecret"])
 	if apiKey == "" || apiSecret == "" {
-		return nil, 0, fmt.Errorf("Binance API Key 和 API Secret 不能为空")
+		return nil, fmt.Errorf("binance API Key 和 API Secret 不能为空")
 	}
 
 	params := url.Values{}
@@ -401,34 +401,34 @@ func (c *Client) doSignedRequest(ctx context.Context, method, path string, extra
 	sig := signQuery(query, apiSecret)
 
 	endpoint := fmt.Sprintf("%s%s?%s&signature=%s", c.apiBaseURL(), path, query, sig)
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, http.NoBody)
 	if err != nil {
-		return nil, 0, fmt.Errorf("build binance request %s: %w", path, err)
+		return nil, fmt.Errorf("build binance request %s: %w", path, err)
 	}
 	req.Header.Set("X-MBX-APIKEY", apiKey)
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("request binance %s: %w", path, err)
+		return nil, fmt.Errorf("request binance %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("read binance %s response: %w", path, err)
+		return nil, fmt.Errorf("read binance %s response: %w", path, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		var binErr apiError
 		if json.Unmarshal(body, &binErr) == nil && binErr.Msg != "" {
-			return body, resp.StatusCode, fmt.Errorf("Binance API 错误 (%d): %s", binErr.Code, binErr.Msg)
+			return body, fmt.Errorf("binance API 错误 (%d): %s", binErr.Code, binErr.Msg)
 		}
-		return body, resp.StatusCode, fmt.Errorf("Binance API 返回状态码 %d", resp.StatusCode)
+		return body, fmt.Errorf("binance API 返回状态码 %d", resp.StatusCode)
 	}
-	return body, resp.StatusCode, nil
+	return body, nil
 }
 
 func (c *Client) fetchAccount(ctx context.Context, creds accountsync.Credentials) (*accountResponse, error) {
-	body, _, err := c.doSignedRequest(ctx, http.MethodGet, "/api/v3/account", nil, creds)
+	body, err := c.doSignedRequest(ctx, http.MethodGet, "/api/v3/account", nil, creds)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +442,7 @@ func (c *Client) fetchAccount(ctx context.Context, creds accountsync.Credentials
 // fetchFundingAssets queries Binance Funding Wallet (CARD), which is the default
 // settlement wallet for minted tokenized stocks (e.g. AAPLB).
 func (c *Client) fetchFundingAssets(ctx context.Context, creds accountsync.Credentials) ([]fundingAsset, error) {
-	body, _, err := c.doSignedRequest(ctx, http.MethodPost, "/sapi/v1/asset/get-funding-asset", nil, creds)
+	body, err := c.doSignedRequest(ctx, http.MethodPost, "/sapi/v1/asset/get-funding-asset", nil, creds)
 	if err != nil {
 		return nil, err
 	}
@@ -459,7 +459,7 @@ func (c *Client) fetchFundingAssets(ctx context.Context, creds accountsync.Crede
 // fetchUserAssets queries Binance Spot wallet balances including freeze/withdrawing/ipoable
 // fields omitted by GET /api/v3/account.
 func (c *Client) fetchUserAssets(ctx context.Context, creds accountsync.Credentials) ([]userAsset, error) {
-	body, _, err := c.doSignedRequest(ctx, http.MethodPost, "/sapi/v3/asset/getUserAsset", nil, creds)
+	body, err := c.doSignedRequest(ctx, http.MethodPost, "/sapi/v3/asset/getUserAsset", nil, creds)
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +476,7 @@ func (c *Client) fetchUserAssets(ctx context.Context, creds accountsync.Credenti
 // fetchTokenizedAssets queries /sapi/v1/equity/market/tokenized-assets (MARKET_DATA, X-MBX-APIKEY only).
 func (c *Client) fetchTokenizedAssets(ctx context.Context, creds accountsync.Credentials) (map[string]tokenizedAsset, error) {
 	endpoint := fmt.Sprintf("%s/sapi/v1/equity/market/tokenized-assets", c.apiBaseURL())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("build tokenized assets request: %w", err)
 	}
@@ -488,14 +488,14 @@ func (c *Client) fetchTokenizedAssets(ctx context.Context, creds accountsync.Cre
 	if err != nil {
 		return nil, fmt.Errorf("request binance tokenized assets: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read binance tokenized assets: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Binance 代币化股票列表返回状态码 %d", resp.StatusCode)
+		return nil, fmt.Errorf("binance 代币化股票列表返回状态码 %d", resp.StatusCode)
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
 		return map[string]tokenizedAsset{}, nil
@@ -522,7 +522,7 @@ func (c *Client) fetchUSEquityQuote(ctx context.Context, ticker string, creds ac
 	params := url.Values{}
 	params.Set("symbol", strings.ToUpper(strings.TrimSpace(ticker)))
 	endpoint := fmt.Sprintf("%s/sapi/v1/equity/market/quote?%s", c.apiBaseURL(), params.Encode())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("build equity quote request: %w", err)
 	}
@@ -534,14 +534,14 @@ func (c *Client) fetchUSEquityQuote(ctx context.Context, ticker string, creds ac
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("request equity quote %s: %w", ticker, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("read equity quote %s: %w", ticker, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return decimal.Zero, fmt.Errorf("Binance 美股行情接口返回状态码 %d", resp.StatusCode)
+		return decimal.Zero, fmt.Errorf("binance 美股行情接口返回状态码 %d", resp.StatusCode)
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
 		return decimal.Zero, nil
@@ -570,7 +570,7 @@ func (c *Client) fetchEquityOrderFees(ctx context.Context, startMs, endMs int64,
 		params.Set("current", strconv.Itoa(page))
 		params.Set("size", strconv.Itoa(pageSize))
 
-		body, _, err := c.doSignedRequest(ctx, http.MethodGet, "/sapi/v1/equity/order/history", params, creds)
+		body, err := c.doSignedRequest(ctx, http.MethodGet, "/sapi/v1/equity/order/history", params, creds)
 		if err != nil || len(bytes.TrimSpace(body)) == 0 {
 			break
 		}
@@ -657,7 +657,7 @@ func (c *Client) fetchEquityTrades(ctx context.Context, sinceMs, earliestMs int6
 				params.Set("current", strconv.Itoa(page))
 				params.Set("size", strconv.Itoa(pageSize))
 
-				body, _, err := c.doSignedRequest(ctx, http.MethodGet, "/sapi/v1/equity/trade/history", params, creds)
+				body, err := c.doSignedRequest(ctx, http.MethodGet, "/sapi/v1/equity/trade/history", params, creds)
 				if err != nil {
 					return trades, maxExecMs, earliestMs, err
 				}
@@ -761,7 +761,7 @@ func (c *Client) fetchCorpActionPages(ctx context.Context, path string, cutoffMs
 			params.Set("lastId", strconv.FormatInt(lastID, 10))
 		}
 
-		body, _, err := c.doSignedRequest(ctx, http.MethodGet, path, params, creds)
+		body, err := c.doSignedRequest(ctx, http.MethodGet, path, params, creds)
 		if err != nil {
 			return all, err
 		}
@@ -904,9 +904,9 @@ func midPriceFromBidAsk(bidStr, askStr string) decimal.Decimal {
 	}
 }
 
-func (c *Client) fetchTickerPrices(ctx context.Context, creds accountsync.Credentials) (map[string]decimal.Decimal, error) {
+func (c *Client) fetchTickerPrices(ctx context.Context) (map[string]decimal.Decimal, error) {
 	endpoint := fmt.Sprintf("%s/api/v3/ticker/price", c.apiBaseURL())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("build ticker request: %w", err)
 	}
@@ -915,14 +915,14 @@ func (c *Client) fetchTickerPrices(ctx context.Context, creds accountsync.Creden
 	if err != nil {
 		return nil, fmt.Errorf("request binance tickers: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read binance tickers: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Binance 行情接口返回状态码 %d", resp.StatusCode)
+		return nil, fmt.Errorf("binance 行情接口返回状态码 %d", resp.StatusCode)
 	}
 
 	var tickers []tickerPrice
@@ -1072,7 +1072,7 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 
 	var tickers map[string]decimal.Decimal
 	if scopes.includeCrypto() || len(tokenizedMap) > 0 {
-		if t, err := c.fetchTickerPrices(ctx, creds); err == nil {
+		if t, err := c.fetchTickerPrices(ctx); err == nil {
 			tickers = t
 		} else {
 			tickers = map[string]decimal.Decimal{}

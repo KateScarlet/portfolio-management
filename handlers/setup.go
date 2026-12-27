@@ -129,9 +129,10 @@ func SetupComplete(h *server.Hertz) app.HandlerFunc {
 
 		c.JSON(consts.StatusOK, map[string]bool{"success": true})
 
+		shutdownCtx := context.WithoutCancel(ctx)
 		go func() {
 			time.Sleep(100 * time.Millisecond)
-			if err := h.Shutdown(context.Background()); err != nil {
+			if err := h.Shutdown(shutdownCtx); err != nil {
 				slog.Error("failed to shutdown server", "error", err)
 			}
 		}()

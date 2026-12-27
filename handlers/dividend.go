@@ -214,7 +214,7 @@ func RecordDividend(db *gorm.DB) app.HandlerFunc {
 			if err := ensureManualAccount(tx, user.UserID, holding.AccountID); err != nil {
 				return err
 			}
-			currency := holding.Currency
+			currency := normalizeCurrency(holding.Currency)
 			if currency == "" {
 				currency = "CNY"
 			}

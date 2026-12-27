@@ -501,7 +501,7 @@ func (s *AccountSyncScheduler) publish(userID, portfolioID uuid.UUID, data Accou
 	})
 }
 
-const tokenizedDisplaySuffix = "（含代币化）"
+const tokenizedDisplaySuffix = "（含代币化）" //nolint:gosec // UI display suffix, not a credential
 
 func splitDisplayNameForEnrichment(name, symbol string) (needsEnrich bool, suffix string) {
 	trimmedName := strings.TrimSpace(name)

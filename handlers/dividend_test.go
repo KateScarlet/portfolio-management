@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -56,7 +57,7 @@ func TestValidateDividendInput(t *testing.T) {
 
 func TestDividendCashLifecycle(t *testing.T) {
 	db := setupTestDB(t)
-	currency := "D" + uuid.New().String()[:8]
+	currency := strings.ToUpper("D" + uuid.New().String()[:8])
 	holdingID := createTestHoldingWithCurrency(t, db, currency, 10, 100, 900)
 	date := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
 	c := newDividendCtx("POST", "", CreateDividendRequest{

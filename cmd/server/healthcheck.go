@@ -29,7 +29,7 @@ func runHealthCheck(ctx context.Context, endpoint string, timeout time.Duration)
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
 		return err
 	}

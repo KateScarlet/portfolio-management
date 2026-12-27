@@ -419,7 +419,7 @@ func TestClient_Sync_BackfillsLegacyCursorBeyond90Days(t *testing.T) {
 			startMs, _ := strconv.ParseInt(r.URL.Query().Get("startTime"), 10, 64)
 			endMs, _ := strconv.ParseInt(r.URL.Query().Get("endTime"), 10, 64)
 			if startMs <= julyBuyMs && julyBuyMs <= endMs {
-				_, _ = w.Write([]byte(fmt.Sprintf(`{
+				_, _ = fmt.Fprintf(w, `{
 					"total": 1,
 					"page": 1,
 					"size": 100,
@@ -436,7 +436,7 @@ func TestClient_Sync_BackfillsLegacyCursorBeyond90Days(t *testing.T) {
 						"executionAt": %d,
 						"updatedAt": %d
 					}]
-				}`, julyBuyMs, julyBuyMs)))
+				}`, julyBuyMs, julyBuyMs)
 				return
 			}
 			_, _ = w.Write([]byte(`{"total": 0, "page": 1, "size": 100, "rows": []}`))

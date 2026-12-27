@@ -102,7 +102,7 @@ func Init() {
 	httpClient = resty.New().
 		SetHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36").
 		SetHeader("Accept", "application/json").
-		SetCookie(&http.Cookie{
+		SetCookie(&http.Cookie{ //nolint:gosec // Outgoing client request cookie, not a server Set-Cookie header
 			Name:  "nid18",
 			Value: nid18,
 		}).

@@ -6,7 +6,7 @@ import (
 	"time"
 	"uuid"
 
-	"portfolio-management/db"
+	appdb "portfolio-management/db"
 	"portfolio-management/internal/scheduler"
 	"portfolio-management/middleware"
 	"portfolio-management/models"
@@ -27,7 +27,7 @@ var (
 	passwordHashCost = bcrypt.DefaultCost
 )
 
-func setAuthCookie(c *app.RequestContext, name, value string, maxAge int, cfg *db.Config) {
+func setAuthCookie(c *app.RequestContext, name, value string, maxAge int, cfg *appdb.Config) {
 	c.SetCookie(name, value, maxAge, "/", "", 2, cfg.IsCookieSecure(), true)
 }
 
@@ -41,7 +41,7 @@ func isDuplicateKeyError(err error) bool {
 	return false
 }
 
-func Login(db *gorm.DB, cfg *db.Config) app.HandlerFunc {
+func Login(db *gorm.DB, cfg *appdb.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		var body struct {
 			Username string `json:"username"`
@@ -90,7 +90,7 @@ func Login(db *gorm.DB, cfg *db.Config) app.HandlerFunc {
 	}
 }
 
-func Logout(cfg *db.Config) app.HandlerFunc {
+func Logout(cfg *appdb.Config) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		setAuthCookie(c, "auth_token", "", -1, cfg)
 		c.JSON(consts.StatusOK, map[string]bool{"success": true})

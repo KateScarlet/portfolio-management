@@ -39,7 +39,7 @@ func ExportBackup(db *gorm.DB) app.HandlerFunc {
 		}
 
 		filename := fmt.Sprintf("portfolio-backup-%s.json", time.Now().Format("20060102"))
-		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 		c.Data(consts.StatusOK, "application/json; charset=utf-8", payload)
 	}
 }
@@ -125,7 +125,7 @@ func ExportPortfolioCSV(db *gorm.DB) app.HandlerFunc {
 			return
 		}
 
-		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 		c.Data(consts.StatusOK, "text/csv; charset=utf-8", data)
 	}
 }

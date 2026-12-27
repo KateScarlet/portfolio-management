@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-//go:fix inline
-func f64Ptr(v float64) *float64 { return new(v) }
-
 func TestResolveHistorySymbol(t *testing.T) {
 	cases := []struct {
 		symbol string

@@ -213,7 +213,7 @@ func TestCreateHolding_NormalizesCurrency(t *testing.T) {
 	}
 
 	var holding models.Holding
-	if err := db.Where("portfolio_id = ? AND symbol = ?", testPortfolioID, "AAPL").First(&holding).Error; err != nil {
+	if err := db.Where("portfolio_id = ? AND symbol = ?", testPortfolioID, "AAPL.US").First(&holding).Error; err != nil {
 		t.Fatal(err)
 	}
 	if holding.Currency != "USD" {
@@ -671,11 +671,12 @@ func TestManualSellCompanionValuation_RebuildsWhenMissingOrAfterZeroDiff(t *test
 	if !updated.Shares.Equal(decimal.NewFromInt(7)) || !updated.Value.Equal(decimal.NewFromInt(770)) {
 		t.Fatalf("expected 7 shares / 770 value after editing 300->330, got shares=%s value=%s", updated.Shares, updated.Value)
 	}
-	if err := db.Where("holding_id = ? AND external_id = ?", h.ID, sellValuationExternalID(sellLot.ID)).First(&comp).Error; err != nil {
+	var recreated models.HoldingLot
+	if err := db.Where("holding_id = ? AND external_id = ?", h.ID, sellValuationExternalID(sellLot.ID)).First(&recreated).Error; err != nil {
 		t.Fatalf("expected companion valuation lot recreated: %v", err)
 	}
-	if !comp.ValueAdded.Equal(decimal.NewFromInt(100)) {
-		t.Fatalf("expected companion valuation +100, got %s", comp.ValueAdded)
+	if !recreated.ValueAdded.Equal(decimal.NewFromInt(100)) {
+		t.Fatalf("expected companion valuation +100, got %s", recreated.ValueAdded)
 	}
 }
 
