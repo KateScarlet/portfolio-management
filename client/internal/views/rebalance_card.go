@@ -2,8 +2,8 @@ package views
 
 import (
 	"fmt"
-	"math"
 
+	"portfolio-management/client/internal/api"
 	"portfolio-management/client/internal/domain"
 	"portfolio-management/client/internal/state"
 	"portfolio-management/client/internal/theme"
@@ -12,235 +12,285 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// RebalanceCardView renders the target allocation vs actual drift & trade suggestions card.
+// RebalanceCardView renders the right rebalance panel matching web/src/components/RebalancePanel.tsx.
 func RebalanceCardView(app *state.AppState) {
-	ui.Column().Style(theme.CardStyle, s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		// Header
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Padding(14, 20),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.ColorBorderLight),
-			s.Align(s.Center),
-			s.Justify(s.SpaceBetween),
-			s.Gap(10),
-			s.Wrap(true),
-		).Children(func() {
+	expandedAsset := ui.NewSignal("")
+
+	ui.Column().Style(theme.CardStyle, s.Width(s.Fill), s.Padding(24), s.Gap(16)).Children(func() {
+		// Header: 再平衡建议 + ±5% 漂移 + Mode Switcher
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12), s.Wrap(true)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text("再平衡配置").Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(theme.ColorTextPrimary))
+				ui.Text("再平衡建议").Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(theme.ColorTextPrimary))
 				ui.Text(func() string {
-					plan := computeCurrentPlan(app)
-					if plan.AllBalanced {
-						return "配置均衡"
-					}
-					return fmt.Sprintf("最大偏离 %.1f%%", plan.MaxDriftPct)
+					return fmt.Sprintf("±%.0f%% 漂移", app.Settings.Get().DriftThreshold)
 				}).Style(
 					s.FontSize(11),
 					s.FontWeight(s.Medium),
-					s.Radius(6),
-					s.Padding(3, 8),
-					s.Background(func() s.Color {
-						if computeCurrentPlan(app).AllBalanced {
-							return theme.ColorEmeraldBg
-						}
-						return theme.ColorRedBg
-					}),
-					s.TextColor(func() s.Color {
-						if computeCurrentPlan(app).AllBalanced {
-							return theme.ColorEmeraldText
-						}
-						return theme.ColorRedText
-					}),
+					theme.FontMono,
+					s.TextColor(theme.ColorTextMuted),
+					s.Background(theme.ColorPillBg),
+					s.Radius(999),
+					s.Padding(3, 9),
 				)
 			})
 
-			// Mode switcher
-			ui.Row().Style(
-				s.Background(theme.ColorSegmentBg),
-				s.Radius(10),
-				s.Padding(2),
-				s.Gap(2),
-			).Children(func() {
-				rebalanceModeBtn("标准", domain.RebalanceStandard, app)
-				rebalanceModeBtn("仅买入", domain.RebalanceBuyOnly, app)
-				rebalanceModeBtn("仅卖出", domain.RebalanceSellOnly, app)
+			// Mode Segmented Control: 标准买卖 | 只买不卖 | 提现减仓
+			ui.Row().Style(s.Background(theme.ColorSegmentBg), s.Radius(10), s.Padding(3), s.Gap(2)).Children(func() {
+				rebalanceModeButton("标准买卖", domain.RebalanceStandard, app)
+				rebalanceModeButton("只买不卖", domain.RebalanceBuyOnly, app)
+				rebalanceModeButton("提现减仓", domain.RebalanceSellOnly, app)
 			})
 		})
 
-		// Body
-		ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(14)).Children(func() {
-			// Cash budget / withdrawal input row
+		// Available Funds Hint Banner (matching image.png blue banner)
+		ui.Dynamic(func() {
+			avail := app.TotalFundsDisplay()
+			if !avail.IsPositive() {
+				return
+			}
+			cur := app.Settings.Get().DisplayCurrency
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Radius(12),
+				s.BorderWidth(1),
+				s.BorderColor(s.Hex("#BAE6FD")),
+				s.Background(s.Hex("#F0F9FF")),
+				s.Padding(10, 14),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Gap(10),
+				s.Wrap(true),
+			).Children(func() {
+				ui.Text("✦ 可用资金 "+domain.FormatCurrencyDecimal(avail, cur)+"，可优先只买不卖降低偏离").Style(
+					s.FontSize(12),
+					s.FontWeight(s.Medium),
+					s.TextColor(s.Hex("#0369A1")),
+					privacyBlurAttr(app),
+				)
+				ui.Button("使用可用资金").Style(
+					s.Height(28),
+					s.Radius(8),
+					s.Padding(0, 12),
+					s.FontSize(11),
+					s.FontWeight(s.Medium),
+					s.Background(theme.ColorSurface),
+					s.TextColor(s.Hex("#0369A1")),
+					s.BorderWidth(1),
+					s.BorderColor(s.Hex("#BAE6FD")),
+				).OnClick(func() {
+					app.RebalanceMode.Set(domain.RebalanceBuyOnly)
+					app.RebalanceCashInput.Set(avail.StringFixed(2))
+				})
+			})
+		})
+
+		// Cash Input Bar (only shown in 只买不卖 or 提现减仓 modes)
+		ui.Show(func() bool {
+			m := app.RebalanceMode.Get()
+			return m == domain.RebalanceBuyOnly || m == domain.RebalanceSellOnly
+		}, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
 				ui.Text(func() string {
-					switch app.RebalanceMode.Get() {
-					case domain.RebalanceBuyOnly:
-						return "追加买入资金"
-					case domain.RebalanceSellOnly:
-						return "计划提取金额"
-					default:
-						return "额外投入资金"
+					if app.RebalanceMode.Get() == domain.RebalanceSellOnly {
+						return "计划提现金额"
 					}
-				}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(theme.ColorTextSecondary))
+					return "新增投入资金"
+				}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(theme.ColorTextMuted))
 
 				ui.TextInput(app.RebalanceCashInput).
-					Placeholder("0.00").
-					Style(theme.InputStyle, s.Width(140), s.Height(34))
+					Placeholder("输入金额").
+					Style(theme.InputStyle, s.Width(160), s.Height(34))
 
-				ui.Button("填入可用资金").Style(theme.BtnGhostStyle, s.Height(32)).OnClick(func() {
-					funds := app.TotalFundsDisplay()
-					if funds.IsPositive() {
-						app.RebalanceCashInput.Set(funds.StringFixed(2))
-					}
-				})
-
-				ui.Show(func() bool {
-					return app.RebalanceMode.Get() == domain.RebalanceBuyOnly
-				}, func() {
-					ui.Button("无卖出完全平衡").Style(theme.BtnGhostStyle, s.Height(32)).OnClick(func() {
-						plan := computeCurrentPlan(app)
-						if plan.FullRebalanceCashNeeded.IsPositive() {
-							app.RebalanceCashInput.Set(plan.FullRebalanceCashNeeded.StringFixed(2))
+				ui.Show(func() bool { return app.RebalanceMode.Get() == domain.RebalanceBuyOnly }, func() {
+					ui.Button("填入可用资金").Style(theme.BtnSecondaryStyle, s.Height(34), s.FontSize(12)).OnClick(func() {
+						avail := app.TotalFundsDisplay()
+						if avail.IsPositive() {
+							app.RebalanceCashInput.Set(avail.StringFixed(2))
 						}
 					})
 				})
 			})
+		})
 
-			// Allocation rows
+		// Dynamic Rebalance Plan Body
+		ui.Dynamic(func() {
+			cfg := app.Settings.Get()
+			cur := cfg.DisplayCurrency
+			plan := domain.ComputeRebalancePlan(domain.ComputeRebalanceInput{
+				Assets:          app.AssetsByCategory(),
+				Total:           app.TotalHoldingsDisplay(),
+				DriftThreshold:  cfg.DriftThreshold,
+				TargetPcts:      cfg.TargetPcts,
+				Mode:            app.RebalanceMode.Get(),
+				CashAmount:      app.RebalanceCashInput.Get(),
+				Holdings:        app.Holdings.Get(),
+				ExchangeRates:   app.ExchangeRates.Get(),
+				DisplayCurrency: cur,
+			})
+
+			// Healthy Status Banner (matching image.png green banner)
+			if plan.AllBalanced {
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Radius(12),
+					s.BorderWidth(1),
+					s.BorderColor(s.Hex("#BBF7D0")),
+					s.Background(s.Hex("#F0FDF4")),
+					s.Padding(10, 14),
+					s.Align(s.Center),
+					s.Gap(8),
+				).Children(func() {
+					ui.Text("✓ 资产比例健康，无需调整").Style(
+						s.FontSize(12),
+						s.FontWeight(s.Medium),
+						s.TextColor(s.Hex("#15803D")),
+					)
+				})
+			}
+
+			// Asset Cards
 			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-				ui.Dynamic(func() {
-					plan := computeCurrentPlan(app)
-					cur := app.Settings.Get().DisplayCurrency
-					threshold := app.Settings.Get().DriftThreshold
+				expID := expandedAsset.Get()
+				for _, item := range plan.Items {
+					it := item
+					if it.CurrentValue.IsZero() && it.TargetPct == 0 {
+						continue
+					}
+					info := api.AssetDefinitions[it.ID]
 
-					for _, item := range plan.Items {
-						it := item
-						overDrift := math.Abs(it.DriftPct) >= threshold
+					actionLabel := "保持"
+					badgeBg := theme.ColorPillBg
+					badgeFg := theme.ColorTextMuted
+					borderCol := theme.ColorBorderLight
+					if it.Action == domain.ActionBuy {
+						actionLabel = "买入 " + domain.FormatCurrencyDecimal(it.SuggestedDelta.Abs(), cur)
+						badgeBg = theme.ColorEmeraldBg
+						badgeFg = theme.ColorEmeraldText
+						borderCol = s.Hex("#A7F3D0")
+					} else if it.Action == domain.ActionSell {
+						actionLabel = "卖出 " + domain.FormatCurrencyDecimal(it.SuggestedDelta.Abs(), cur)
+						badgeBg = theme.ColorRedBg
+						badgeFg = theme.ColorRedText
+						borderCol = s.Hex("#FECACA")
+					}
 
-						ui.Column().Style(
-							s.Width(s.Fill),
-							s.Radius(12),
-							s.BorderWidth(1),
-							s.BorderColor(func() s.Color {
-								if overDrift {
-									return s.Hex("#FECACA")
+					barPct := it.CurrentPct
+					if barPct > 100 {
+						barPct = 100
+					}
+					targetTickPct := it.TargetPct
+					if targetTickPct > 100 {
+						targetTickPct = 100
+					}
+					isExp := expID == string(it.ID)
+
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Radius(14),
+						s.BorderWidth(1),
+						s.BorderColor(borderCol),
+						s.Background(theme.ColorSurface),
+						s.Padding(14, 16),
+						s.Gap(10),
+					).OnClick(func() {
+						if expandedAsset.Get() == string(it.ID) {
+							expandedAsset.Set("")
+						} else {
+							expandedAsset.Set(string(it.ID))
+						}
+					}).Children(func() {
+						// Top Row: Chevron + AssetIcon + Name/Value + Status Pill
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+								chev := "›"
+								if isExp {
+									chev = "⌄"
 								}
-								return theme.ColorBorderLight
-							}),
-							s.Background(theme.ColorSurfaceMuted),
-							s.Padding(10, 14),
-							s.Gap(6),
-						).Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-									ui.Box().Style(s.Width(9), s.Height(9), s.Radius(5), s.Background(s.Hex(it.Info.ColorHex)))
-									ui.Text(it.Info.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(theme.ColorTextPrimary))
-									ui.Text(fmt.Sprintf("目标 %.0f%%", it.TargetPct)).Style(s.FontSize(11), s.TextColor(theme.ColorTextSubtle))
-								})
-
-								ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-									ui.Text(fmt.Sprintf("当前 %.1f%% (%s)", it.CurrentPct, domain.FormatSignedPercent(it.DriftPct, 1))).Style(
-										s.FontSize(12),
-										s.TextColor(func() s.Color {
-											if overDrift {
-												return theme.ColorRedText
-											}
-											return theme.ColorTextSecondary
-										}),
-									)
-
-									actionLabel := "保持"
-									actionBg := theme.ColorPillBg
-									actionFg := theme.ColorTextMuted
-									if it.Action == domain.ActionBuy {
-										actionLabel = "买入 " + domain.FormatCurrencyDecimal(it.SuggestedDelta.Abs(), cur)
-										actionBg = theme.ColorEmeraldBg
-										actionFg = theme.ColorEmeraldText
-									} else if it.Action == domain.ActionSell {
-										actionLabel = "卖出 " + domain.FormatCurrencyDecimal(it.SuggestedDelta.Abs(), cur)
-										actionBg = theme.ColorRedBg
-										actionFg = theme.ColorRedText
-									}
-									ui.Text(actionLabel).Style(
+								ui.Text(chev).Style(s.FontSize(14), s.TextColor(theme.ColorTextHint))
+								assetIconBox(it.ID, 32)
+								ui.Column().Style(s.Gap(2)).Children(func() {
+									ui.Text(info.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(theme.ColorTextPrimary))
+									ui.Text(domain.FormatCurrencyDecimal(it.CurrentValue, cur)).Style(
 										s.FontSize(11),
-										s.FontWeight(s.Semibold),
-										s.Background(actionBg),
-										s.TextColor(actionFg),
-										s.Radius(6),
-										s.Padding(3, 8),
+										theme.FontMono,
+										s.TextColor(theme.ColorTextSubtle),
 										privacyBlurAttr(app),
 									)
 								})
 							})
 
-							// Progress bar showing current percentage
-							progress := it.CurrentPct / 100.0
-							if progress < 0 {
-								progress = 0
-							}
-							if progress > 1 {
-								progress = 1
-							}
-							ui.ProgressBar(progress).Style(s.Width(s.Fill), s.Height(5))
+							ui.Row().Style(s.Background(badgeBg), s.Radius(999), s.Padding(4, 12)).Children(func() {
+								ui.Text(actionLabel).Style(
+									s.FontSize(11),
+									s.FontWeight(s.Medium),
+									theme.FontMono,
+									s.TextColor(badgeFg),
+									privacyBlurAttr(app),
+								)
+							})
+						})
 
-							// Per-holding trade suggestions
-							if len(it.HoldingSuggestions) > 0 {
-								ui.Column().Style(
-									s.Width(s.Fill),
-									s.Padding(6, 8),
-									s.Radius(8),
-									s.Background(theme.ColorSurface),
-									s.Gap(4),
-								).Children(func() {
-									for _, hs := range it.HoldingSuggestions {
-										hSug := hs
-										verb := "买"
-										if hSug.Action == domain.ActionSell {
-											verb = "卖"
-										}
-										sharesHint := ""
-										if hSug.EstimatedShares.IsPositive() {
-											sharesHint = " · 约 " + domain.FormatShares(hSug.EstimatedShares.String()) + " 份"
-										}
-										ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-											ui.Text(hSug.Name).Style(s.FontSize(11), s.TextColor(theme.ColorTextSecondary))
-											ui.Text(verb+" "+domain.FormatCurrencyDecimal(hSug.AmountDisplay, cur)+sharesHint).Style(
-												s.FontSize(11),
-												s.FontWeight(s.Medium),
-												s.TextColor(theme.ColorTextPrimary),
-												privacyBlurAttr(app),
-											)
-										})
-									}
-								})
+						// Progress Bar with Target Tick Marker (GPU Painter, matching image.png)
+						fillColor := s.Hex(info.ColorHex)
+						curPctVal := float32(barPct / 100.0)
+						tgtPctVal := float32(targetTickPct / 100.0)
+						barBox := ui.Box().Style(s.Width(s.Fill), s.Height(14))
+						barBox.Draw(func(p *ui.Painter, r ui.Rect) {
+							trackY := r.Y + (r.H-6)/2
+							p.Fill(ui.Rect{X: r.X, Y: trackY, W: r.W, H: 6}, theme.ColorBorderLight, 3)
+							if curPctVal > 0 {
+								fw := r.W * curPctVal
+								if fw < 6 {
+									fw = 6
+								}
+								p.Fill(ui.Rect{X: r.X, Y: trackY, W: fw, H: 6}, fillColor, 3)
+							}
+							if tgtPctVal > 0 && tgtPctVal < 1 {
+								tx := r.X + r.W*tgtPctVal - 1
+								p.Fill(ui.Rect{X: tx, Y: r.Y + 1, W: 2, H: r.H - 2}, theme.ColorTextSubtle, 1)
 							}
 						})
-					}
-				})
+
+						// Bottom Row: 当前 % | 目标 %
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+							ui.Text(fmt.Sprintf("当前 %.1f%%", it.CurrentPct)).Style(s.FontSize(11), theme.FontMono, s.TextColor(theme.ColorTextSubtle))
+							ui.Text(fmt.Sprintf("目标 %.0f%%", it.TargetPct)).Style(s.FontSize(11), theme.FontMono, s.TextColor(theme.ColorTextSubtle))
+						})
+
+						// Holding-level Suggestions (shown when expanded or when actionable)
+						if (isExp || it.Action != domain.ActionKeep) && len(it.HoldingSuggestions) > 0 {
+							ui.Column().Style(
+								s.Width(s.Fill),
+								s.Padding(8, 0, 0, 0),
+								s.BorderWidth(1, 0, 0, 0),
+								s.BorderColor(theme.ColorBorderLight),
+								s.Gap(4),
+							).Children(func() {
+								for _, hs := range it.HoldingSuggestions {
+									sug := hs
+									verb := "买"
+									if it.Action == domain.ActionSell {
+										verb = "卖"
+									}
+									detail := fmt.Sprintf("%s %s", verb, domain.FormatCurrencyDecimal(sug.AmountDisplay, cur))
+									if sug.EstimatedShares.IsPositive() {
+										detail += fmt.Sprintf(" · 约 %s 份", domain.FormatShares(sug.EstimatedShares.String()))
+									}
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+										ui.Text(sug.Name).Style(s.FontSize(11), s.TextColor(theme.ColorTextSecondary))
+										ui.Text(detail).Style(s.FontSize(11), s.FontWeight(s.Medium), theme.FontMono, s.TextColor(badgeFg), privacyBlurAttr(app))
+									})
+								}
+							})
+						}
+					})
+				}
 			})
 		})
 	})
 }
 
-func computeCurrentPlan(app *state.AppState) domain.RebalancePlan {
-	assets := app.AssetsByCategory()
-	holdingsTotal := app.TotalHoldingsDisplay()
-	fundsTotal := app.TotalFundsDisplay()
-	settings := app.Settings.Get()
-	return domain.ComputeRebalancePlan(domain.ComputeRebalanceInput{
-		Assets:              assets,
-		Total:               holdingsTotal.Add(fundsTotal),
-		AvailableFundsTotal: fundsTotal,
-		DriftThreshold:      settings.DriftThreshold,
-		TargetPcts:          settings.TargetPcts,
-		Mode:                app.RebalanceMode.Get(),
-		CashAmount:          app.RebalanceCashInput.Get(),
-		Holdings:            app.Holdings.Get(),
-		DisplayCurrency:     settings.DisplayCurrency,
-		ExchangeRates:       app.ExchangeRates.Get(),
-	})
-}
-
-func rebalanceModeBtn(label string, mode domain.RebalanceMode, app *state.AppState) {
+func rebalanceModeButton(label string, mode domain.RebalanceMode, app *state.AppState) {
 	ui.Button(label).Style(
 		s.Height(26),
 		s.Radius(8),

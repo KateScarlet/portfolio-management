@@ -1,6 +1,8 @@
 package views
 
 import (
+	"fmt"
+
 	"portfolio-management/client/internal/api"
 	"portfolio-management/client/internal/domain"
 	"portfolio-management/client/internal/state"
@@ -12,12 +14,451 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-func privacyBlurAttr(app *state.AppState) s.Attr {
-	return s.Blur(func() float32 {
-		if app.PrivacyMode.Get() {
-			return 7
-		}
-		return 0
+// DashboardCardView renders the left overview card matching web/src/components/Dashboard.tsx.
+func DashboardCardView(app *state.AppState) {
+	hoveredSlice := ui.NewSignal(-1)
+
+	ui.Column().Style(theme.CardStyle, s.Width(s.Fill), s.Padding(24), s.Gap(18)).Children(func() {
+		// Top Header: 总资产净值 + 累计投入
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+			ui.Text("总资产净值").Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(theme.ColorTextMuted))
+			ui.Text(func() string {
+				cur := app.Settings.Get().DisplayCurrency
+				return "累计投入 " + domain.FormatCurrencyDecimal(app.TotalPrincipalDisplay(), cur)
+			}).Style(
+				s.FontSize(12),
+				theme.FontMono,
+				s.TextColor(theme.ColorTextSubtle),
+				privacyBlurAttr(app),
+			)
+		})
+
+		// Hero Total Value + Profit Pill + Dimension Switcher
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Text(func() string {
+				total := app.TotalHoldingsDisplay().Add(app.TotalFundsDisplay())
+				return domain.FormatCurrencyDecimal(total, app.Settings.Get().DisplayCurrency)
+			}).Style(
+				s.FontSize(34),
+				s.FontWeight(s.Bold),
+				theme.FontMono,
+				s.TextColor(theme.ColorTextPrimary),
+				privacyBlurAttr(app),
+			)
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10), s.Wrap(true)).Children(func() {
+				// Profit Pill Badge
+				ui.Dynamic(func() {
+					total := app.TotalHoldingsDisplay().Add(app.TotalFundsDisplay())
+					principal := app.TotalPrincipalDisplay()
+					profit := total.Sub(principal)
+					cur := app.Settings.Get().DisplayCurrency
+					retPct := 0.0
+					if principal.IsPositive() {
+						retPct = profit.Div(principal).InexactFloat64() * 100
+					}
+					arrow := "↗"
+					if profit.IsNegative() {
+						arrow = "↘"
+					}
+					fg, bg := profitBadgeColors(app, profit)
+					ui.Row().Style(
+						s.Background(bg),
+						s.Radius(999),
+						s.Padding(4, 10),
+						s.Align(s.Center),
+						s.Gap(4),
+					).Children(func() {
+						ui.Text(fmt.Sprintf("%s %s (%s)", arrow, domain.FormatSignedPercent(retPct, 2), domain.FormatSignedCurrency(profit, cur))).Style(
+							s.FontSize(12),
+							s.FontWeight(s.Medium),
+							theme.FontMono,
+							s.TextColor(fg),
+							privacyBlurAttr(app),
+						)
+					})
+				})
+
+				// Dimension Segmented Switcher: 资产大类 | 标签透视
+				ui.Row().Style(s.Background(theme.ColorSegmentBg), s.Radius(10), s.Padding(3), s.Gap(2)).Children(func() {
+					dashTabBtn("资产大类", "assets", app)
+					dashTabBtn("标签透视", "tags", app)
+				})
+			})
+		})
+
+		// Tab 1: Centered GPU Donut Chart + 2-Col Mini-Card Grid
+		ui.Show(func() bool { return app.P0.DashboardTab.Get() != "tags" }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(18), s.Align(s.Center)).Children(func() {
+				sliceMeta := func() ([]api.AssetID, []float64, []s.Color) {
+					assets := app.AssetsByCategory()
+					var ids []api.AssetID
+					var vals []float64
+					var colors []s.Color
+					for _, id := range api.AssetOrder {
+						v := assets[id].InexactFloat64()
+						if v > 0 {
+							ids = append(ids, id)
+							vals = append(vals, v)
+							colors = append(colors, s.Hex(api.AssetDefinitions[id].ColorHex))
+						}
+					}
+					return ids, vals, colors
+				}
+
+				const donutSize float32 = 212
+				donut := ui.Column().Style(
+					s.Width(donutSize),
+					s.Height(donutSize),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Gap(2),
+				)
+				donut.Draw(func(p *ui.Painter, r ui.Rect) {
+					_, vals, colors := sliceMeta()
+					cx, cy := r.X+r.W/2, r.Y+r.H/2
+					outer := min(r.W, r.H)/2 - 8
+					inner := outer * 0.68
+					if len(vals) == 0 {
+						full := chart.Pie([]float64{1}, 0)
+						p.FillPath(chart.Sector(cx, cy, inner, outer, full[0]), theme.ColorSegmentBg)
+						return
+					}
+					slices := chart.Pie(vals, 0.03)
+					hov := hoveredSlice.Get()
+					for i, sl := range slices {
+						rad := outer
+						if i == hov {
+							rad = outer + 5
+						}
+						p.FillPath(chart.Sector(cx, cy, inner, rad, sl), colors[i])
+					}
+				})
+				donut.OnPointerMove(func(x, y float32) {
+					_, vals, _ := sliceMeta()
+					if len(vals) == 0 {
+						hoveredSlice.Set(-1)
+						return
+					}
+					slices := chart.Pie(vals, 0.03)
+					cx, cy := donutSize/2, donutSize/2
+					outer := donutSize/2 - 8
+					inner := outer * 0.68
+					if idx, ok := chart.SliceAt(slices, x-cx, y-cy, inner, outer+5); ok {
+						hoveredSlice.Set(idx)
+					} else {
+						hoveredSlice.Set(-1)
+					}
+				})
+				donut.OnHover(func(in bool) {
+					if !in {
+						hoveredSlice.Set(-1)
+					}
+				})
+				donut.OnClick(func() {
+					ids, _, _ := sliceMeta()
+					if idx := hoveredSlice.Get(); idx >= 0 && idx < len(ids) {
+						picked := string(ids[idx])
+						if app.HoldingsAssetFilter.Get() == picked {
+							app.HoldingsAssetFilter.Set("all")
+						} else {
+							app.HoldingsAssetFilter.Set(picked)
+						}
+					}
+				})
+				ui.Effect(func() {
+					app.Holdings.Get()
+					app.ExchangeRates.Get()
+					app.Settings.Get()
+					hoveredSlice.Get()
+					donut.Repaint()
+				})
+
+				// Center Overlay Text inside Donut
+				donut.Children(func() {
+					ui.Dynamic(func() {
+						ids, _, _ := sliceMeta()
+						hov := hoveredSlice.Get()
+						if hov >= 0 && hov < len(ids) {
+							id := ids[hov]
+							info := api.AssetDefinitions[id]
+							totalH := app.TotalHoldingsDisplay()
+							val := app.AssetsByCategory()[id]
+							pct := 0.0
+							if totalH.IsPositive() {
+								pct = val.Div(totalH).InexactFloat64() * 100
+							}
+							ui.Text(fmt.Sprintf("%.1f%%", pct)).Style(s.FontSize(22), s.FontWeight(s.Bold), theme.FontMono, s.TextColor(theme.ColorTextPrimary))
+							ui.Text(info.Name).Style(s.FontSize(11), s.TextColor(theme.ColorTextSubtle))
+							return
+						}
+						total := app.TotalHoldingsDisplay().Add(app.TotalFundsDisplay())
+						principal := app.TotalPrincipalDisplay()
+						profit := total.Sub(principal)
+						retPct := 0.0
+						if principal.IsPositive() {
+							retPct = profit.Div(principal).InexactFloat64() * 100
+						}
+						ui.Text(domain.FormatSignedPercent(retPct, 2)).Style(
+							s.FontSize(22),
+							s.FontWeight(s.Bold),
+							theme.FontMono,
+							s.TextColor(profitColor(app, profit)),
+							privacyBlurAttr(app),
+						)
+						ui.Text("累计收益").Style(s.FontSize(11), s.TextColor(theme.ColorTextSubtle))
+					})
+				})
+
+				// 2-Column Asset Mini-Card Grid (matching image.png)
+				ui.Dynamic(func() {
+					assets := app.AssetsByCategory()
+					totalHoldings := app.TotalHoldingsDisplay()
+					cur := app.Settings.Get().DisplayCurrency
+					activeFilter := app.HoldingsAssetFilter.Get()
+
+					ui.Box().Style(
+						s.Width(s.Fill),
+						s.Columns(s.Repeat(2, s.Fr(1))),
+						s.Gap(10),
+					).Children(func() {
+						for _, id := range api.AssetOrder {
+							assetID := id
+							info := api.AssetDefinitions[assetID]
+							val := assets[assetID]
+							target := app.Settings.Get().TargetPcts[assetID]
+							if val.IsZero() && target == 0 {
+								continue
+							}
+							pct := 0.0
+							if totalHoldings.IsPositive() {
+								pct = val.Div(totalHoldings).InexactFloat64() * 100
+							}
+							isActive := activeFilter == string(assetID)
+							barPct := pct
+							if barPct > 100 {
+								barPct = 100
+							}
+
+							ui.Column().Style(
+								s.Width(s.Fill),
+								s.Radius(12),
+								s.BorderWidth(1),
+								s.BorderColor(func() s.Color {
+									if isActive {
+										return theme.ColorPrimaryBg
+									}
+									return theme.ColorBorderLight
+								}),
+								s.Background(func() s.Color {
+									if isActive {
+										return theme.ColorSurface
+									}
+									return theme.ColorSurfaceMuted
+								}),
+								s.Padding(10, 12),
+								s.Gap(6),
+								s.Hover(s.BorderColor(theme.ColorBorder)),
+							).OnClick(func() {
+								if app.HoldingsAssetFilter.Get() == string(assetID) {
+									app.HoldingsAssetFilter.Set("all")
+								} else {
+									app.HoldingsAssetFilter.Set(string(assetID))
+								}
+							}).Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+									ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+										ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.Hex(info.ColorHex)))
+										ui.Text(info.Name).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(theme.ColorTextPrimary))
+									})
+									ui.Text(fmt.Sprintf("%.2f%%", pct)).Style(
+										s.FontSize(12),
+										s.FontWeight(s.Semibold),
+										theme.FontMono,
+										s.TextColor(theme.ColorTextPrimary),
+									)
+								})
+
+								ui.Text(domain.FormatCurrencyDecimal(val, cur)).Style(
+									s.FontSize(11),
+									theme.FontMono,
+									s.TextColor(theme.ColorTextSubtle),
+									privacyBlurAttr(app),
+								)
+
+								// Thin Progress Bar
+								ui.Box().Style(s.Width(s.Fill), s.Height(4), s.Radius(999), s.Background(theme.ColorBorderLight)).Children(func() {
+									if barPct > 0 {
+										ui.Box().Style(
+											s.Width(s.Percent(float32(barPct))),
+											s.Height(4),
+											s.Radius(999),
+											s.Background(s.Hex(info.ColorHex)),
+										)
+									}
+								})
+							})
+						}
+					})
+				})
+			})
+		})
+
+		// Tab 2: Tag Breakdown View
+		ui.Show(func() bool { return app.P0.DashboardTab.Get() == "tags" }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Dynamic(func() {
+					cur := app.Settings.Get().DisplayCurrency
+					bd := domain.ComputeTagBreakdown(
+						app.Holdings.Get(),
+						app.P0.Tags.Get(),
+						app.P0.TagTargets.Get(),
+						cur,
+						app.ExchangeRates.Get(),
+						app.Settings.Get().DriftThreshold,
+					)
+					if len(bd.Items) == 0 {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Text("暂未配置持仓标签").Style(s.FontSize(13), s.TextColor(theme.ColorTextSubtle))
+							ui.Button("前往标签管理").Style(theme.BtnSecondaryStyle, s.Height(30), s.FontSize(12)).OnClick(func() {
+								app.P0.ShowTagManager.Set(true)
+							})
+						})
+						return
+					}
+
+					activeTag := app.P0.HoldingsTagFilter.Get()
+					for _, item := range bd.Items {
+						it := item
+						colHex := it.Tag.Color
+						if colHex == "" {
+							colHex = "#4F46E5"
+						}
+						isActive := activeTag == it.Tag.ID
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Radius(10),
+							s.BorderWidth(1),
+							s.BorderColor(func() s.Color {
+								if isActive {
+									return theme.ColorIndigoBorder
+								}
+								return theme.ColorBorderLight
+							}),
+							s.Background(func() s.Color {
+								if isActive {
+									return theme.ColorIndigoBg
+								}
+								return theme.ColorSurfaceMuted
+							}),
+							s.Padding(8, 12),
+							s.Align(s.Center),
+							s.Justify(s.SpaceBetween),
+							s.Gap(8),
+						).OnClick(func() {
+							if app.P0.HoldingsTagFilter.Get() == it.Tag.ID {
+								app.P0.HoldingsTagFilter.Set("all")
+							} else {
+								app.P0.HoldingsTagFilter.Set(it.Tag.ID)
+							}
+						}).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+								ui.Box().Style(s.Width(9), s.Height(9), s.Radius(5), s.Background(s.Hex(colHex)))
+								ui.Text(it.Tag.Name).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.ColorTextPrimary))
+								if it.TargetPct > 0 {
+									ui.Text(fmt.Sprintf("目标 %.0f%%", it.TargetPct)).Style(s.FontSize(10), s.TextColor(theme.ColorTextSubtle))
+								}
+							})
+							ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+								ui.Text(domain.FormatCurrencyDecimal(it.Value, cur)).Style(s.FontSize(12), theme.FontMono, s.TextColor(theme.ColorTextSecondary), privacyBlurAttr(app))
+								ui.Text(fmt.Sprintf("%.1f%%", it.ActualPct)).Style(s.FontSize(12), s.FontWeight(s.Semibold), theme.FontMono, s.TextColor(theme.ColorTextPrimary))
+							})
+						})
+					}
+					if bd.UntaggedCount > 0 {
+						ui.Text(fmt.Sprintf("另有 %d 项未打标持仓（市值 %s）", bd.UntaggedCount, domain.FormatCurrencyDecimal(bd.UntaggedValue, cur))).Style(
+							s.FontSize(11),
+							s.TextColor(theme.ColorTextSubtle),
+						)
+					}
+				})
+			})
+		})
+
+		// Bottom Independent Available Funds Sub-Card (matching image.png)
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Radius(14),
+			s.BorderWidth(1),
+			s.BorderColor(theme.ColorBorderLight),
+			s.Background(theme.ColorSurfaceMuted),
+			s.Padding(12, 14),
+			s.Gap(10),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).OnClick(func() {
+				app.P0.ShowFundTxModal.Set(true)
+			}).Children(func() {
+				ui.Text("可用资金").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(theme.ColorTextMuted))
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					ui.Text(func() string {
+						cur := app.Settings.Get().DisplayCurrency
+						return domain.FormatCurrencyDecimal(app.TotalFundsDisplay(), cur)
+					}).Style(
+						s.FontSize(13),
+						s.FontWeight(s.Semibold),
+						theme.FontMono,
+						s.TextColor(theme.ColorTextPrimary),
+						privacyBlurAttr(app),
+					)
+					ui.Text("▾").Style(s.FontSize(11), s.TextColor(theme.ColorTextSubtle))
+				})
+			})
+
+			ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(4, s.Fr(1))), s.Gap(6)).Children(func() {
+				fundActionButton("+ 转入", "transfer_in", app)
+				fundActionButton("↗ 转出", "transfer_out", app)
+				fundActionButton("⇄ 划转", "transfer", app)
+				fundActionButton("⇆ 换汇", "convert", app)
+			})
+		})
+	})
+}
+
+func dashTabBtn(label, value string, app *state.AppState) {
+	ui.Button(label).Style(
+		s.Height(26),
+		s.Radius(8),
+		s.Padding(0, 10),
+		s.FontSize(11),
+		s.FontWeight(s.Medium),
+		s.Background(func() s.Color {
+			if app.P0.DashboardTab.Get() == value {
+				return theme.ColorSurface
+			}
+			return s.Transparent
+		}),
+		s.TextColor(func() s.Color {
+			if app.P0.DashboardTab.Get() == value {
+				return theme.ColorTextPrimary
+			}
+			return theme.ColorTextMuted
+		}),
+	).OnClick(func() {
+		app.P0.DashboardTab.Set(value)
+	})
+}
+
+func fundActionButton(label, op string, app *state.AppState) {
+	ui.Button(label).Style(
+		theme.BtnSecondaryStyle,
+		s.Width(s.Fill),
+		s.Height(32),
+		s.Radius(10),
+		s.FontSize(12),
+		s.FontWeight(s.Medium),
+		s.Padding(0, 6),
+	).OnClick(func() {
+		app.FundModalOp.Set(op)
 	})
 }
 
@@ -38,399 +479,28 @@ func profitColor(app *state.AppState, val decimal.Decimal) s.Color {
 	return theme.ColorRedFill
 }
 
-// DashboardCardView renders the asset overview card with GPU Donut chart and fund operations.
-func DashboardCardView(app *state.AppState) {
-	ui.Column().Style(theme.CardStyle, s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		// Card Header
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Padding(14, 20),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.ColorBorderLight),
-			s.Align(s.Center),
-			s.Justify(s.SpaceBetween),
-			s.Gap(8),
-			s.Wrap(true),
-		).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.Text("资产概览").Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(theme.ColorTextPrimary))
-				ui.Row().Style(s.Background(theme.ColorSegmentBg), s.Radius(8), s.Padding(2), s.Gap(2)).Children(func() {
-					dashDimBtn("资产类别", "assets", app)
-					dashDimBtn("标签维度", "tags", app)
-				})
-			})
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Button("标签管理").Style(theme.BtnGhostStyle, s.Height(26), s.FontSize(11)).OnClick(func() {
-					app.P0.TagManagerTab.Set(0)
-					app.P0.ShowTagManager.Set(true)
-				})
-				ui.Text(func() string {
-					return app.Settings.Get().DisplayCurrency
-				}).Style(
-					s.FontSize(11),
-					s.FontWeight(s.Medium),
-					s.TextColor(theme.ColorTextMuted),
-					s.Background(theme.ColorPillBg),
-					s.Radius(6),
-					s.Padding(3, 8),
-				)
-			})
-		})
-
-		// Body
-		ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(18)).Children(func() {
-			// Total Asset Hero Row
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				ui.Text("总资产估值").Style(s.FontSize(12), s.TextColor(theme.ColorTextSubtle))
-				ui.Text(func() string {
-					total := app.TotalHoldingsDisplay().Add(app.TotalFundsDisplay())
-					return domain.FormatCurrencyDecimal(total, app.Settings.Get().DisplayCurrency)
-				}).Style(
-					s.FontSize(28),
-					s.FontWeight(s.Bold),
-					s.TextColor(theme.ColorTextPrimary),
-					theme.FontMono,
-					privacyBlurAttr(app),
-				)
-
-				// PnL + Principal + Cash summary row
-				ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true), s.Align(s.Center)).Children(func() {
-					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Text("累计盈亏").Style(s.FontSize(12), s.TextColor(theme.ColorTextSubtle))
-						ui.Text(func() string {
-							total := app.TotalHoldingsDisplay().Add(app.TotalFundsDisplay())
-							principal := app.TotalPrincipalDisplay()
-							pnl := total.Sub(principal)
-							cur := app.Settings.Get().DisplayCurrency
-							if principal.IsPositive() {
-								pct := pnl.Div(principal).InexactFloat64() * 100
-								return domain.FormatSignedCurrency(pnl, cur) + " (" + domain.FormatSignedPercent(pct, 2) + ")"
-							}
-							return domain.FormatSignedCurrency(pnl, cur)
-						}).Style(
-							s.FontSize(12),
-							s.FontWeight(s.Semibold),
-							s.TextColor(func() s.Color {
-								total := app.TotalHoldingsDisplay().Add(app.TotalFundsDisplay())
-								return profitColor(app, total.Sub(app.TotalPrincipalDisplay()))
-							}),
-							privacyBlurAttr(app),
-						)
-					})
-
-					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Text("可用资金").Style(s.FontSize(12), s.TextColor(theme.ColorTextSubtle))
-						ui.Text(func() string {
-							return domain.FormatCurrencyDecimal(app.TotalFundsDisplay(), app.Settings.Get().DisplayCurrency)
-						}).Style(
-							s.FontSize(12),
-							s.FontWeight(s.Medium),
-							s.TextColor(theme.ColorTextPrimary),
-							privacyBlurAttr(app),
-						)
-					})
-				})
-			})
-
-			// Asset Dimension: Donut Chart + Interactive Category Legend
-			ui.Show(func() bool { return app.P0.DashboardTab.Get() == "assets" }, func() {
-				hoveredSlice := ui.NewSignal(-1)
-				ui.Row().Style(s.Width(s.Fill), s.Gap(20), s.Align(s.Center), s.Wrap(true)).Children(func() {
-					// Interactive Donut Canvas (hover highlights slice, click filters holdings)
-					donut := ui.Box().Style(s.Width(148), s.Height(148))
-					sliceMeta := func() ([]api.AssetID, []float64, []s.Color) {
-						assets := app.AssetsByCategory()
-						var ids []api.AssetID
-						var vals []float64
-						var colors []s.Color
-						for _, id := range api.AssetOrder {
-							v := assets[id].InexactFloat64()
-							if v > 0 {
-								ids = append(ids, id)
-								vals = append(vals, v)
-								colors = append(colors, s.Hex(api.AssetDefinitions[id].ColorHex))
-							}
-						}
-						return ids, vals, colors
-					}
-					donut.Draw(func(p *ui.Painter, r ui.Rect) {
-						_, vals, colors := sliceMeta()
-						cx, cy := r.X+r.W/2, r.Y+r.H/2
-						outer := min(r.W, r.H)/2 - 6
-						inner := outer * 0.62
-						if len(vals) == 0 {
-							full := chart.Pie([]float64{1}, 0)
-							p.FillPath(chart.Sector(cx, cy, inner, outer, full[0]), theme.ColorSegmentBg)
-							return
-						}
-						slices := chart.Pie(vals, 0.03)
-						hov := hoveredSlice.Get()
-						for i, sl := range slices {
-							rad := outer
-							if i == hov {
-								rad = outer + 4
-							}
-							p.FillPath(chart.Sector(cx, cy, inner, rad, sl), colors[i])
-						}
-					})
-					donut.OnPointerMove(func(x, y float32) {
-						_, vals, _ := sliceMeta()
-						if len(vals) == 0 {
-							hoveredSlice.Set(-1)
-							return
-						}
-						slices := chart.Pie(vals, 0.03)
-						const cx, cy float32 = 74, 74
-						const outer float32 = 68
-						const inner float32 = outer * 0.62
-						if idx, ok := chart.SliceAt(slices, x-cx, y-cy, inner, outer+4); ok {
-							hoveredSlice.Set(idx)
-						} else {
-							hoveredSlice.Set(-1)
-						}
-					})
-					donut.OnHover(func(in bool) {
-						if !in {
-							hoveredSlice.Set(-1)
-						}
-					})
-					donut.OnClick(func() {
-						ids, _, _ := sliceMeta()
-						if idx := hoveredSlice.Get(); idx >= 0 && idx < len(ids) {
-							picked := string(ids[idx])
-							if app.HoldingsAssetFilter.Get() == picked {
-								app.HoldingsAssetFilter.Set("all")
-							} else {
-								app.HoldingsAssetFilter.Set(picked)
-							}
-						}
-					})
-					ui.Effect(func() {
-						app.Holdings.Get()
-						app.ExchangeRates.Get()
-						app.Settings.Get()
-						hoveredSlice.Get()
-						donut.Repaint()
-					})
-
-					// Category Breakdown Legend (click to filter holdings)
-					ui.Column().Style(s.Grow(1), s.MinWidth(180), s.Gap(6)).Children(func() {
-						ui.Dynamic(func() {
-							assets := app.AssetsByCategory()
-							totalHoldings := app.TotalHoldingsDisplay()
-							cur := app.Settings.Get().DisplayCurrency
-							activeFilter := app.HoldingsAssetFilter.Get()
-
-							for _, id := range api.AssetOrder {
-								assetID := id
-								info := api.AssetDefinitions[assetID]
-								val := assets[assetID]
-								target := app.Settings.Get().TargetPcts[assetID]
-								if val.IsZero() && target == 0 {
-									continue
-								}
-								pct := 0.0
-								if totalHoldings.IsPositive() {
-									pct = val.Div(totalHoldings).InexactFloat64() * 100
-								}
-								isActive := activeFilter == string(assetID)
-
-								ui.Row().Style(
-									s.Width(s.Fill),
-									s.Radius(8),
-									s.Padding(6, 8),
-									s.Align(s.Center),
-									s.Justify(s.SpaceBetween),
-									s.Gap(8),
-									s.Background(func() s.Color {
-										if isActive {
-											return theme.ColorSegmentBg
-										}
-										return s.Transparent
-									}),
-									s.Hover(s.Background(theme.ColorSurfaceHover)),
-								).OnClick(func() {
-									if app.HoldingsAssetFilter.Get() == string(assetID) {
-										app.HoldingsAssetFilter.Set("all")
-									} else {
-										app.HoldingsAssetFilter.Set(string(assetID))
-									}
-								}).Children(func() {
-									ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-										assetIconBox(assetID, 22)
-										ui.Text(info.Name).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(theme.ColorTextPrimary))
-									})
-									ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-										ui.Text(domain.FormatCurrencyDecimal(val, cur)).Style(
-											s.FontSize(12),
-											s.TextColor(theme.ColorTextSecondary),
-											privacyBlurAttr(app),
-										)
-										ui.Text(domain.FormatPercent(pct, 1)).Style(
-											s.FontSize(12),
-											s.FontWeight(s.Semibold),
-											s.TextColor(theme.ColorTextPrimary),
-											s.MinWidth(44),
-										)
-									})
-								})
-							}
-						})
-					})
-				})
-			})
-
-			// Tag Dimension: TagBreakdownView
-			ui.Show(func() bool { return app.P0.DashboardTab.Get() == "tags" }, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Dynamic(func() {
-						cfg := app.Settings.Get()
-						bd := domain.ComputeTagBreakdown(
-							app.Holdings.Get(),
-							app.P0.Tags.Get(),
-							app.P0.TagTargets.Get(),
-							cfg.DisplayCurrency,
-							app.ExchangeRates.Get(),
-							cfg.DriftThreshold,
-						)
-						if len(bd.Items) == 0 {
-							ui.Row().Style(s.Width(s.Fill), s.Padding(16), s.Justify(s.Center), s.Align(s.Center), s.Gap(8)).Children(func() {
-								ui.Text("暂无标签配置或持仓打标").Style(s.FontSize(12), s.TextColor(theme.ColorTextSubtle))
-								ui.Button("配置标签目标").Style(theme.BtnSecondaryStyle, s.Height(28), s.FontSize(11)).OnClick(func() {
-									app.P0.TagManagerTab.Set(1)
-									app.P0.ShowTagManager.Set(true)
-								})
-							})
-							return
-						}
-
-						activeTag := app.P0.HoldingsTagFilter.Get()
-						for _, item := range bd.Items {
-							it := item
-							col := it.Tag.Color
-							if col == "" {
-								col = "#4F46E5"
-							}
-							isAct := activeTag == it.Tag.ID
-							ui.Row().Style(
-								s.Width(s.Fill),
-								s.Radius(10),
-								s.Padding(8, 10),
-								s.Align(s.Center),
-								s.Justify(s.SpaceBetween),
-								s.Background(func() s.Color {
-									if isAct {
-										return theme.ColorSegmentBg
-									}
-									return theme.ColorSurfaceMuted
-								}),
-								s.Hover(s.Background(theme.ColorSurfaceHover)),
-							).OnClick(func() {
-								if app.P0.HoldingsTagFilter.Get() == it.Tag.ID {
-									app.P0.HoldingsTagFilter.Set("all")
-								} else {
-									app.P0.HoldingsTagFilter.Set(it.Tag.ID)
-								}
-							}).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-									ui.Box().Style(s.Width(9), s.Height(9), s.Radius(5), s.Background(s.Hex(col)))
-									ui.Text(it.Tag.Name).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(theme.ColorTextPrimary))
-									if it.TargetPct > 0 {
-										ui.Text("目标 "+domain.FormatPercent(it.TargetPct, 0)).Style(s.FontSize(11), s.TextColor(theme.ColorTextSubtle))
-									}
-								})
-								ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-									ui.Text(domain.FormatCurrencyDecimal(it.Value, cfg.DisplayCurrency)).Style(s.FontSize(12), s.TextColor(theme.ColorTextSecondary), privacyBlurAttr(app))
-									ui.Text(domain.FormatPercent(it.ActualPct, 1)).Style(
-										s.FontSize(12),
-										s.FontWeight(s.Semibold),
-										s.TextColor(func() s.Color {
-											if it.OverDrift {
-												return theme.ColorRedText
-											}
-											return theme.ColorTextPrimary
-										}),
-									)
-								})
-							})
-						}
-					})
-				})
-			})
-
-			// Fund Operations Action Row
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Padding(14, 0, 0, 0),
-				s.BorderWidth(1, 0, 0, 0),
-				s.BorderColor(theme.ColorBorderLight),
-				s.Gap(8),
-				s.Wrap(true),
-			).Children(func() {
-				fundOpButton("入金", "transfer_in", app)
-				fundOpButton("出金", "transfer_out", app)
-				fundOpButton("转账", "transfer", app)
-				fundOpButton("换汇", "convert", app)
-				ui.Button("流水").Style(
-					s.Grow(1),
-					s.Height(36),
-					s.Radius(10),
-					s.BorderWidth(1),
-					s.BorderColor(theme.ColorBorder),
-					s.Background(theme.ColorSurface),
-					s.TextColor(theme.ColorTextSecondary),
-					s.FontSize(12),
-					s.FontWeight(s.Medium),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-					s.Hover(s.BorderColor(theme.ColorInputHover), s.TextColor(theme.ColorTextPrimary)),
-				).OnClick(func() {
-					app.P0.ShowFundTxModal.Set(true)
-				})
-			})
-		})
-	})
+func profitBadgeColors(app *state.AppState, val decimal.Decimal) (fg s.Color, bg s.Color) {
+	if val.IsZero() {
+		return theme.ColorTextSubtle, theme.ColorPillBg
+	}
+	redUp := app.Settings.Get().ColorScheme == "red-up"
+	if val.IsPositive() {
+		if redUp {
+			return theme.ColorRedText, theme.ColorRedBg
+		}
+		return theme.ColorEmeraldText, theme.ColorEmeraldBg
+	}
+	if redUp {
+		return theme.ColorEmeraldText, theme.ColorEmeraldBg
+	}
+	return theme.ColorRedText, theme.ColorRedBg
 }
 
-func dashDimBtn(label, dim string, app *state.AppState) {
-	ui.Button(label).Style(
-		s.Height(24),
-		s.Radius(6),
-		s.Padding(0, 8),
-		s.FontSize(11),
-		s.FontWeight(s.Medium),
-		s.Background(func() s.Color {
-			if app.P0.DashboardTab.Get() == dim {
-				return theme.ColorSurface
-			}
-			return s.Transparent
-		}),
-		s.TextColor(func() s.Color {
-			if app.P0.DashboardTab.Get() == dim {
-				return theme.ColorTextPrimary
-			}
-			return theme.ColorTextMuted
-		}),
-	).OnClick(func() {
-		app.P0.DashboardTab.Set(dim)
-	})
-}
-
-func fundOpButton(label, op string, app *state.AppState) {
-	ui.Button(label).Style(
-		s.Grow(1),
-		s.Height(36),
-		s.Radius(10),
-		s.BorderWidth(1),
-		s.BorderColor(theme.ColorBorder),
-		s.Background(theme.ColorSurface),
-		s.TextColor(theme.ColorTextSecondary),
-		s.FontSize(12),
-		s.FontWeight(s.Medium),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.Hover(s.BorderColor(theme.ColorInputHover), s.TextColor(theme.ColorTextPrimary)),
-	).OnClick(func() {
-		app.FundModalOp.Set(op)
+func privacyBlurAttr(app *state.AppState) s.Attr {
+	return s.Blur(func() float32 {
+		if app.PrivacyMode.Get() {
+			return 7
+		}
+		return 0
 	})
 }

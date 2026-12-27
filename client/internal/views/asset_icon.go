@@ -23,7 +23,7 @@ func assetIconBox(assetID api.AssetID, boxSize float32) {
 	}
 	if assetID == api.AssetCash {
 		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(s.Hex("#D5DAE3")))
-		iconColor = theme.ColorWhite
+		iconColor = s.Hex("#4B5262")
 	}
 	ui.Row().Style(attrs...).Children(func() {
 		if svg := theme.IconAsset(string(assetID)); svg != nil {

@@ -36,13 +36,13 @@ type AssetInfo struct {
 }
 
 var AssetDefinitions = map[AssetID]AssetInfo{
-	AssetStocks:      {ID: AssetStocks, Name: "股票", Description: "宽基指数与权益类资产", ColorHex: "#1A1A1A", TargetPct: 25},
-	AssetBonds:       {ID: AssetBonds, Name: "债券", Description: "长期国债与固收类资产", ColorHex: "#4F46E5", TargetPct: 25},
-	AssetCash:        {ID: AssetCash, Name: "现金", Description: "货币基金、短债与现金", ColorHex: "#0EA5E9", TargetPct: 25},
-	AssetCommodities: {ID: AssetCommodities, Name: "大宗商品", Description: "黄金与商品类资产", ColorHex: "#D4AF37", TargetPct: 25},
-	AssetCrypto:      {ID: AssetCrypto, Name: "加密货币", Description: "数字货币与链上资产", ColorHex: "#F59E0B", TargetPct: 0},
-	AssetRealEstate:  {ID: AssetRealEstate, Name: "房地产", Description: "REITs 与不动产资产", ColorHex: "#10B981", TargetPct: 0},
-	AssetOther:       {ID: AssetOther, Name: "其他", Description: "其他自定义资产", ColorHex: "#868E96", TargetPct: 0},
+	AssetStocks:      {ID: AssetStocks, Name: "股票", Description: "提供高增长潜力（如VTI, SPY）", ColorHex: "#1A1A1A", TargetPct: 25},
+	AssetBonds:       {ID: AssetBonds, Name: "债券", Description: "提供通货紧缩保护（如TLT）", ColorHex: "#868E96", TargetPct: 25},
+	AssetCash:        {ID: AssetCash, Name: "现金", Description: "提供流动性和衰退保护（如SHV, 货基）", ColorHex: "#E9ECEF", TargetPct: 25},
+	AssetCommodities: {ID: AssetCommodities, Name: "商品", Description: "提供通货膨胀保护（如黄金, 能源, 农产品等）", ColorHex: "#D4AF37", TargetPct: 25},
+	AssetCrypto:      {ID: AssetCrypto, Name: "加密货币", Description: "高波动数字资产（如 BTC, ETH 等）", ColorHex: "#F97316", TargetPct: 0},
+	AssetRealEstate:  {ID: AssetRealEstate, Name: "房地产/REITs", Description: "公募/海外 REITs 与不动产估值", ColorHex: "#0F766E", TargetPct: 0},
+	AssetOther:       {ID: AssetOther, Name: "其他", Description: "其他自定义资产", ColorHex: "#64748B", TargetPct: 0},
 }
 
 type AvailableFund struct {
@@ -236,36 +236,49 @@ func DefaultPortfolioSettings() PortfolioSettings {
 	}
 }
 
+func firstSetting(raw map[string]string, keys ...string) (string, bool) {
+	for _, k := range keys {
+		if v, ok := raw[k]; ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v), true
+		}
+	}
+	return "", false
+}
+
 // ParsePortfolioSettings decodes /api/portfolios/:pid/settings map into PortfolioSettings.
 func ParsePortfolioSettings(raw map[string]string) PortfolioSettings {
 	cfg := DefaultPortfolioSettings()
 	if raw == nil {
 		return cfg
 	}
-	if v, err := strconv.ParseFloat(raw["drift_threshold"], 64); err == nil && v >= 0 {
-		cfg.DriftThreshold = v
+	if str, ok := firstSetting(raw, "driftThreshold", "drift_threshold"); ok {
+		if v, err := strconv.ParseFloat(str, 64); err == nil && v >= 0 {
+			cfg.DriftThreshold = v
+		}
 	}
-	if v, err := strconv.Atoi(raw["sync_interval"]); err == nil && v >= 0 {
-		cfg.SyncInterval = v
+	if str, ok := firstSetting(raw, "syncInterval", "sync_interval"); ok {
+		if v, err := strconv.Atoi(str); err == nil && v >= 0 {
+			cfg.SyncInterval = v
+		}
 	}
-	if cs := strings.TrimSpace(raw["color_scheme"]); cs == "red-up" || cs == "green-up" {
+	if cs, ok := firstSetting(raw, "colorScheme", "color_scheme"); ok && (cs == "red-up" || cs == "green-up") {
 		cfg.ColorScheme = cs
 	}
-	if cur := strings.TrimSpace(raw["display_currency"]); cur != "" {
+	if cur, ok := firstSetting(raw, "displayCurrency", "display_currency"); ok {
 		cfg.DisplayCurrency = cur
 	}
 
-	targetKeys := map[AssetID]string{
-		AssetStocks:      "target_stocks",
-		AssetBonds:       "target_bonds",
-		AssetCash:        "target_cash",
-		AssetCommodities: "target_commodities",
-		AssetCrypto:      "target_crypto",
-		AssetRealEstate:  "target_real_estate",
-		AssetOther:       "target_other",
+	targetKeys := map[AssetID][]string{
+		AssetStocks:      {"targetStocks", "target_stocks"},
+		AssetBonds:       {"targetBonds", "target_bonds"},
+		AssetCash:        {"targetCash", "target_cash"},
+		AssetCommodities: {"targetCommodities", "targetGold", "target_commodities"},
+		AssetCrypto:      {"targetCrypto", "target_crypto"},
+		AssetRealEstate:  {"targetRealEstate", "target_real_estate"},
+		AssetOther:       {"targetOther", "target_other"},
 	}
-	for id, key := range targetKeys {
-		if str, ok := raw[key]; ok {
+	for id, keys := range targetKeys {
+		if str, ok := firstSetting(raw, keys...); ok {
 			if v, err := strconv.ParseFloat(str, 64); err == nil && v >= 0 {
 				cfg.TargetPcts[id] = v
 			}

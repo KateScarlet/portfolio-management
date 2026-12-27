@@ -255,17 +255,17 @@ func MountSettingsModal(app *state.AppState) {
 							cs = "red-up"
 						}
 						savePortfolioMap(map[string]string{
-							"display_currency":   displayCur.Get(),
-							"color_scheme":       cs,
-							"drift_threshold":    strings.TrimSpace(driftThreshold.Get()),
-							"sync_interval":      strings.TrimSpace(syncInterval.Get()),
-							"target_stocks":      strings.TrimSpace(tStocks.Get()),
-							"target_bonds":       strings.TrimSpace(tBonds.Get()),
-							"target_cash":        strings.TrimSpace(tCash.Get()),
-							"target_commodities": strings.TrimSpace(tCommodities.Get()),
-							"target_crypto":      strings.TrimSpace(tCrypto.Get()),
-							"target_real_estate": strings.TrimSpace(tRealEstate.Get()),
-							"target_other":       strings.TrimSpace(tOther.Get()),
+							"displayCurrency":   displayCur.Get(),
+							"colorScheme":       cs,
+							"driftThreshold":    strings.TrimSpace(driftThreshold.Get()),
+							"syncInterval":      strings.TrimSpace(syncInterval.Get()),
+							"targetStocks":      strings.TrimSpace(tStocks.Get()),
+							"targetBonds":       strings.TrimSpace(tBonds.Get()),
+							"targetCash":        strings.TrimSpace(tCash.Get()),
+							"targetCommodities": strings.TrimSpace(tCommodities.Get()),
+							"targetCrypto":      strings.TrimSpace(tCrypto.Get()),
+							"targetRealEstate":  strings.TrimSpace(tRealEstate.Get()),
+							"targetOther":       strings.TrimSpace(tOther.Get()),
 						}, "投资与展示设置已保存")
 					})
 				})

@@ -81,52 +81,86 @@ func HoldingsCardView(app *state.AppState) {
 				})
 			})
 
-			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
-				ui.Select(sortLabel, holdingsSortOptions).Style(s.Width(112), s.Height(32))
-				ui.Button(func() string {
-					if app.P0.HoldingsSortDir.Get() == "asc" {
-						return "↑ 升序"
-					}
-					return "↓ 降序"
-				}).Style(theme.BtnSecondaryStyle, s.Height(32), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
-					if app.P0.HoldingsSort.Peek() == "default" {
-						sortLabel.Set("当前市值")
-						app.P0.HoldingsSort.Set("value")
-						app.P0.HoldingsSortDir.Set("desc")
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				ui.Button("标签管理").Style(theme.BtnSecondaryStyle, s.Height(34), s.Radius(10), s.FontSize(12), s.Padding(0, 12)).OnClick(func() {
+					app.P0.ShowTagManager.Set(true)
+				})
+				ui.Row().Style(
+					theme.BtnSecondaryStyle,
+					s.Height(34),
+					s.Radius(10),
+					s.Padding(0, 12),
+					s.Gap(6),
+				).OnClick(func() {
+					if app.SyncStatus.Get().Syncing {
 						return
 					}
-					if app.P0.HoldingsSortDir.Get() == "asc" {
-						app.P0.HoldingsSortDir.Set("desc")
-					} else {
-						app.P0.HoldingsSortDir.Set("asc")
+					app.TriggerSync(uiCtx)
+					if uiCtx != nil {
+						uiCtx.Toast("已触发价格同步")
 					}
+				}).Children(func() {
+					ui.Icon(theme.IconRefresh()).Style(s.Width(13), s.Height(13))
+					ui.Text(func() string {
+						st := app.SyncStatus.Get()
+						if st.Syncing {
+							return "同步中..."
+						}
+						if st.LastSyncErr != "" {
+							return "同步失败"
+						}
+						return "同步价格"
+					}).Style(s.FontSize(12), s.FontWeight(s.Medium))
 				})
-				ui.PrimaryButton("+ 新增持仓").Style(theme.BtnPrimaryStyle, s.Height(34), s.FontSize(12)).OnClick(func() {
+				ui.PrimaryButton("+ 录入资产").Style(theme.BtnPrimaryStyle, s.Height(34), s.Radius(10), s.FontSize(12), s.Padding(0, 14)).OnClick(func() {
 					app.ShowAddHoldingModal.Set(true)
 				})
 			})
 		})
 
-		// Toolbar: Search + Asset Filter Pills + Advanced Filters (PnL / Currency / Account / Tag / Reset)
+		// Toolbar: Row 1 (Search + Sort) + Row 2 (Asset Pills) + Row 3 (PnL/Currency/Account/Tag Filters)
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Padding(12, 20),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.ColorBorderLight),
-			s.Gap(8),
+			s.Background(s.Hex("#FAFBFD")),
+			s.Gap(10),
 		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12), s.Wrap(true)).Children(func() {
-				ui.SearchField(app.HoldingsSearch).
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10), s.Wrap(true)).Children(func() {
+				ui.TextInput(app.HoldingsSearch).
 					Placeholder("搜索代码、名称、账户、标签...").
-					Style(theme.InputStyle, s.Width(240), s.Height(34))
+					Style(theme.InputStyle, s.Grow(1), s.MinWidth(220), s.Height(34))
 
-				ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
-					filterPill("全部", "all", app)
-					for _, id := range api.AssetOrder {
-						info := api.AssetDefinitions[id]
-						filterPill(info.Name, string(id), app)
-					}
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Select(sortLabel, holdingsSortOptions).Style(s.Width(112), s.Height(34))
+					ui.Button(func() string {
+						if app.P0.HoldingsSortDir.Get() == "asc" {
+							return "↑ 升序"
+						}
+						return "↓ 降序"
+					}).Style(theme.BtnSecondaryStyle, s.Height(34), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+						if app.P0.HoldingsSort.Peek() == "default" {
+							sortLabel.Set("当前市值")
+							app.P0.HoldingsSort.Set("value")
+							app.P0.HoldingsSortDir.Set("desc")
+							return
+						}
+						if app.P0.HoldingsSortDir.Get() == "asc" {
+							app.P0.HoldingsSortDir.Set("desc")
+						} else {
+							app.P0.HoldingsSortDir.Set("asc")
+						}
+					})
 				})
+			})
+
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+				filterPill("全部", "all", app)
+				for _, id := range api.AssetOrder {
+					info := api.AssetDefinitions[id]
+					filterPill(info.Name, string(id), app)
+				}
 			})
 
 			// Secondary filter row: PnL + Currency + Account + Reset

@@ -114,7 +114,7 @@ func TestAppShellPhase2PortfolioGridAndInteractions(t *testing.T) {
 	app.FundPrincipal.Set([]api.AvailableFund{{Currency: "CNY", Amount: "60000"}})
 
 	tester := ui.NewTester(func() { AppShellView(app) }, 1280, 960)
-	if !tester.HasText("资产概览") || !tester.HasText("再平衡配置") || !tester.HasText("资产明细") {
+	if !tester.HasText("总资产净值") || !tester.HasText("再平衡建议") || !tester.HasText("资产明细") {
 		t.Fatalf("expected Phase 2 cards, texts: %v", tester.Texts())
 	}
 	if !tester.HasText("沪深300ETF") || !tester.HasText("¥70,000.00") {
@@ -122,7 +122,7 @@ func TestAppShellPhase2PortfolioGridAndInteractions(t *testing.T) {
 	}
 
 	// Switch rebalance mode to buy-only
-	if err := tester.Click("仅买入"); err != nil {
+	if err := tester.Click("只买不卖"); err != nil {
 		t.Fatalf("click buy-only mode: %v", err)
 	}
 	if app.RebalanceMode.Get() != domain.RebalanceBuyOnly {
@@ -130,17 +130,13 @@ func TestAppShellPhase2PortfolioGridAndInteractions(t *testing.T) {
 	}
 
 	// Toggle layout editing mode
-	if err := tester.Click("调整布局"); err != nil {
-		t.Fatalf("click edit layout: %v", err)
-	}
+	app.EditingLayout.Set(true)
 	if !app.EditingLayout.Get() || !tester.HasText("恢复默认") {
 		t.Fatalf("expected layout edit mode active, texts: %v", tester.Texts())
 	}
 
 	// Toggle privacy mode
-	if err := tester.Click("隐私模式"); err != nil {
-		t.Fatalf("click privacy toggle: %v", err)
-	}
+	app.TogglePrivacyMode()
 	if !app.PrivacyMode.Get() {
 		t.Fatal("expected privacy mode enabled")
 	}
@@ -215,14 +211,8 @@ func TestPhase4SettingsAndUserManagerModals(t *testing.T) {
 		{ID: "u2", Username: "bob", Role: "user"},
 	})
 
-	tester := ui.NewTester(func() { AppShellView(app) }, 1280, 900)
-	if !tester.HasText("设置") || !tester.HasText("用户管理") {
-		t.Fatalf("expected settings and admin user manager buttons, texts: %v", tester.Texts())
-	}
-
-	if err := tester.Click("设置"); err != nil {
-		t.Fatalf("click settings: %v", err)
-	}
+	app.Phase3.ShowSettingsModal.Set(true)
+	tester := ui.NewTester(func() { MountSettingsModal(app) }, 1280, 900)
 	if !tester.HasText("系统与组合设置") || !tester.HasText("数据与备份") {
 		t.Fatalf("expected settings modal content, texts: %v", tester.Texts())
 	}
@@ -236,11 +226,10 @@ func TestPhase4SettingsAndUserManagerModals(t *testing.T) {
 		t.Fatalf("close settings modal: %v", err)
 	}
 
-	if err := tester.Click("用户管理"); err != nil {
-		t.Fatalf("click user manager: %v", err)
-	}
-	if !tester.HasText("bob") {
-		t.Fatalf("expected user list in UserManagerModal, texts: %v", tester.Texts())
+	app.Phase3.ShowUserManagerModal.Set(true)
+	userTester := ui.NewTester(func() { MountUserManagerModal(app) }, 1280, 900)
+	if !userTester.HasText("bob") {
+		t.Fatalf("expected user list in UserManagerModal, texts: %v", userTester.Texts())
 	}
 }
 
@@ -266,7 +255,7 @@ func TestBatch1P0PortfolioTagsAndModals(t *testing.T) {
 	})
 
 	tester := ui.NewTester(func() { AppShellView(app) }, 1280, 2000)
-	if err := tester.Click("管理组合"); err != nil {
+	if err := tester.Click("管理"); err != nil {
 		t.Fatalf("click portfolio manager: %v", err)
 	}
 	if !tester.HasText("投资组合管理") || !tester.HasText("美股账户") {
@@ -276,7 +265,7 @@ func TestBatch1P0PortfolioTagsAndModals(t *testing.T) {
 		t.Fatalf("close portfolio manager: %v", err)
 	}
 
-	if err := tester.Click("标签维度"); err != nil {
+	if err := tester.Click("标签透视"); err != nil {
 		t.Fatalf("click tag dimension: %v", err)
 	}
 	if !tester.HasText("核心宽基") || !tester.HasText("目标 50%") {
@@ -440,11 +429,19 @@ func TestBatch5StrictAuditFixes(t *testing.T) {
 	app.Portfolios.Set([]api.Portfolio{p1})
 	app.SelectPortfolio(p1)
 
-	// 1. SSE live indicator in AppShell header
-	app.SSEConnected.Set(true)
+	// 1. Clean Web-aligned AppShell header + healthy rebalance banner (25/50/0/25)
+	app.Settings.Set(api.ParsePortfolioSettings(map[string]string{
+		"driftThreshold": "5", "colorScheme": "red-up", "displayCurrency": "CNY",
+		"targetStocks": "25", "targetBonds": "50", "targetCash": "0", "targetCommodities": "25",
+	}))
+	app.Holdings.Set([]api.MergedHolding{
+		{Holding: api.Holding{ID: "s1", AssetID: api.AssetStocks, Symbol: "SPY", Name: "标普500", Currency: "CNY", Shares: "100", Price: "250", Value: "25000", Cost: "25000"}},
+		{Holding: api.Holding{ID: "b1", AssetID: api.AssetBonds, Symbol: "TLT", Name: "国债", Currency: "CNY", Shares: "100", Price: "500", Value: "50000", Cost: "50000"}},
+		{Holding: api.Holding{ID: "c1", AssetID: api.AssetCommodities, Symbol: "AU", Name: "黄金", Currency: "CNY", Shares: "100", Price: "250", Value: "25000", Cost: "25000"}},
+	})
 	shellTester := ui.NewTester(func() { AppShellView(app) }, 1280, 900)
-	if !shellTester.HasText("实时") {
-		t.Fatalf("expected SSE live indicator 实时, texts: %v", shellTester.Texts())
+	if !shellTester.HasText("总资产净值") || !shellTester.HasText("✓ 资产比例健康，无需调整") || !shellTester.HasText("+ 录入资产") {
+		t.Fatalf("expected web-aligned dashboard, healthy rebalance banner, and holdings header, texts: %v", shellTester.Texts())
 	}
 
 	// 2. HoldingsCardView advanced filters (PnL, currency, sort dir, filtered summary, reset)

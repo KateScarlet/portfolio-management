@@ -87,3 +87,18 @@ func TestParseSSEEvent(t *testing.T) {
 		t.Fatalf("expected fallback eventType account.sync.updated, got %+v", ev2)
 	}
 }
+
+func TestParsePortfolioSettingsCamelCase(t *testing.T) {
+	cfg := ParsePortfolioSettings(map[string]string{
+		"driftThreshold":    "5",
+		"colorScheme":       "red-up",
+		"displayCurrency":   "CNY",
+		"targetStocks":      "25",
+		"targetBonds":       "50",
+		"targetCash":        "0",
+		"targetCommodities": "25",
+	})
+	if cfg.ColorScheme != "red-up" || cfg.TargetPcts[AssetBonds] != 50 || cfg.TargetPcts[AssetCash] != 0 {
+		t.Fatalf("unexpected parsed settings: %+v", cfg)
+	}
+}
