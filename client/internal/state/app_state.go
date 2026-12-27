@@ -15,10 +15,12 @@ import (
 )
 
 const (
-	StorageKeyPortfolioID = "selectedPortfolioId"
-	StorageKeyAccountID   = "selectedAccountId"
-	StorageKeyViewMode    = "viewMode"
-	StorageKeyPrivacyMode = "privacyMode"
+	StorageKeyPortfolioID   = "selectedPortfolioId"
+	StorageKeyAccountID     = "selectedAccountId"
+	StorageKeyViewMode      = "viewMode"
+	StorageKeyPrivacyMode   = "privacyMode"
+	StorageKeyServerURL     = "serverUrl"
+	DefaultDesktopServerURL = "http://localhost:8080"
 )
 
 type ViewMode string
@@ -30,7 +32,8 @@ const (
 
 // AppState holds the reactive signals for the MyGo client.
 type AppState struct {
-	Client *api.Client
+	Client    *api.Client
+	ServerURL *ui.Signal[string]
 
 	// Bootstrapping & auth state
 	SetupChecked *ui.Signal[bool]
@@ -88,6 +91,7 @@ func NewAppState(client *api.Client) *AppState {
 
 	return &AppState{
 		Client:              client,
+		ServerURL:           ui.NewSignal(client.BaseURL()),
 		SetupChecked:        ui.NewSignal(false),
 		SetupMode:           ui.NewSignal(false),
 		AuthChecked:         ui.NewSignal(false),
@@ -627,3 +631,25 @@ func (s *AppState) StopSSE() {
 		cancel()
 	}
 }
+
+// UpdateServerURL normalizes, persists, and applies a new backend server URL (used on desktop).
+func (s *AppState) UpdateServerURL(uiCtx *ui.Context, raw string) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		u = DefaultDesktopServerURL
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		u = "http://" + u
+	}
+	u = strings.TrimRight(u, "/")
+	s.StopSSE()
+	s.Client.SetBaseURL(u)
+	s.ServerURL.Set(u)
+	platform.SetStorage(StorageKeyServerURL, u)
+	s.User.Set(nil)
+	s.BootError.Set("")
+	s.SetupChecked.Set(false)
+	s.AuthChecked.Set(false)
+	s.Bootstrap(uiCtx)
+}
+

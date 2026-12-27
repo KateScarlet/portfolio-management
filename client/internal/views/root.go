@@ -1,6 +1,7 @@
 package views
 
 import (
+	"portfolio-management/client/internal/platform"
 	"portfolio-management/client/internal/state"
 	"portfolio-management/client/internal/theme"
 
@@ -12,6 +13,7 @@ import (
 func RootView(app *state.AppState) {
 	theme.RegisterFonts()
 	uiCtx := ui.Current()
+	serverDraft := ui.NewSignal(app.ServerURL.Peek())
 
 	ui.ToastViewport(func(v ui.Element) {
 		v.Style(s.AlignSelf(s.Center), s.Margin(16, 0, 0, 0))
@@ -43,10 +45,20 @@ func RootView(app *state.AppState) {
 			return app.SetupChecked.Get() && app.AuthChecked.Get() && app.BootError.Get() != ""
 		}, func() {
 			ui.Column().Style(theme.PageCenterStyle).Children(func() {
-				ui.Column().Style(theme.CardStyle, s.MaxWidth(420), s.Padding(28), s.Gap(16)).Children(func() {
+				ui.Column().Style(theme.CardStyle, s.MaxWidth(440), s.Width(s.Fill), s.Padding(28), s.Gap(16)).Children(func() {
 					ui.Text("无法连接到后端服务").Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(theme.ColorTextPrimary))
 					ui.Text(app.BootError).Style(s.FontSize(13), s.TextColor(theme.ColorRedText))
-					ui.PrimaryButton("重试").Style(theme.BtnPrimaryStyle).OnClick(func() {
+					if platform.IsDesktop() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+							ui.Text("后端服务器地址").Style(theme.LabelStyle)
+							ui.TextInput(serverDraft).Placeholder("http://localhost:8080").Style(theme.InputStyle)
+						})
+					}
+					ui.PrimaryButton("重新连接").Style(theme.BtnPrimaryStyle, s.Width(s.Fill)).OnClick(func() {
+						if platform.IsDesktop() {
+							app.UpdateServerURL(uiCtx, serverDraft.Get())
+							return
+						}
 						app.BootError.Set("")
 						app.SetupChecked.Set(false)
 						app.AuthChecked.Set(false)

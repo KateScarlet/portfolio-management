@@ -77,10 +77,31 @@ fmt-check:
 dev-mygo-web:
     cd client && go tool mygo dev -web
 
+# MyGo 桌面客户端本地开发（Windows / Linux / macOS 原生窗口）
+dev-mygo-desktop:
+    cd client && go tool mygo dev
+
 # MyGo Web 客户端生产构建（输出到 client/dist/web）
 build-mygo-web:
     cd client && go tool mygo build -platform web -o dist
 
+# MyGo Linux 桌面客户端构建（amd64）
+build-mygo-linux:
+    cd client && go tool mygo build -platform linux/amd64 -o dist
+
+# MyGo Windows 桌面客户端交叉编译（amd64）
+build-mygo-windows:
+    cd client && go tool mygo build -platform windows/amd64 -skip-installer -o dist
+
+# MyGo macOS 桌面客户端交叉编译（arm64 + amd64 Universal）
+build-mygo-macos:
+    cd client && go tool mygo build -platform darwin/universal -skip-dmg -o dist
+
+# MyGo 全平台一键构建（Web + Linux + Windows + macOS）
+build-mygo-all:
+    cd client && go tool mygo build -platform web,linux/amd64,windows/amd64,darwin/universal -skip-installer -skip-dmg -o dist
+
 # MyGo 客户端单元测试（含无头 UI 测试）
 test-mygo:
     cd client && go test -race -count=1 ./...
+

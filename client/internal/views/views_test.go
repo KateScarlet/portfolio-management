@@ -482,6 +482,13 @@ func TestBatch5StrictAuditFixes(t *testing.T) {
 	if !accTester.HasText("启用自动同步") || !accTester.HasText("测试连接") {
 		t.Fatalf("expected API account sync edit controls, texts: %v", accTester.Texts())
 	}
+
+	// 4. Desktop server URL switcher on LoginPage
+	app.User.Set(nil)
+	loginTester := ui.NewTester(func() { LoginPageView(app) }, 800, 700)
+	if !loginTester.HasText("后端服务器地址") || !loginTester.HasText("切换") {
+		t.Fatalf("expected desktop server URL switcher on LoginPage, texts: %v", loginTester.Texts())
+	}
 }
 
 

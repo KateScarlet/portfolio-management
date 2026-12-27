@@ -15,6 +15,11 @@ func SetStorage(key, value string) {
 	setStoragePlatform(key, value)
 }
 
+// IsDesktop reports whether the app is running as a native desktop build (Windows/Linux/macOS) rather than js/wasm.
+func IsDesktop() bool {
+	return isDesktopPlatform()
+}
+
 // NavigateOIDC initiates browser OIDC redirect to /api/auth/oidc.
 func NavigateOIDC(baseURL string) {
 	navigateOIDCPlatform(baseURL)

@@ -189,6 +189,25 @@ func LoginPageView(app *state.AppState) {
 							platform.NavigateOIDC(app.Client.BaseURL())
 						})
 				})
+
+				if platform.IsDesktop() {
+					serverDraft := ui.NewSignal(app.ServerURL.Peek())
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Padding(12, 0, 0, 0),
+						s.BorderWidth(1, 0, 0, 0),
+						s.BorderColor(theme.ColorBorderLight),
+						s.Gap(6),
+					).Children(func() {
+						ui.Text("后端服务器地址").Style(s.FontSize(11), s.TextColor(theme.ColorTextSubtle))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+							ui.TextInput(serverDraft).Placeholder("http://localhost:8080").Style(theme.InputStyle, s.Grow(1), s.Height(34))
+							ui.Button("切换").Style(theme.BtnSecondaryStyle, s.Height(34), s.FontSize(12)).OnClick(func() {
+								app.UpdateServerURL(uiCtx, serverDraft.Get())
+							})
+						})
+					})
+				}
 			})
 		})
 	})

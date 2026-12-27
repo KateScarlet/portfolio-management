@@ -36,6 +36,10 @@ func setStoragePlatform(key, value string) {
 	ls.Call("setItem", key, value)
 }
 
+func isDesktopPlatform() bool {
+	return false
+}
+
 func navigateOIDCPlatform(baseURL string) {
 	loc := js.Global().Get("window").Get("location")
 	if loc.IsUndefined() || loc.IsNull() {

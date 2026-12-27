@@ -62,6 +62,11 @@ func (c *Client) SetUnauthorizedHandler(fn func()) {
 	c.onUnauthorized = fn
 }
 
+// SetBaseURL updates the backend base URL (used by desktop builds when switching servers).
+func (c *Client) SetBaseURL(baseURL string) {
+	c.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+}
+
 // BaseURL returns the configured base URL.
 func (c *Client) BaseURL() string {
 	return c.baseURL

@@ -1,0 +1,10 @@
+{
+  "name": "Portfolio Management",
+  "slug": "portfolio-management",
+  "version": "0.1.0",
+  "identifier": "com.katescarlet.portfolio-management",
+  "out": "dist",
+  "macos": {
+    "category": "public.app-category.finance"
+  }
+}
