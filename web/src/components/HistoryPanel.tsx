@@ -1,13 +1,7 @@
 import React, { useState } from "react"
 import { format } from "date-fns"
 import { ChevronDown, ChevronRight } from "lucide-react"
-import {
-  ASSET_DEFINITIONS,
-  ASSET_ORDER,
-  CORE_DEFAULT_ASSETS,
-  PortfolioRecord,
-  ColorScheme,
-} from "../types"
+import { ASSET_DEFINITIONS, ASSET_ORDER, PortfolioRecord, ColorScheme } from "../types"
 import {
   cn,
   formatCurrencyByCode,
@@ -57,9 +51,8 @@ export default function HistoryPanel({
 
   const hasMore = history.length > INITIAL_VISIBLE_COUNT
   const visibleHistory = showAll ? history : history.slice(0, INITIAL_VISIBLE_COUNT)
-  const visibleAssetIds = ASSET_ORDER.filter(
-    (id) =>
-      CORE_DEFAULT_ASSETS.has(id) || visibleHistory.some((r) => toDecimal(r.assets[id] || 0).gt(0))
+  const visibleAssetIds = ASSET_ORDER.filter((id) =>
+    visibleHistory.some((r) => toDecimal(r.assets[id] || 0).gt(0))
   )
 
   return (
@@ -308,16 +301,20 @@ export default function HistoryPanel({
                   )}
                 </div>
 
-                <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-[#FAFBFD] px-3 py-2 text-xs">
-                  {visibleAssetIds.map((id) => (
-                    <div key={id} className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[#767E8F]">{ASSET_DEFINITIONS[id].name}</span>
-                      <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
-                        {formatCurrencyByCode(record.assets[id] || 0, recordCurrency)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                {visibleAssetIds.length > 0 && (
+                  <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-[#FAFBFD] px-3 py-2 text-xs">
+                    {visibleAssetIds.map((id) => (
+                      <div key={id} className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[#767E8F]">
+                          {ASSET_DEFINITIONS[id].name}
+                        </span>
+                        <span className="privacy-sensitive truncate font-mono text-[#4B5262]">
+                          {formatCurrencyByCode(record.assets[id] || 0, recordCurrency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {isExpanded && record.holdings.length > 0 && (
                   <div className="mt-3 rounded-xl border border-[#E6E9EF] bg-[#FAFBFD] p-3">

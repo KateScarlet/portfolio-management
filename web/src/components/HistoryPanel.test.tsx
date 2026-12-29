@@ -159,4 +159,108 @@ describe("HistoryPanel responsive layouts", () => {
     expect(screen.getByText("房地产/REITs")).toBeInTheDocument()
     expect(screen.queryByText("其他")).not.toBeInTheDocument()
   })
+
+  it("hides zero-allocation asset classes including core assets on desktop and mobile", () => {
+    const partialHistory: PortfolioRecord[] = [
+      {
+        ...SAMPLE_HISTORY[0],
+        id: "rec-partial-1",
+        total: "50000",
+        assets: {
+          stocks: "40000",
+          bonds: "0",
+          cash: "0",
+          commodities: "0",
+          crypto: "10000",
+          real_estate: "0",
+          other: "0",
+        },
+      },
+    ]
+
+    mockMatchMedia(true)
+    const { rerender } = render(
+      <ToastContext.Provider value={{ showToast }}>
+        <HistoryPanel
+          history={partialHistory}
+          onDeleteRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+        />
+      </ToastContext.Provider>
+    )
+
+    expect(screen.getByRole("columnheader", { name: "股票" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "加密货币" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "债券" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "现金" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "商品" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "房地产/REITs" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "其他" })).not.toBeInTheDocument()
+
+    mockMatchMedia(false)
+    rerender(
+      <ToastContext.Provider value={{ showToast }}>
+        <HistoryPanel
+          history={partialHistory}
+          onDeleteRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+        />
+      </ToastContext.Provider>
+    )
+
+    expect(screen.getByText("股票")).toBeInTheDocument()
+    expect(screen.getByText("加密货币")).toBeInTheDocument()
+    expect(screen.queryByText("债券")).not.toBeInTheDocument()
+    expect(screen.queryByText("现金")).not.toBeInTheDocument()
+    expect(screen.queryByText("商品")).not.toBeInTheDocument()
+  })
+
+  it("omits all asset columns and mobile asset grid when all visible snapshots have zero asset values", () => {
+    const emptyAssetsHistory: PortfolioRecord[] = [
+      {
+        ...SAMPLE_HISTORY[0],
+        id: "rec-zero",
+        total: "0",
+        principal: "0",
+        assets: {
+          stocks: "0",
+          bonds: "0",
+          cash: "0",
+          commodities: "0",
+        },
+        holdings: [],
+      },
+    ]
+
+    mockMatchMedia(true)
+    const { container, rerender } = render(
+      <ToastContext.Provider value={{ showToast }}>
+        <HistoryPanel
+          history={emptyAssetsHistory}
+          onDeleteRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+        />
+      </ToastContext.Provider>
+    )
+
+    expect(screen.getAllByRole("columnheader")).toHaveLength(5)
+    expect(screen.queryByRole("columnheader", { name: "股票" })).not.toBeInTheDocument()
+
+    mockMatchMedia(false)
+    rerender(
+      <ToastContext.Provider value={{ showToast }}>
+        <HistoryPanel
+          history={emptyAssetsHistory}
+          onDeleteRecord={vi.fn()}
+          colorScheme="green-up"
+          displayCurrency="CNY"
+        />
+      </ToastContext.Provider>
+    )
+
+    expect(container.querySelector(".grid-cols-2")).toBeNull()
+  })
 })
