@@ -56,11 +56,11 @@ func NewRouter(db *gorm.DB, sources map[string]MarketSource) *Router {
 		cacheTTL:        5 * time.Minute,
 		historyCacheTTL: 6 * time.Hour,
 	}
-	r.quoteCache = ttlcache.New[string, *Quote]()
-	r.nameCache = ttlcache.New[string, string]()
-	r.rateCache = ttlcache.New[string, decimal.Decimal]()
-	r.historyCache = ttlcache.New[string, []HistoricalPoint]()
-	r.userCache = ttlcache.New[string, *userConfigEntry]()
+	r.quoteCache = ttlcache.New(ttlcache.WithDisableTouchOnHit[string, *Quote]())
+	r.nameCache = ttlcache.New(ttlcache.WithDisableTouchOnHit[string, string]())
+	r.rateCache = ttlcache.New(ttlcache.WithDisableTouchOnHit[string, decimal.Decimal]())
+	r.historyCache = ttlcache.New(ttlcache.WithDisableTouchOnHit[string, []HistoricalPoint]())
+	r.userCache = ttlcache.New(ttlcache.WithDisableTouchOnHit[string, *userConfigEntry]())
 	go r.quoteCache.Start()
 	go r.nameCache.Start()
 	go r.rateCache.Start()

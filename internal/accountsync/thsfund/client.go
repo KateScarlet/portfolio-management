@@ -45,12 +45,13 @@ const (
 	holdingListPath = "/openapi/holdposition/v2/ai/list"
 	orderListPath   = "/openapi/order/v2/ai/orderlist"
 
-	defaultScanSessionTTL  = 5 * time.Minute
-	maxPendingScanSessions = 256
-	defaultTxLookback      = 180 * 24 * time.Hour
-	txOverlapWindow        = 7 * 24 * time.Hour
-	orderPageLimit         = 100
-	maxOrderPages          = 50
+	defaultScanSessionTTL         = 5 * time.Minute
+	maxPendingScanSessions        = 256
+	maxPendingScanSessionsPerUser = 8
+	defaultTxLookback             = 180 * 24 * time.Hour
+	txOverlapWindow               = 7 * 24 * time.Hour
+	orderPageLimit                = 100
+	maxOrderPages                 = 50
 )
 
 var shareCategories = []string{"01", "02", "03", "04", "05", "06", "07"}
@@ -61,6 +62,7 @@ var cstZone = time.FixedZone("CST", 8*3600)
 var _ accountsync.ScanOAuthProvider = (*Client)(nil)
 
 type pendingScanSession struct {
+	UserID       uuid.UUID
 	SessionID    string
 	PollToken    string
 	CodeVerifier string
@@ -200,8 +202,13 @@ func (c *Client) BuildAuthURL(_ accountsync.Credentials) (string, error) {
 }
 
 // StartScanSession creates a PKCE scan-login session on the official gateway and caches
-// the verifier and poll token in memory until ExchangeCode completes or the session expires.
-func (c *Client) StartScanSession(ctx context.Context, creds accountsync.Credentials) (string, string, error) {
+// the verifier and poll token in memory scoped to userID until ExchangeScanSession completes
+// or the session expires.
+func (c *Client) StartScanSession(ctx context.Context, userID uuid.UUID, creds accountsync.Credentials) (string, string, error) {
+	if userID == uuid.Nil() {
+		return "", "", errors.New("缺少用户标识，无法发起扫码登录")
+	}
+
 	deviceInfo := strings.TrimSpace(creds["deviceInfo"])
 	if deviceInfo == "" {
 		deviceInfo = fmt.Sprintf(`{"device_type":"portfolio_management","uid":%q}`, uuid.New().String())
@@ -246,20 +253,38 @@ func (c *Client) StartScanSession(ctx context.Context, creds accountsync.Credent
 		c.scanSessions = make(map[string]pendingScanSession)
 	}
 	c.pruneExpiredSessionsLocked(now)
-	if len(c.scanSessions) >= maxPendingScanSessions {
-		var oldestKey string
-		var oldestExp time.Time
+	existing, exists := c.scanSessions[sessionID]
+	if exists && existing.UserID != userID {
+		c.mu.Unlock()
+		return "", "", errors.New("扫码会话 ID 冲突，请重新发起扫码登录")
+	}
+
+	if !exists {
+		// Enforce per-user quota by evicting only this user's oldest session so
+		// one user can never evict another user's pending login flow.
+		userCount := 0
+		var oldestUserKey string
+		var oldestUserExp time.Time
 		for k, s := range c.scanSessions {
-			if oldestKey == "" || s.ExpiresAt.Before(oldestExp) {
-				oldestKey = k
-				oldestExp = s.ExpiresAt
+			if s.UserID == userID {
+				userCount++
+				if oldestUserKey == "" || s.ExpiresAt.Before(oldestUserExp) {
+					oldestUserKey = k
+					oldestUserExp = s.ExpiresAt
+				}
 			}
 		}
-		if oldestKey != "" {
-			delete(c.scanSessions, oldestKey)
+		if userCount >= maxPendingScanSessionsPerUser && oldestUserKey != "" {
+			delete(c.scanSessions, oldestUserKey)
+		}
+		if len(c.scanSessions) >= maxPendingScanSessions {
+			c.mu.Unlock()
+			return "", "", errors.New("当前扫码登录会话已满，请稍后再试")
 		}
 	}
+
 	c.scanSessions[sessionID] = pendingScanSession{
+		UserID:       userID,
 		SessionID:    sessionID,
 		PollToken:    pollToken,
 		CodeVerifier: verifier,
@@ -271,9 +296,18 @@ func (c *Client) StartScanSession(ctx context.Context, creds accountsync.Credent
 	return browserURL, sessionID, nil
 }
 
-// ExchangeCode polls the scan-login session status and, once approved, exchanges the
-// one-time authorizationCode + PKCE verifier for a long-lived Refresh Token & Device Hash.
-func (c *Client) ExchangeCode(ctx context.Context, creds accountsync.Credentials, sessionID string) (accountsync.Credentials, error) {
+// ExchangeCode is intentionally disabled for thsfund so callers cannot bypass
+// scan-session user ownership checks.
+func (c *Client) ExchangeCode(context.Context, accountsync.Credentials, string) (accountsync.Credentials, error) {
+	return nil, errors.New("同花顺爱基金使用扫码会话授权，请调用 ExchangeScanSession 兑换凭证")
+}
+
+// ExchangeScanSession polls the user-owned scan-login session status and, once approved,
+// exchanges the one-time authorizationCode + PKCE verifier for a long-lived Refresh Token & Device Hash.
+func (c *Client) ExchangeScanSession(ctx context.Context, userID uuid.UUID, creds accountsync.Credentials, sessionID string) (accountsync.Credentials, error) {
+	if userID == uuid.Nil() {
+		return nil, errors.New("缺少用户标识，无法兑换扫码凭证")
+	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return nil, errors.New("缺少扫码会话 ID，请先点击「1. 打开扫码授权页」")
@@ -284,7 +318,7 @@ func (c *Client) ExchangeCode(ctx context.Context, creds accountsync.Credentials
 	c.pruneExpiredSessionsLocked(now)
 	sess, ok := c.scanSessions[sid]
 	c.mu.Unlock()
-	if !ok {
+	if !ok || sess.UserID != userID {
 		return nil, errors.New("扫码登录会话不存在或已过期，请重新点击「1. 打开扫码授权页」")
 	}
 
@@ -305,7 +339,7 @@ func (c *Client) ExchangeCode(ctx context.Context, creds accountsync.Credentials
 	case "APPROVED":
 		// Proceed to exchange below.
 	default:
-		c.deleteScanSession(sid)
+		c.deleteScanSession(sid, userID)
 		return nil, fmt.Errorf("扫码授权未通过（状态: %s），请重新发起扫码登录", status)
 	}
 
@@ -328,7 +362,7 @@ func (c *Client) ExchangeCode(ctx context.Context, creds accountsync.Credentials
 		return nil, errors.New("同花顺凭证交换响应缺少 refreshToken 或 deviceHash")
 	}
 
-	c.deleteScanSession(sid)
+	c.deleteScanSession(sid, userID)
 
 	updated := make(accountsync.Credentials, len(creds)+4)
 	maps.Copy(updated, creds)
@@ -352,9 +386,11 @@ func (c *Client) pruneExpiredSessionsLocked(now time.Time) {
 	}
 }
 
-func (c *Client) deleteScanSession(sessionID string) {
+func (c *Client) deleteScanSession(sessionID string, userID uuid.UUID) {
 	c.mu.Lock()
-	delete(c.scanSessions, sessionID)
+	if sess, ok := c.scanSessions[sessionID]; ok && sess.UserID == userID {
+		delete(c.scanSessions, sessionID)
+	}
 	c.mu.Unlock()
 }
 

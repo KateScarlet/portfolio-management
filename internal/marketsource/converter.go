@@ -2,10 +2,15 @@ package marketsource
 
 import (
 	"fmt"
+	"strings"
 	"uuid"
 
 	"github.com/shopspring/decimal"
 )
+
+func normalizeCurrencyCode(currency string) string {
+	return strings.ToUpper(strings.TrimSpace(currency))
+}
 
 // RateConverter caches exchange rates to a single target currency within the scope
 // of one request or computation, avoiding repeated router lookups and centralizing
@@ -21,10 +26,14 @@ type RateConverter struct {
 
 // NewRateConverter creates a request-scoped currency converter targeting targetCurrency.
 func (r *Router) NewRateConverter(userID uuid.UUID, targetCurrency string) *RateConverter {
+	target := normalizeCurrencyCode(targetCurrency)
+	if target == "" {
+		target = "CNY"
+	}
 	return &RateConverter{
 		router:         r,
 		userID:         userID,
-		targetCurrency: targetCurrency,
+		targetCurrency: target,
 		cache:          make(map[string]decimal.Decimal),
 	}
 }
@@ -35,15 +44,19 @@ func (c *RateConverter) TargetCurrency() string {
 }
 
 // Rate returns the exchange rate from fromCurrency to the converter's target currency.
-// Empty or matching currencies short-circuit to 1 without querying the router.
+// Empty fromCurrency defaults to CNY to match write-path conventions.
 func (c *RateConverter) Rate(fromCurrency string) (decimal.Decimal, error) {
-	if fromCurrency == "" || fromCurrency == c.targetCurrency {
+	from := normalizeCurrencyCode(fromCurrency)
+	if from == "" {
+		from = "CNY"
+	}
+	if from == c.targetCurrency {
 		return decimal.NewFromInt(1), nil
 	}
-	if rate, ok := c.cache[fromCurrency]; ok {
+	if rate, ok := c.cache[from]; ok {
 		return rate, nil
 	}
-	pair := fromCurrency + c.targetCurrency
+	pair := from + c.targetCurrency
 	if c.router == nil {
 		return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: router is nil", pair)
 	}
@@ -51,17 +64,25 @@ func (c *RateConverter) Rate(fromCurrency string) (decimal.Decimal, error) {
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("获取 %s 汇率失败: %w", pair, err)
 	}
-	c.cache[fromCurrency] = rate
+	c.cache[from] = rate
 	return rate, nil
 }
 
 // Convert converts amount from fromCurrency to the converter's target currency.
-// Zero amounts and empty/matching currencies short-circuit without querying the router.
+// Zero amounts and matching currencies short-circuit without querying the router.
+// Empty fromCurrency defaults to CNY to match write-path conventions.
 func (c *RateConverter) Convert(amount decimal.Decimal, fromCurrency string) (decimal.Decimal, error) {
-	if amount.IsZero() || fromCurrency == "" || fromCurrency == c.targetCurrency {
+	if amount.IsZero() {
 		return amount, nil
 	}
-	rate, err := c.Rate(fromCurrency)
+	from := normalizeCurrencyCode(fromCurrency)
+	if from == "" {
+		from = "CNY"
+	}
+	if from == c.targetCurrency {
+		return amount, nil
+	}
+	rate, err := c.Rate(from)
 	if err != nil {
 		return decimal.Zero, err
 	}

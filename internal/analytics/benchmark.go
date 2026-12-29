@@ -158,19 +158,38 @@ func ApplyBenchmark(res *Result, spec BenchmarkSpec, rawPoints []BenchmarkPoint)
 	benchRet := lastAligned.bNav - 1.0
 	comp.Return = finitePtr(benchRet)
 	comp.MaxDrawdown = finitePtr(maxDD)
-	if res.Metrics.TWR != nil {
-		comp.ExcessReturn = finitePtr(*res.Metrics.TWR - benchRet)
+
+	// Compare portfolio and benchmark strictly over the same aligned window
+	// [firstAligned.seriesIdx .. lastAligned.seriesIdx], e.g. when a benchmark's
+	// inception date is later than the portfolio's start date.
+	firstPortNAV := res.Series[firstAligned.seriesIdx].NAV
+	lastPortNAV := res.Series[lastAligned.seriesIdx].NAV
+	var alignedPortRet *float64
+	if firstPortNAV > 0 && lastPortNAV >= 0 {
+		alignedPortRet = finitePtr(lastPortNAV/firstPortNAV - 1.0)
+	}
+	if alignedPortRet != nil {
+		comp.ExcessReturn = finitePtr(*alignedPortRet - benchRet)
 	}
 
 	firstTS := res.Series[firstAligned.seriesIdx].Timestamp
 	lastTS := res.Series[lastAligned.seriesIdx].Timestamp
 	alignedSpanDays := lastTS.Sub(firstTS).Hours() / 24.0
+	var alignedPortAnnRet *float64
 	if alignedSpanDays >= MinAnnualizedSpanDays {
 		if 1.0+benchRet <= 0 {
 			negOne := -1.0
 			comp.AnnualizedReturn = &negOne
 		} else {
 			comp.AnnualizedReturn = finitePtr(math.Pow(1.0+benchRet, 365.25/alignedSpanDays) - 1.0)
+		}
+		if alignedPortRet != nil {
+			if 1.0+*alignedPortRet <= 0 {
+				negOne := -1.0
+				alignedPortAnnRet = &negOne
+			} else {
+				alignedPortAnnRet = finitePtr(math.Pow(1.0+*alignedPortRet, 365.25/alignedSpanDays) - 1.0)
+			}
 		}
 	}
 
@@ -224,16 +243,16 @@ func ApplyBenchmark(res *Result, spec BenchmarkSpec, rawPoints []BenchmarkPoint)
 			comp.Volatility = finitePtr(volB)
 			beta := covPB / varB
 			comp.Beta = finitePtr(beta)
-			if res.Metrics.AnnualizedReturn != nil && comp.AnnualizedReturn != nil {
-				alpha := *res.Metrics.AnnualizedReturn - (res.RiskFreeRate + beta*(*comp.AnnualizedReturn-res.RiskFreeRate))
+			if alignedPortAnnRet != nil && comp.AnnualizedReturn != nil {
+				alpha := *alignedPortAnnRet - (res.RiskFreeRate + beta*(*comp.AnnualizedReturn-res.RiskFreeRate))
 				comp.Alpha = finitePtr(alpha)
 			}
 		}
 
-		if varA > 1e-12 && res.Metrics.AnnualizedReturn != nil && comp.AnnualizedReturn != nil {
+		if varA > 1e-12 && alignedPortAnnRet != nil && comp.AnnualizedReturn != nil {
 			te := math.Sqrt(varA)
 			if te > 1e-9 {
-				comp.InformationRatio = finitePtr((*res.Metrics.AnnualizedReturn - *comp.AnnualizedReturn) / te)
+				comp.InformationRatio = finitePtr((*alignedPortAnnRet - *comp.AnnualizedReturn) / te)
 			}
 		}
 	}

@@ -73,7 +73,7 @@ func parseAnalyticsParams(c *app.RequestContext) (rng, displayCurrency string, b
 		return "", "", analytics.BenchmarkSpec{}, false, false
 	}
 
-	displayCurrency = c.Query("currency")
+	displayCurrency = normalizeCurrency(c.Query("currency"))
 	if displayCurrency == "" {
 		displayCurrency = "CNY"
 	}

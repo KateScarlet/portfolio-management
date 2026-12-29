@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useMemo } from "react"
+import React, { useState, useCallback, useEffect, useMemo, useRef } from "react"
 import { Plus, RefreshCw, Tag as TagIcon } from "lucide-react"
 import type {
   Account,
@@ -99,7 +99,15 @@ export default function HoldingsManager({
   const isDesktop = useMediaQuery("(min-width: 768px)")
   const [filter, setFilter] = useState<HoldingsFilterState>(DEFAULT_HOLDINGS_FILTER)
   const [isAdding, setIsAdding] = useState(false)
-  const [syncing, setSyncing] = useState(false)
+  const [syncingPortfolioId, setSyncingPortfolioId] = useState<string | null>(null)
+  const syncing = syncingPortfolioId === portfolioId
+  const activePortfolioIdRef = useRef(portfolioId)
+  const holdingsReqSeqRef = useRef(0)
+  const syncingReqSeqRef = useRef(0)
+  useEffect(() => {
+    activePortfolioIdRef.current = portfolioId
+    holdingsReqSeqRef.current++
+  }, [portfolioId])
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [collapsedAccounts, setCollapsedAccounts] = useState<Set<string>>(new Set())
   const [editingValueId, setEditingValueId] = useState<string | null>(null)
@@ -157,12 +165,17 @@ export default function HoldingsManager({
 
   const refreshHoldings = useCallback(
     async (errorFallback: string) => {
+      const pid = portfolioId
+      const seq = ++holdingsReqSeqRef.current
       try {
-        const freshHoldings = await api.fetchHoldings(portfolioId)
+        const freshHoldings = await api.fetchHoldings(pid)
+        if (activePortfolioIdRef.current !== pid || seq !== holdingsReqSeqRef.current) return
         setHoldings(freshHoldings)
       } catch (e) {
+        if (activePortfolioIdRef.current !== pid) return
         showToast(e instanceof Error ? e.message : errorFallback, "error")
       }
+      if (activePortfolioIdRef.current !== pid) return
       await onRefreshAvailableFunds()
     },
     [portfolioId, setHoldings, onRefreshAvailableFunds, showToast]
@@ -197,14 +210,20 @@ export default function HoldingsManager({
 
   const handleSaveCostOverride = useCallback(
     async (targetHoldingId: string, costPrice: string) => {
+      const pid = portfolioId
+      const seq = ++holdingsReqSeqRef.current
       try {
-        await api.updateHolding(portfolioId, targetHoldingId, { costPrice })
-        const freshHoldings = await api.fetchHoldings(portfolioId)
+        await api.updateHolding(pid, targetHoldingId, { costPrice })
+        if (activePortfolioIdRef.current !== pid) return
+        const freshHoldings = await api.fetchHoldings(pid)
+        if (activePortfolioIdRef.current !== pid || seq !== holdingsReqSeqRef.current) return
         setHoldings(freshHoldings)
         await onRefreshAvailableFunds()
+        if (activePortfolioIdRef.current !== pid) return
         showToast("已更新 API 持仓成本价（后续同步将保留该成本）", "success")
         setEditingCostHolding(null)
       } catch (e) {
+        if (activePortfolioIdRef.current !== pid) return
         showToast(e instanceof Error ? e.message : "更新成本价失败", "error")
       }
     },
@@ -235,16 +254,24 @@ export default function HoldingsManager({
   }, [expandedId, expandedHoldingIdsKey, portfolioId, fetchMergedDividends])
 
   const syncAllPrices = useCallback(async () => {
-    setSyncing(true)
+    const pid = portfolioId
+    const seq = ++holdingsReqSeqRef.current
+    const syncSeq = ++syncingReqSeqRef.current
+    setSyncingPortfolioId(pid)
     try {
-      const status = await api.triggerSync(portfolioId)
+      const status = await api.triggerSync(pid)
+      if (activePortfolioIdRef.current !== pid) return
       onSyncComplete(status)
-      const freshHoldings = await api.fetchHoldings(portfolioId)
+      const freshHoldings = await api.fetchHoldings(pid)
+      if (activePortfolioIdRef.current !== pid || seq !== holdingsReqSeqRef.current) return
       setHoldings(freshHoldings)
     } catch (e) {
+      if (activePortfolioIdRef.current !== pid) return
       showToast(e instanceof Error ? e.message : "同步价格失败", "error")
     } finally {
-      setSyncing(false)
+      if (syncSeq === syncingReqSeqRef.current) {
+        setSyncingPortfolioId(null)
+      }
     }
   }, [onSyncComplete, setHoldings, portfolioId, showToast])
 
@@ -255,14 +282,20 @@ export default function HoldingsManager({
       lotId: string,
       updatedFields: Partial<HoldingLot>
     ): Promise<boolean> => {
+      const pid = portfolioId
+      const seq = ++holdingsReqSeqRef.current
       try {
-        await api.updateLot(portfolioId, targetHoldingId, lotId, updatedFields)
-        const freshHoldings = await api.fetchHoldings(portfolioId)
+        await api.updateLot(pid, targetHoldingId, lotId, updatedFields)
+        if (activePortfolioIdRef.current !== pid) return true
+        const freshHoldings = await api.fetchHoldings(pid)
+        if (activePortfolioIdRef.current !== pid || seq !== holdingsReqSeqRef.current) return true
         setHoldings(freshHoldings)
         await onRefreshAvailableFunds()
+        if (activePortfolioIdRef.current !== pid) return true
         setEditingLotId(null)
         return true
       } catch (e) {
+        if (activePortfolioIdRef.current !== pid) return false
         showToast(e instanceof Error ? e.message : "更新交易记录失败", "error")
         return false
       }
@@ -272,13 +305,18 @@ export default function HoldingsManager({
 
   const deleteEditLot = useCallback(
     async (targetHoldingId: string, _h: Holding, lotId: string) => {
+      const pid = portfolioId
+      const seq = ++holdingsReqSeqRef.current
       try {
-        await api.deleteLot(portfolioId, targetHoldingId, lotId)
-        const freshHoldings = await api.fetchHoldings(portfolioId)
+        await api.deleteLot(pid, targetHoldingId, lotId)
+        if (activePortfolioIdRef.current !== pid) return
+        const freshHoldings = await api.fetchHoldings(pid)
+        if (activePortfolioIdRef.current !== pid || seq !== holdingsReqSeqRef.current) return
         setHoldings(freshHoldings)
         setEditingLotId(null)
         await onRefreshAvailableFunds()
       } catch (e) {
+        if (activePortfolioIdRef.current !== pid) return
         showToast(e instanceof Error ? e.message : "删除交易记录失败", "error")
       }
     },

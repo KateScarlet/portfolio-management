@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/http/pprof"
 	"os"
 	"strings"
 
@@ -57,13 +56,17 @@ func main() {
 		server.WithMaxRequestBodySize(16<<20),
 	)
 
-	pprofMux := http.NewServeMux()
-	pprofMux.HandleFunc("/debug/pprof/", pprof.Index)
-	pprofMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	pprofMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	pprofMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-	pprofMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
-	h.GET("/debug/pprof/*filepath", adaptor.HertzHandler(pprofMux))
+	if pprofAddr := strings.TrimSpace(os.Getenv(envPprofAddr)); pprofAddr != "" {
+		pprofSrv, lnAddr, err := startPprofServer(pprofAddr)
+		if err != nil {
+			slog.Error("failed to start pprof server", "addr", pprofAddr, "error", err)
+		} else {
+			slog.Info("pprof server listening", "addr", lnAddr.String())
+			h.OnShutdown = append(h.OnShutdown, func(ctx context.Context) {
+				shutdownPprofServer(ctx, pprofSrv)
+			})
+		}
+	}
 
 	h.GET("/api/setup/status", handlers.SetupStatus())
 

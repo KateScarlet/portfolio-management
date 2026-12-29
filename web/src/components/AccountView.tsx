@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import React from "react"
 import Decimal from "decimal.js"
 import {
@@ -131,12 +131,18 @@ export default function AccountView({
   const [togglingHiddenId, setTogglingHiddenId] = useState<string | null>(null)
 
   const selectedAccountId = selectedAccount?.id
+  const activeAccountIdRef = useRef<string | undefined>(selectedAccountId)
+  const holdingsReqSeqRef = useRef(0)
 
   const loadHoldings = useCallback(async () => {
+    const accountId = selectedAccountId
+    const reqSeq = ++holdingsReqSeqRef.current
     try {
-      const data = await api.fetchAccountViewHoldings(undefined, selectedAccountId, true)
+      const data = await api.fetchAccountViewHoldings(undefined, accountId, true)
+      if (activeAccountIdRef.current !== accountId || reqSeq !== holdingsReqSeqRef.current) return
       setHoldings(data)
     } catch (e) {
+      if (activeAccountIdRef.current !== accountId || reqSeq !== holdingsReqSeqRef.current) return
       console.error("Failed to load account holdings", e)
       showToast(e instanceof Error ? e.message : "加载账户持仓失败", "error")
       setHoldings([])
@@ -144,15 +150,27 @@ export default function AccountView({
   }, [selectedAccountId, showToast])
 
   useEffect(() => {
+    activeAccountIdRef.current = selectedAccountId
+    const reqSeq = ++holdingsReqSeqRef.current
     if (refreshNonce < 0) return
     let cancelled = false
     api
       .fetchAccountViewHoldings(undefined, selectedAccountId, true)
       .then((data) => {
-        if (!cancelled) setHoldings(data)
+        if (
+          !cancelled &&
+          activeAccountIdRef.current === selectedAccountId &&
+          reqSeq === holdingsReqSeqRef.current
+        ) {
+          setHoldings(data)
+        }
       })
       .catch((e) => {
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          activeAccountIdRef.current === selectedAccountId &&
+          reqSeq === holdingsReqSeqRef.current
+        ) {
           showToast(e instanceof Error ? e.message : "加载账户持仓失败", "error")
           setHoldings([])
         }

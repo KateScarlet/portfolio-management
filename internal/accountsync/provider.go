@@ -6,6 +6,7 @@ import (
 	"sort"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/shopspring/decimal"
 )
@@ -120,7 +121,8 @@ type OAuthProvider interface {
 // than a browser redirect callback URL.
 type ScanOAuthProvider interface {
 	OAuthProvider
-	StartScanSession(ctx context.Context, creds Credentials) (authURL string, sessionID string, err error)
+	StartScanSession(ctx context.Context, userID uuid.UUID, creds Credentials) (authURL string, sessionID string, err error)
+	ExchangeScanSession(ctx context.Context, userID uuid.UUID, creds Credentials, sessionID string) (Credentials, error)
 }
 
 // Registry holds registered account sync providers.

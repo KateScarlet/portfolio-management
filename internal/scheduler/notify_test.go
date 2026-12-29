@@ -249,3 +249,42 @@ func TestNotifier_PriceAlertDistinguishesMarkets(t *testing.T) {
 		t.Fatalf("expected alert for Alibaba HK, got %q", bk.priceAlerts[0][0].Name)
 	}
 }
+
+type cleanupFakeChannel struct {
+	fakeChannel
+	cleanedPortfolios []string
+	cleanedUsers      []uuid.UUID
+}
+
+func (c *cleanupFakeChannel) CleanupPortfolio(userID, portfolioID uuid.UUID) {
+	c.cleanedPortfolios = append(c.cleanedPortfolios, notifications.StateKey(userID, portfolioID))
+}
+
+func (c *cleanupFakeChannel) CleanupUser(userID uuid.UUID) {
+	c.cleanedUsers = append(c.cleanedUsers, userID)
+}
+
+func TestNotifier_CleanupDelegatesToChannels(t *testing.T) {
+	userID := uuid.New()
+	pfID := uuid.New()
+	ch := &cleanupFakeChannel{fakeChannel: fakeChannel{name: "cleanup-test"}}
+	n := &Notifier{
+		prevPrices:      map[string]map[PriceKey]decimal.Decimal{notifications.StateKey(userID, pfID): {}},
+		lastDriftAlert:  map[string]time.Time{notifications.StateKey(userID, pfID) + ":cleanup-test": time.Now()},
+		lastSummaryTime: map[string]time.Time{notifications.StateKey(userID, pfID) + ":cleanup-test": time.Now()},
+		channels:        []notifications.Channel{ch},
+	}
+
+	n.CleanupPortfolio(userID, pfID)
+	if len(ch.cleanedPortfolios) != 1 || ch.cleanedPortfolios[0] != notifications.StateKey(userID, pfID) {
+		t.Fatalf("expected CleanupPortfolio delegated once, got %v", ch.cleanedPortfolios)
+	}
+	if len(n.prevPrices) != 0 || len(n.lastDriftAlert) != 0 || len(n.lastSummaryTime) != 0 {
+		t.Fatalf("expected notifier maps cleared on CleanupPortfolio")
+	}
+
+	n.CleanupUser(userID)
+	if len(ch.cleanedUsers) != 1 || ch.cleanedUsers[0] != userID {
+		t.Fatalf("expected CleanupUser delegated once for %s, got %v", userID, ch.cleanedUsers)
+	}
+}

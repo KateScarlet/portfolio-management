@@ -51,6 +51,8 @@ import TagManagerModal from "./components/tags/TagManagerModal"
 
 const STORAGE_KEY = "selectedPortfolioId"
 const ACCOUNT_STORAGE_KEY = "selectedAccountId"
+const EMPTY_FUNDS: AvailableFund[] = []
+const EMPTY_TAG_TARGETS: PortfolioTagTarget[] = []
 
 function getStoredViewMode(): "portfolio" | "account" {
   try {
@@ -97,17 +99,48 @@ export default function App() {
   const [summary, setSummary] = useState<PortfolioSummary | null>(null)
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState("")
-  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
+  const [settingsState, setSettingsState] = useState<{
+    portfolioId: string
+    value: Settings
+  } | null>(null)
   const [syncStatusState, setSyncStatusState] = useState<{
     portfolioId: string
     status: SyncStatus
   } | null>(null)
-  const [availableFunds, setAvailableFunds] = useState<AvailableFund[]>([])
-  const [fundPrincipal, setFundPrincipal] = useState<AvailableFund[]>([])
+  const [availableFundsState, setAvailableFundsState] = useState<{
+    portfolioId: string
+    value: AvailableFund[]
+  } | null>(null)
+  const [fundPrincipalState, setFundPrincipalState] = useState<{
+    portfolioId: string
+    value: AvailableFund[]
+  } | null>(null)
   const [holdingsAssetFilter, setHoldingsAssetFilter] = useState<AssetId | "all">("all")
   const [holdingsTagFilter, setHoldingsTagFilter] = useState<string>("all")
   const [tags, setTags] = useState<Tag[]>([])
-  const [tagTargets, setTagTargets] = useState<PortfolioTagTarget[]>([])
+  const [tagTargetsState, setTagTargetsState] = useState<{
+    portfolioId: string
+    value: PortfolioTagTarget[]
+  } | null>(null)
+  const activePortfolioIdRef = useRef<string | null>(currentPortfolio?.id ?? null)
+  const fundsReqSeqRef = useRef(0)
+
+  const settings =
+    currentPortfolio && settingsState?.portfolioId === currentPortfolio.id
+      ? settingsState.value
+      : DEFAULT_SETTINGS
+  const availableFunds =
+    currentPortfolio && availableFundsState?.portfolioId === currentPortfolio.id
+      ? availableFundsState.value
+      : EMPTY_FUNDS
+  const fundPrincipal =
+    currentPortfolio && fundPrincipalState?.portfolioId === currentPortfolio.id
+      ? fundPrincipalState.value
+      : EMPTY_FUNDS
+  const tagTargets =
+    currentPortfolio && tagTargetsState?.portfolioId === currentPortfolio.id
+      ? tagTargetsState.value
+      : EMPTY_TAG_TARGETS
   const [tagManagerState, setTagManagerState] = useState<{
     open: boolean
     initialTab: "tags" | "targets"
@@ -231,6 +264,22 @@ export default function App() {
     [availableFunds, exchangeRates]
   )
 
+  const analyticsRefreshToken = useMemo(() => {
+    const holdingsKey = holdings
+      .map((h) => `${h.id}:${h.currency}:${h.value}`)
+      .sort()
+      .join(",")
+    const fundsKey = availableFunds
+      .map((f) => `${f.currency}:${f.amount}`)
+      .sort()
+      .join(",")
+    const principalKey = fundPrincipal
+      .map((p) => `${p.currency}:${p.amount}`)
+      .sort()
+      .join(",")
+    return `${history.length}:${history[0]?.id ?? ""}:${holdingsKey}:${fundsKey}:${principalKey}`
+  }, [history, holdings, availableFunds, fundPrincipal])
+
   const loadTags = useCallback(async () => {
     try {
       const list = await api.fetchTags()
@@ -242,13 +291,18 @@ export default function App() {
 
   const handleRefreshAvailableFunds = useCallback(async () => {
     if (!currentPortfolio) return
+    const targetPortfolioId = currentPortfolio.id
+    const reqSeq = ++fundsReqSeqRef.current
     try {
       const [funds, principalItems] = await Promise.all([
-        api.fetchAvailableFunds(currentPortfolio.id),
-        api.fetchFundPrincipal(currentPortfolio.id),
+        api.fetchAvailableFunds(targetPortfolioId),
+        api.fetchFundPrincipal(targetPortfolioId),
       ])
-      setAvailableFunds(funds)
-      setFundPrincipal(principalItems)
+      if (activePortfolioIdRef.current !== targetPortfolioId || reqSeq !== fundsReqSeqRef.current) {
+        return
+      }
+      setAvailableFundsState({ portfolioId: targetPortfolioId, value: funds })
+      setFundPrincipalState({ portfolioId: targetPortfolioId, value: principalItems })
     } catch (e) {
       console.error("Failed to refresh available funds", e)
     }
@@ -465,30 +519,49 @@ export default function App() {
   }, [user, applyAccounts])
 
   useEffect(() => {
-    if (!currentPortfolio) return
+    const targetPortfolioId = currentPortfolio?.id ?? null
+    activePortfolioIdRef.current = targetPortfolioId
+    const fundsSeq = ++fundsReqSeqRef.current
+    if (!targetPortfolioId) return
     let cancelled = false
     api
-      .fetchSettings(currentPortfolio.id)
+      .fetchSettings(targetPortfolioId)
       .then((s) => {
-        if (!cancelled) setSettings(parseSettings(s))
+        if (!cancelled && activePortfolioIdRef.current === targetPortfolioId) {
+          setSettingsState({ portfolioId: targetPortfolioId, value: parseSettings(s) })
+        }
       })
       .catch(console.error)
     api
-      .fetchAvailableFunds(currentPortfolio.id)
+      .fetchAvailableFunds(targetPortfolioId)
       .then((funds) => {
-        if (!cancelled) setAvailableFunds(funds)
+        if (
+          !cancelled &&
+          activePortfolioIdRef.current === targetPortfolioId &&
+          fundsSeq === fundsReqSeqRef.current
+        ) {
+          setAvailableFundsState({ portfolioId: targetPortfolioId, value: funds })
+        }
       })
       .catch(console.error)
     api
-      .fetchFundPrincipal(currentPortfolio.id)
+      .fetchFundPrincipal(targetPortfolioId)
       .then((items) => {
-        if (!cancelled) setFundPrincipal(items)
+        if (
+          !cancelled &&
+          activePortfolioIdRef.current === targetPortfolioId &&
+          fundsSeq === fundsReqSeqRef.current
+        ) {
+          setFundPrincipalState({ portfolioId: targetPortfolioId, value: items })
+        }
       })
       .catch(console.error)
     api
-      .fetchPortfolioTagTargets(currentPortfolio.id)
+      .fetchPortfolioTagTargets(targetPortfolioId)
       .then((items) => {
-        if (!cancelled) setTagTargets(items)
+        if (!cancelled && activePortfolioIdRef.current === targetPortfolioId) {
+          setTagTargetsState({ portfolioId: targetPortfolioId, value: items })
+        }
       })
       .catch(console.error)
     return () => {
@@ -499,9 +572,12 @@ export default function App() {
   const handleSaveSettings = useCallback(
     async (newSettings: Settings) => {
       if (!currentPortfolio) throw new Error("未选择组合")
+      const targetPortfolioId = currentPortfolio.id
       try {
-        await api.updateSettings(currentPortfolio.id, serializeSettings(newSettings))
-        setSettings(newSettings)
+        await api.updateSettings(targetPortfolioId, serializeSettings(newSettings))
+        if (activePortfolioIdRef.current === targetPortfolioId) {
+          setSettingsState({ portfolioId: targetPortfolioId, value: newSettings })
+        }
       } catch (e) {
         console.error("Failed to save settings", e)
         throw e
@@ -551,7 +627,9 @@ export default function App() {
     async (id: string) => {
       await api.deleteTag(id)
       setHoldingsTagFilter((prev) => (prev === id ? "all" : prev))
-      setTagTargets((prev) => prev.filter((t) => t.tagId !== id))
+      setTagTargetsState((prev) =>
+        prev ? { ...prev, value: prev.value.filter((t) => t.tagId !== id) } : null
+      )
       await Promise.all([loadTags(), refetchHoldings()])
     },
     [loadTags, refetchHoldings]
@@ -560,8 +638,11 @@ export default function App() {
   const handleSaveTagTargets = useCallback(
     async (targets: { tagId: string; targetPct: string }[]) => {
       if (!currentPortfolio) return
-      const saved = await api.savePortfolioTagTargets(currentPortfolio.id, targets)
-      setTagTargets(saved)
+      const targetPortfolioId = currentPortfolio.id
+      const saved = await api.savePortfolioTagTargets(targetPortfolioId, targets)
+      if (activePortfolioIdRef.current === targetPortfolioId) {
+        setTagTargetsState({ portfolioId: targetPortfolioId, value: saved })
+      }
     },
     [currentPortfolio]
   )
@@ -779,7 +860,7 @@ export default function App() {
             displayCurrency={settings.displayCurrency}
             colorScheme={settings.colorScheme}
             onSaveRecord={saveRecord}
-            refreshToken={`${history.length}:${history[0]?.id ?? ""}:${total.toString()}:${principal.toString()}`}
+            refreshToken={analyticsRefreshToken}
             autoSnapshotLabel={formatAutoSnapshotLabel(settings)}
           />
         )

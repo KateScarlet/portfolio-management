@@ -93,7 +93,7 @@ func GetSummary(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return
 		}
 
-		displayCurrency := c.Query("currency")
+		displayCurrency := normalizeCurrency(c.Query("currency"))
 		if displayCurrency == "" {
 			displayCurrency = "CNY"
 		}

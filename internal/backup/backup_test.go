@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"uuid"
@@ -593,5 +594,89 @@ func TestBackup_TagsReplaceMergeAndLegacyArchive(t *testing.T) {
 	legacy.Data.PortfolioTagTargets = nil
 	if _, _, err := ValidateBackup(&legacy, RestoreModeMerge); err != nil {
 		t.Fatalf("expected legacy archive without tags to validate, got %v", err)
+	}
+}
+
+func TestValidateBackup_SyncIntervalBounds(t *testing.T) {
+	pfID := uuid.New()
+	makeArchive := func(syncInterval string) *BackupFile {
+		return &BackupFile{
+			Metadata: Metadata{FormatVersion: FormatVersion, App: AppName},
+			Data: BackupData{
+				Portfolios: []models.Portfolio{
+					{ID: pfID, Name: "Default", IsDefault: true},
+				},
+				Settings: []models.Setting{
+					{Key: "syncInterval", Value: syncInterval, PortfolioID: pfID},
+				},
+			},
+		}
+	}
+
+	for _, valid := range []string{"0", "30", "10080"} {
+		if _, _, err := ValidateBackup(makeArchive(valid), RestoreModeReplace); err != nil {
+			t.Errorf("expected syncInterval=%q to be valid, got %v", valid, err)
+		}
+	}
+
+	for _, invalid := range []string{"", "abc", "-1", "10081", "200000000", " 30 "} {
+		if _, _, err := ValidateBackup(makeArchive(invalid), RestoreModeReplace); err == nil {
+			t.Errorf("expected syncInterval=%q to be rejected", invalid)
+		}
+	}
+}
+
+func TestRestoreUserBackup_ConcurrentReplaceSerialized(t *testing.T) {
+	ctx := context.Background()
+	gormDB := setupBackupTestDB(t)
+	userID, _, _ := seedFullUserData(t, gormDB, "concurrent_replace")
+
+	archive, err := ExportUserBackup(ctx, gormDB, userID, "concurrent_replace", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 4
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			<-start
+			_, restoreErr := RestoreUserBackup(ctx, gormDB, userID, archive, RestoreModeReplace, false)
+			errs <- restoreErr
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent replace restore failed: %v", err)
+		}
+	}
+
+	var pfCount, defaultPfCount, accCount, defaultAccCount, holdingCount, settingCount int64
+	gormDB.Model(&models.Portfolio{}).Where("user_id = ?", userID).Count(&pfCount)
+	gormDB.Model(&models.Portfolio{}).Where("user_id = ? AND is_default = true", userID).Count(&defaultPfCount)
+	gormDB.Model(&models.Account{}).Where("user_id = ?", userID).Count(&accCount)
+	gormDB.Model(&models.Account{}).Where("user_id = ? AND is_default = true", userID).Count(&defaultAccCount)
+	gormDB.Model(&models.Holding{}).Where("user_id = ?", userID).Count(&holdingCount)
+	gormDB.Model(&models.Setting{}).Where("user_id = ?", userID).Count(&settingCount)
+
+	if pfCount != int64(len(archive.Data.Portfolios)) || defaultPfCount != 1 {
+		t.Fatalf("unexpected portfolios after concurrent replace: total=%d default=%d want total=%d default=1",
+			pfCount, defaultPfCount, len(archive.Data.Portfolios))
+	}
+	if accCount != int64(len(archive.Data.Accounts)) || defaultAccCount != 1 {
+		t.Fatalf("unexpected accounts after concurrent replace: total=%d default=%d want total=%d default=1",
+			accCount, defaultAccCount, len(archive.Data.Accounts))
+	}
+	if holdingCount != int64(len(archive.Data.Holdings)) {
+		t.Fatalf("unexpected holdings after concurrent replace: got %d want %d", holdingCount, len(archive.Data.Holdings))
+	}
+	if settingCount != int64(len(archive.Data.Settings)) {
+		t.Fatalf("unexpected settings after concurrent replace: got %d want %d", settingCount, len(archive.Data.Settings))
 	}
 }

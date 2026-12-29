@@ -725,3 +725,85 @@ func TestClient_Sync_TokenizedStocksNeverLeakIntoCryptoOrLoseBStocksDividends(t 
 		t.Fatalf("expected BStocksCorpActionLastMs preserved at 1797100000000, got %d", cur.BStocksCorpActionLastMs)
 	}
 }
+
+func TestSync_BStocksFallbackPriceNormalizedByMultiplier(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{
+				"balances": [
+					{"asset": "AAPLB", "free": "2", "locked": "0"},
+					{"asset": "TSLAB", "free": "10", "locked": "0"},
+					{"asset": "DUSTB", "free": "0.00001", "locked": "0"}
+				]
+			}`))
+		case "/sapi/v1/asset/get-funding-asset":
+			_, _ = w.Write([]byte(`[]`))
+		case "/sapi/v1/equity/market/tokenized-assets":
+			_, _ = w.Write([]byte(`[
+				{"assetCode": "AAPLB", "assetName": "Apple Token", "underlyingEquitySymbol": "AAPL", "multiplier": "5", "multiplierValid": true},
+				{"assetCode": "TSLAB", "assetName": "Tesla Token", "underlyingEquitySymbol": "TSLA", "multiplier": "0.5", "multiplierValid": true},
+				{"assetCode": "DUSTB", "assetName": "Dust Token", "underlyingEquitySymbol": "DUST", "multiplier": "10", "multiplierValid": true}
+			]`))
+		case "/sapi/v1/equity/market/quote":
+			// Simulate unavailable US equity quotes (e.g. market closed).
+			w.WriteHeader(http.StatusOK)
+		case "/api/v3/ticker/price":
+			_, _ = w.Write([]byte(`[
+				{"symbol": "AAPLBUSDT", "price": "1000"},
+				{"symbol": "TSLABUSDT", "price": "100"},
+				{"symbol": "DUSTBUSDT", "price": "500"}
+			]`))
+		case "/sapi/v1/equity/trade/history":
+			_, _ = w.Write([]byte(`{"total": 0, "page": 1, "size": 100, "rows": []}`))
+		case "/sapi/v1/equity/corp-action/history", "/sapi/v1/bstocks/corp-action/history":
+			_, _ = w.Write([]byte(`{"items": []}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{
+		HTTPClient: srv.Client(),
+		NowFunc:    func() time.Time { return time.UnixMilli(1797500000000) },
+		baseURL:    srv.URL,
+	}
+
+	payload, err := client.Sync(context.Background(), "snapshot", accountsync.Credentials{
+		"apiKey":    "k",
+		"apiSecret": "s",
+		"scopes":    "us_stocks",
+	}, "")
+	if err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+
+	bySymbol := make(map[string]accountsync.SyncedPosition, len(payload.Positions))
+	for _, p := range payload.Positions {
+		bySymbol[p.Symbol] = p
+	}
+
+	// AAPLB: 2 tokens * mult 5 = 10 shares, tokenPrice 1000 / 5 = 200 per share (value = 2000).
+	aapl, ok := bySymbol["AAPL.US"]
+	if !ok {
+		t.Fatalf("missing AAPL.US position: %+v", payload.Positions)
+	}
+	if !aapl.Shares.Equal(decimal.NewFromInt(10)) || !aapl.Price.Equal(decimal.NewFromInt(200)) {
+		t.Fatalf("AAPL.US mismatch: shares=%s price=%s, want shares=10 price=200", aapl.Shares, aapl.Price)
+	}
+
+	// TSLAB: 10 tokens * mult 0.5 = 5 shares, tokenPrice 100 / 0.5 = 200 per share (value = 1000).
+	tsla, ok := bySymbol["TSLA.US"]
+	if !ok {
+		t.Fatalf("missing TSLA.US position: %+v", payload.Positions)
+	}
+	if !tsla.Shares.Equal(decimal.NewFromInt(5)) || !tsla.Price.Equal(decimal.NewFromInt(200)) {
+		t.Fatalf("TSLA.US mismatch: shares=%s price=%s, want shares=5 price=200", tsla.Shares, tsla.Price)
+	}
+
+	// DUSTB: 0.00001 tokens * 500 = $0.005 < $0.01 dust threshold -> filtered out (would be $0.05 if unscaled).
+	if _, exists := bySymbol["DUST.US"]; exists {
+		t.Fatalf("expected DUST.US to be filtered by dust threshold, got %+v", bySymbol["DUST.US"])
+	}
+}

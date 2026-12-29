@@ -1,18 +1,23 @@
-import { useState, useEffect, useMemo, useRef } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { AvailableFund } from "./types"
 import * as api from "./api"
 import { useToast } from "./components/toast-context"
+
+interface RateState {
+  baseCurrency: string
+  rates: Record<string, string>
+}
 
 export function useExchangeRates(
   availableFunds: AvailableFund[],
   holdingCurrencies: string[],
   displayCurrency: string = "CNY"
 ) {
-  const [exchangeRates, setExchangeRates] = useState<Record<string, string>>({
-    [displayCurrency]: "1",
+  const [rateState, setRateState] = useState<RateState>({
+    baseCurrency: displayCurrency,
+    rates: { [displayCurrency]: "1" },
   })
   const { showToast } = useToast()
-  const prevDisplayCurrency = useRef(displayCurrency)
 
   const currenciesKey = useMemo(
     () =>
@@ -29,11 +34,6 @@ export function useExchangeRates(
   )
 
   useEffect(() => {
-    if (prevDisplayCurrency.current !== displayCurrency) {
-      prevDisplayCurrency.current = displayCurrency
-      setExchangeRates({ [displayCurrency]: "1" })
-    }
-
     const unique = currenciesKey ? currenciesKey.split(",") : []
     if (unique.length === 0) return
 
@@ -60,7 +60,7 @@ export function useExchangeRates(
       results.forEach((r) => {
         if (r.ok) rates[r.currency] = r.rate
       })
-      setExchangeRates(rates)
+      setRateState({ baseCurrency: displayCurrency, rates })
     })
 
     return () => {
@@ -68,5 +68,9 @@ export function useExchangeRates(
     }
   }, [currenciesKey, displayCurrency, showToast])
 
-  return exchangeRates
+  return useMemo(
+    () =>
+      rateState.baseCurrency === displayCurrency ? rateState.rates : { [displayCurrency]: "1" },
+    [rateState, displayCurrency]
+  )
 }

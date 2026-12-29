@@ -193,6 +193,11 @@ func (s *AccountSyncScheduler) ScheduleAccount(accountID uuid.UUID) {
 		s.UnscheduleAccount(accountID)
 		return
 	}
+	if cfg.SyncIntervalMinutes > models.MaxSyncIntervalMinutes {
+		slog.Warn("account sync interval exceeds maximum; stopping schedule", "accountId", accountID, "syncIntervalMinutes", cfg.SyncIntervalMinutes, "max", models.MaxSyncIntervalMinutes)
+		s.UnscheduleAccount(accountID)
+		return
+	}
 
 	interval := time.Duration(cfg.SyncIntervalMinutes) * time.Minute
 
@@ -246,6 +251,11 @@ func (s *AccountSyncScheduler) runScheduled(accountID uuid.UUID, version uint64)
 		return
 	}
 	if !cfg.Enabled || cfg.SyncIntervalMinutes <= 0 {
+		s.UnscheduleAccount(accountID)
+		return
+	}
+	if cfg.SyncIntervalMinutes > models.MaxSyncIntervalMinutes {
+		slog.Warn("account sync interval exceeds maximum; stopping schedule", "accountId", accountID, "syncIntervalMinutes", cfg.SyncIntervalMinutes, "max", models.MaxSyncIntervalMinutes)
 		s.UnscheduleAccount(accountID)
 		return
 	}

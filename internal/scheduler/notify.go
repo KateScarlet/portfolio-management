@@ -59,6 +59,12 @@ func (n *Notifier) CleanupPortfolio(userID, portfolioID uuid.UUID) {
 		}
 	}
 	n.mu.Unlock()
+
+	for _, ch := range n.channels {
+		if cc, ok := ch.(notifications.CleanupChannel); ok {
+			cc.CleanupPortfolio(userID, portfolioID)
+		}
+	}
 }
 
 func (n *Notifier) CleanupUser(userID uuid.UUID) {
@@ -80,6 +86,12 @@ func (n *Notifier) CleanupUser(userID uuid.UUID) {
 		}
 	}
 	n.mu.Unlock()
+
+	for _, ch := range n.channels {
+		if cc, ok := ch.(notifications.CleanupChannel); ok {
+			cc.CleanupUser(userID)
+		}
+	}
 }
 
 func (n *Notifier) loadPortfolioName(portfolioID uuid.UUID) string {

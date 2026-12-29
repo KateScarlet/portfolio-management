@@ -50,6 +50,13 @@ type Client struct {
 	http      *http.Client
 }
 
+// Close releases idle HTTP connections held by this client.
+func (c *Client) Close() {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+}
+
 type pushRequest struct {
 	DeviceKey string `json:"device_key"`
 	Title     string `json:"title"`

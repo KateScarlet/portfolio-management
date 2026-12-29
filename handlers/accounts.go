@@ -207,8 +207,8 @@ func CreateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 
 		interval := 60
 		if body.SyncConfig.SyncIntervalMinutes != nil {
-			if *body.SyncConfig.SyncIntervalMinutes < 0 {
-				c.JSON(consts.StatusBadRequest, map[string]string{"error": "同步间隔不能为负数"})
+			if *body.SyncConfig.SyncIntervalMinutes < 0 || *body.SyncConfig.SyncIntervalMinutes > models.MaxSyncIntervalMinutes {
+				c.JSON(consts.StatusBadRequest, map[string]string{"error": fmt.Sprintf("同步间隔必须在 0 到 %d 分钟之间（7天）", models.MaxSyncIntervalMinutes)})
 				return
 			}
 			interval = *body.SyncConfig.SyncIntervalMinutes
@@ -462,8 +462,8 @@ func UpdateAccount(db *gorm.DB, syncSchedulers ...*scheduler.AccountSyncSchedule
 					cfg.SyncMode = mode
 				}
 				if body.SyncConfig.SyncIntervalMinutes != nil {
-					if *body.SyncConfig.SyncIntervalMinutes < 0 {
-						return &httpError{status: consts.StatusBadRequest, msg: "同步间隔不能为负数"}
+					if *body.SyncConfig.SyncIntervalMinutes < 0 || *body.SyncConfig.SyncIntervalMinutes > models.MaxSyncIntervalMinutes {
+						return &httpError{status: consts.StatusBadRequest, msg: fmt.Sprintf("同步间隔必须在 0 到 %d 分钟之间（7天）", models.MaxSyncIntervalMinutes)}
 					}
 					cfgUpdates["sync_interval_minutes"] = *body.SyncConfig.SyncIntervalMinutes
 					cfg.SyncIntervalMinutes = *body.SyncConfig.SyncIntervalMinutes
@@ -778,7 +778,7 @@ func ListAllAccountHoldings(db *gorm.DB, router *marketsource.Router) app.Handle
 			holdings = filtered
 		}
 
-		if displayCurrency := c.Query("currency"); displayCurrency != "" {
+		if displayCurrency := normalizeCurrency(c.Query("currency")); displayCurrency != "" {
 			if err := convertHoldingsCurrency(holdings, lotsMap, displayCurrency, router, user.UserID); err != nil {
 				writeInternalError(c, err)
 				return
@@ -848,7 +848,7 @@ func ListAccountHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFu
 			return
 		}
 
-		if displayCurrency := c.Query("currency"); displayCurrency != "" {
+		if displayCurrency := normalizeCurrency(c.Query("currency")); displayCurrency != "" {
 			if err := convertHoldingsCurrency(holdings, lotsMap, displayCurrency, router, user.UserID); err != nil {
 				writeInternalError(c, err)
 				return

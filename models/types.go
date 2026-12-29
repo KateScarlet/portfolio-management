@@ -95,6 +95,10 @@ func (a Account) IsAPIManaged() bool {
 	return a.ManagementType == AccountManagementAPI
 }
 
+// MaxSyncIntervalMinutes caps automatic sync intervals (7 days) to prevent
+// time.Duration int64 overflow and runaway scheduling loops.
+const MaxSyncIntervalMinutes = 10080
+
 type AccountSyncConfig struct {
 	AccountID            uuid.UUID  `gorm:"type:uuid;primaryKey;comment:关联账户ID" json:"accountId"`
 	UserID               uuid.UUID  `gorm:"type:uuid;index;not null;comment:所属用户ID" json:"userId"`

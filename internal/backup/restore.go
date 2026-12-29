@@ -2,7 +2,9 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"uuid"
 
@@ -217,6 +219,15 @@ func ValidateBackup(file *BackupFile, mode RestoreMode) (BackupCounts, []string,
 		if st.PortfolioID != uuid.Nil() && !portfolioIDs[st.PortfolioID] {
 			return BackupCounts{}, nil, validationErr("设置项 %s 引用了不存在的组合 ID: %s", st.Key, st.PortfolioID)
 		}
+		if st.Key == "syncInterval" {
+			mins, err := strconv.Atoi(st.Value)
+			if err != nil {
+				return BackupCounts{}, nil, validationErr("设置项 syncInterval 必须为有效整数")
+			}
+			if mins < 0 || mins > models.MaxSyncIntervalMinutes {
+				return BackupCounts{}, nil, validationErr("设置项 syncInterval 必须在 0 到 %d 分钟之间（7天）", models.MaxSyncIntervalMinutes)
+			}
+		}
 		sk := st.Key + "|" + st.PortfolioID.String()
 		if settingKeys[sk] {
 			return BackupCounts{}, nil, validationErr("备份中存在重复的设置项: %s", st.Key)
@@ -341,6 +352,19 @@ func RestoreUserBackup(ctx context.Context, db *gorm.DB, userID uuid.UUID, file 
 	var removedSyncAccountIDs []uuid.UUID
 
 	err = db.Transaction(func(tx *gorm.DB) error {
+		// Serialize concurrent restores (and default portfolio/account creation)
+		// for the same user under PostgreSQL READ COMMITTED.
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext('backup_restore'), hashtext(?))", userID.String()).Error; err != nil {
+			return err
+		}
+		var user models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("id = ?", userID).
+			First(&user).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+
 		existingPortfolioNames := make(map[string]bool)
 		existingAccountNames := make(map[string]bool)
 		existingUserSettings := make(map[string]bool)

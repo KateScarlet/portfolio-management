@@ -18,12 +18,17 @@ import (
 
 func convertHoldingsCurrency(holdings []models.Holding, lotsMap map[uuid.UUID][]models.HoldingLot, targetCurrency string, router *marketsource.Router, userID uuid.UUID) error {
 	conv := router.NewRateConverter(userID, targetCurrency)
+	target := conv.TargetCurrency()
 	for i := range holdings {
 		h := &holdings[i]
-		if h.Currency == "" || h.Currency == targetCurrency {
+		from := normalizeCurrency(h.Currency)
+		if from == "" {
+			from = "CNY"
+		}
+		if from == target {
 			continue
 		}
-		rate, err := conv.Rate(h.Currency)
+		rate, err := conv.Rate(from)
 		if err != nil {
 			return err
 		}
@@ -39,7 +44,7 @@ func convertHoldingsCurrency(holdings []models.Holding, lotsMap map[uuid.UUID][]
 			lots[j].CostPrice = lots[j].CostPrice.Mul(rate)
 			lots[j].ValueAdded = lots[j].ValueAdded.Mul(rate)
 		}
-		h.Currency = targetCurrency
+		h.Currency = target
 	}
 	return nil
 }
@@ -106,7 +111,7 @@ func ListHoldings(db *gorm.DB, router *marketsource.Router) app.HandlerFunc {
 			return
 		}
 
-		if displayCurrency := c.Query("currency"); displayCurrency != "" {
+		if displayCurrency := normalizeCurrency(c.Query("currency")); displayCurrency != "" {
 			if err := convertHoldingsCurrency(holdings, lotsMap, displayCurrency, router, user.UserID); err != nil {
 				writeInternalError(c, err)
 				return

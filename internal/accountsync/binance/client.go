@@ -1195,14 +1195,18 @@ func (c *Client) Sync(ctx context.Context, mode string, creds accountsync.Creden
 			}
 			underlying := strings.ToUpper(strings.TrimSpace(tok.UnderlyingEquitySymbol))
 			shares := combinedTotal
+			multiplier := decimal.NewFromInt(1)
 			if tok.MultiplierValid == nil || *tok.MultiplierValid {
 				if mult := parsePositiveDecimal(tok.Multiplier); mult.IsPositive() {
+					multiplier = mult
 					shares = combinedTotal.Mul(mult)
 				}
 			}
 			price := getUSEquityPrice(underlying)
 			if !price.IsPositive() {
-				price = resolveUSDPrice(asset, tickers)
+				if tokenPrice := resolveUSDPrice(asset, tickers); tokenPrice.IsPositive() {
+					price = tokenPrice.Div(multiplier)
+				}
 			}
 			if price.IsPositive() && shares.Mul(price).LessThan(dustThreshold) {
 				continue

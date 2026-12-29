@@ -14,6 +14,8 @@ import (
 	"gorm.io/gorm"
 )
 
+var _ notifications.CleanupChannel = (*Channel)(nil)
+
 // Channel implements notifications.Channel for Telegram.
 type Channel struct {
 	db      *gorm.DB
@@ -23,12 +25,27 @@ type Channel struct {
 // NewChannel creates a new Telegram notification channel.
 func NewChannel(db *gorm.DB) *Channel {
 	return &Channel{
-		db:      db,
-		clients: notifications.NewClientCache[string, *Client](),
+		db: db,
+		clients: notifications.NewClientCacheWithEvict[string, *Client](func(cl *Client) {
+			cl.Close()
+		}),
 	}
 }
 
 func (c *Channel) Name() string { return "telegram" }
+
+// CleanupPortfolio evicts any cached Telegram client for the given portfolio.
+func (c *Channel) CleanupPortfolio(userID, portfolioID uuid.UUID) {
+	c.clients.Delete(notifications.StateKey(userID, portfolioID))
+}
+
+// CleanupUser evicts all cached Telegram clients belonging to the given user.
+func (c *Channel) CleanupUser(userID uuid.UUID) {
+	prefix := userID.String() + ":"
+	c.clients.DeleteIf(func(k string) bool {
+		return strings.HasPrefix(k, prefix)
+	})
+}
 
 func (c *Channel) IsEnabled(userID, portfolioID uuid.UUID, db *gorm.DB) bool {
 	return notifications.IsEnabled(db, userID, portfolioID, "telegramEnabled")

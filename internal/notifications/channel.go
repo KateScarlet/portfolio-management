@@ -33,6 +33,13 @@ type Channel interface {
 	SendSummary(userID, portfolioID uuid.UUID, portfolioName string, data SummaryData, db *gorm.DB) error
 }
 
+// CleanupChannel is optionally implemented by channels that cache per-portfolio
+// or per-user client state (such as HTTP transports or credentials).
+type CleanupChannel interface {
+	CleanupPortfolio(userID, portfolioID uuid.UUID)
+	CleanupUser(userID uuid.UUID)
+}
+
 // PriceAlert represents a single price change alert item.
 type PriceAlert struct {
 	Arrow     string // 📈 / 📉
@@ -175,11 +182,21 @@ type cachedEntry[T any] struct {
 type ClientCache[K comparable, T any] struct {
 	mu      sync.RWMutex
 	entries map[K]cachedEntry[T]
+	onEvict func(T)
 }
 
 // NewClientCache creates an empty ClientCache.
 func NewClientCache[K comparable, T any]() *ClientCache[K, T] {
 	return &ClientCache[K, T]{entries: make(map[K]cachedEntry[T])}
+}
+
+// NewClientCacheWithEvict creates an empty ClientCache that calls onEvict (outside
+// the cache lock) whenever an entry is deleted or replaced.
+func NewClientCacheWithEvict[K comparable, T any](onEvict func(T)) *ClientCache[K, T] {
+	return &ClientCache[K, T]{
+		entries: make(map[K]cachedEntry[T]),
+		onEvict: onEvict,
+	}
 }
 
 // GetOrCreate returns the cached client when credKey matches, otherwise calls build and caches the result.
@@ -197,15 +214,60 @@ func (c *ClientCache[K, T]) GetOrCreate(key K, credKey string, build func() (T, 
 		return zero, err
 	}
 
+	var evicted T
+	var hadEvicted bool
 	c.mu.Lock()
+	if prev, exists := c.entries[key]; exists {
+		evicted = prev.client
+		hadEvicted = true
+	}
 	c.entries[key] = cachedEntry[T]{client: client, credKey: credKey}
+	onEvict := c.onEvict
 	c.mu.Unlock()
+
+	if hadEvicted && onEvict != nil {
+		onEvict(evicted)
+	}
 	return client, nil
 }
 
 // Delete removes any cached client for key.
 func (c *ClientCache[K, T]) Delete(key K) {
+	var evicted T
+	var hadEvicted bool
 	c.mu.Lock()
-	delete(c.entries, key)
+	if prev, exists := c.entries[key]; exists {
+		evicted = prev.client
+		hadEvicted = true
+		delete(c.entries, key)
+	}
+	onEvict := c.onEvict
 	c.mu.Unlock()
+
+	if hadEvicted && onEvict != nil {
+		onEvict(evicted)
+	}
+}
+
+// DeleteIf removes all cached clients whose keys satisfy match.
+func (c *ClientCache[K, T]) DeleteIf(match func(K) bool) {
+	if match == nil {
+		return
+	}
+	var evicted []T
+	c.mu.Lock()
+	onEvict := c.onEvict
+	for k, entry := range c.entries {
+		if match(k) {
+			if onEvict != nil {
+				evicted = append(evicted, entry.client)
+			}
+			delete(c.entries, k)
+		}
+	}
+	c.mu.Unlock()
+
+	for _, client := range evicted {
+		onEvict(client)
+	}
 }

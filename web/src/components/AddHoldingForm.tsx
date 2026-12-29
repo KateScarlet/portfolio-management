@@ -129,12 +129,13 @@ export default function AddHoldingForm({
       }
 
       const authoritativeSymbol = data.symbol || trimmedSymbol.toUpperCase()
-      const targetCurrency =
+      const fallbackCurrency =
         market === "US" || market === "CRYPTO" || market === "COMMODITY_INTL"
           ? "USD"
           : market === "HK"
             ? "HKD"
             : "CNY"
+      const targetCurrency = data.currency?.trim().toUpperCase() || fallbackCurrency
 
       await onAddHolding({
         assetId,

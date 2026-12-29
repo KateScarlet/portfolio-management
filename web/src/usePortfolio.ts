@@ -1,4 +1,12 @@
-import { useState, useEffect, useCallback, useMemo } from "react"
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  type Dispatch,
+  type SetStateAction,
+} from "react"
 import Decimal from "decimal.js"
 import {
   ASSET_ORDER,
@@ -11,35 +19,63 @@ import {
 import * as api from "./api"
 import { toDecimal } from "./utils"
 
+interface PortfolioDataState {
+  portfolioId: string | null
+  holdings: MergedHolding[]
+  history: PortfolioRecord[]
+}
+
 export function usePortfolio(
   portfolioId: string | null,
   displayCurrency: string = "CNY",
   exchangeRates: Record<string, string> = {}
 ) {
-  const [holdings, setHoldings] = useState<MergedHolding[]>([])
-  const [history, setHistory] = useState<PortfolioRecord[]>([])
-  const [loading, setLoading] = useState(true)
+  const [state, setState] = useState<PortfolioDataState>({
+    portfolioId: null,
+    holdings: [],
+    history: [],
+  })
+  const [loadedPortfolioId, setLoadedPortfolioId] = useState<string | null>(null)
+  const activePortfolioIdRef = useRef<string | null>(portfolioId)
+  const holdingsReqSeqRef = useRef(0)
+  const historyReqSeqRef = useRef(0)
 
   useEffect(() => {
+    activePortfolioIdRef.current = portfolioId
+    const hSeq = ++holdingsReqSeqRef.current
+    const rSeq = ++historyReqSeqRef.current
     let cancelled = false
     if (!portfolioId) {
       return
     }
     const fetch = async () => {
-      setLoading(true)
       try {
         const [h, r] = await Promise.all([
           api.fetchHoldings(portfolioId),
           api.fetchRecords(portfolioId),
         ])
-        if (!cancelled) {
-          setHoldings(h)
-          setHistory(r)
-        }
+        if (cancelled || activePortfolioIdRef.current !== portfolioId) return
+        setState((prev) => ({
+          portfolioId,
+          holdings:
+            hSeq === holdingsReqSeqRef.current
+              ? h
+              : prev.portfolioId === portfolioId
+                ? prev.holdings
+                : [],
+          history:
+            rSeq === historyReqSeqRef.current
+              ? r
+              : prev.portfolioId === portfolioId
+                ? prev.history
+                : [],
+        }))
       } catch (e) {
         console.error(e)
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled && activePortfolioIdRef.current === portfolioId) {
+          setLoadedPortfolioId(portfolioId)
+        }
       }
     }
     void fetch()
@@ -47,6 +83,30 @@ export function usePortfolio(
       cancelled = true
     }
   }, [portfolioId])
+
+  const holdings = useMemo(
+    () => (state.portfolioId === portfolioId ? state.holdings : []),
+    [state.portfolioId, state.holdings, portfolioId]
+  )
+  const history = useMemo(
+    () => (state.portfolioId === portfolioId ? state.history : []),
+    [state.portfolioId, state.history, portfolioId]
+  )
+  const loading = Boolean(portfolioId) && loadedPortfolioId !== portfolioId
+
+  const setHoldings = useCallback<Dispatch<SetStateAction<MergedHolding[]>>>((updater) => {
+    const targetPortfolioId = activePortfolioIdRef.current
+    if (!targetPortfolioId) return
+    setState((prev) => {
+      const currentHoldings = prev.portfolioId === targetPortfolioId ? prev.holdings : []
+      const nextHoldings = typeof updater === "function" ? updater(currentHoldings) : updater
+      return {
+        portfolioId: targetPortfolioId,
+        holdings: nextHoldings,
+        history: prev.portfolioId === targetPortfolioId ? prev.history : [],
+      }
+    })
+  }, [])
 
   const assets = useMemo<Record<AssetId, string>>(() => {
     const totals = {} as Record<AssetId, Decimal>
@@ -68,9 +128,15 @@ export function usePortfolio(
 
   const refetchHoldings = useCallback(async () => {
     if (!portfolioId) return
+    const hSeq = ++holdingsReqSeqRef.current
     try {
       const h = await api.fetchHoldings(portfolioId)
-      setHoldings(h)
+      if (activePortfolioIdRef.current !== portfolioId || hSeq !== holdingsReqSeqRef.current) return
+      setState((prev) => ({
+        portfolioId,
+        holdings: h,
+        history: prev.portfolioId === portfolioId ? prev.history : [],
+      }))
     } catch (e) {
       console.error("Failed to refetch holdings", e)
     }
@@ -78,13 +144,29 @@ export function usePortfolio(
 
   const refetchAll = useCallback(async () => {
     if (!portfolioId) return
+    const hSeq = ++holdingsReqSeqRef.current
+    const rSeq = ++historyReqSeqRef.current
     try {
       const [h, r] = await Promise.all([
         api.fetchHoldings(portfolioId),
         api.fetchRecords(portfolioId),
       ])
-      setHoldings(h)
-      setHistory(r)
+      if (activePortfolioIdRef.current !== portfolioId) return
+      setState((prev) => ({
+        portfolioId,
+        holdings:
+          hSeq === holdingsReqSeqRef.current
+            ? h
+            : prev.portfolioId === portfolioId
+              ? prev.holdings
+              : [],
+        history:
+          rSeq === historyReqSeqRef.current
+            ? r
+            : prev.portfolioId === portfolioId
+              ? prev.history
+              : [],
+      }))
     } catch (e) {
       console.error("Failed to refetch portfolio data", e)
     }
@@ -128,9 +210,16 @@ export function usePortfolio(
   )
 
   const prependRecord = useCallback((record: PortfolioRecord) => {
-    setHistory((prev) => {
-      if (prev.some((r) => r.id === record.id)) return prev
-      return [record, ...prev]
+    const targetPortfolioId = activePortfolioIdRef.current
+    if (!targetPortfolioId) return
+    setState((prev) => {
+      const currentHistory = prev.portfolioId === targetPortfolioId ? prev.history : []
+      if (currentHistory.some((r) => r.id === record.id)) return prev
+      return {
+        portfolioId: targetPortfolioId,
+        holdings: prev.portfolioId === targetPortfolioId ? prev.holdings : [],
+        history: [record, ...currentHistory],
+      }
     })
   }, [])
 
@@ -138,19 +227,32 @@ export function usePortfolio(
     if (!portfolioId) return
     try {
       const result = await api.createRecord(portfolioId, displayCurrency)
-      prependRecord(result)
+      if (activePortfolioIdRef.current !== portfolioId) return
+      setState((prev) => {
+        const currentHistory = prev.portfolioId === portfolioId ? prev.history : []
+        if (currentHistory.some((r) => r.id === result.id)) return prev
+        return {
+          portfolioId,
+          holdings: prev.portfolioId === portfolioId ? prev.holdings : [],
+          history: [result, ...currentHistory],
+        }
+      })
     } catch (e) {
       console.error("Failed to save record", e)
       throw e
     }
-  }, [portfolioId, displayCurrency, prependRecord])
+  }, [portfolioId, displayCurrency])
 
   const deleteRecord = useCallback(
     async (id: string) => {
       if (!portfolioId) return
       try {
         await api.deleteRecord(portfolioId, id)
-        setHistory((prev) => prev.filter((r) => r.id !== id))
+        if (activePortfolioIdRef.current !== portfolioId) return
+        setState((prev) => {
+          if (prev.portfolioId !== portfolioId) return prev
+          return { ...prev, history: prev.history.filter((r) => r.id !== id) }
+        })
       } catch (e) {
         console.error("Failed to delete record", e)
         throw e

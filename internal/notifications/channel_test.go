@@ -2,6 +2,8 @@ package notifications
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -237,4 +239,31 @@ func TestClientCache_HitRotateErrorDeleteAndConcurrency(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestClientCache_OnEvictAndDeleteIf(t *testing.T) {
+	var mu sync.Mutex
+	var evicted []string
+	cache := NewClientCacheWithEvict[string, string](func(v string) {
+		mu.Lock()
+		evicted = append(evicted, v)
+		mu.Unlock()
+	})
+
+	_, _ = cache.GetOrCreate("u1:p1", "c1", func() (string, error) { return "u1-p1-v1", nil })
+	_, _ = cache.GetOrCreate("u1:p2", "c1", func() (string, error) { return "u1-p2-v1", nil })
+	_, _ = cache.GetOrCreate("u2:p1", "c1", func() (string, error) { return "u2-p1-v1", nil })
+
+	// Replace u1:p1 -> evicts u1-p1-v1
+	_, _ = cache.GetOrCreate("u1:p1", "c2", func() (string, error) { return "u1-p1-v2", nil })
+	// Delete u2:p1 -> evicts u2-p1-v1
+	cache.Delete("u2:p1")
+	// DeleteIf u1: -> evicts u1-p1-v2 and u1-p2-v1
+	cache.DeleteIf(func(k string) bool { return strings.HasPrefix(k, "u1:") })
+
+	slices.Sort(evicted)
+	want := []string{"u1-p1-v1", "u1-p1-v2", "u1-p2-v1", "u2-p1-v1"}
+	if !slices.Equal(evicted, want) {
+		t.Fatalf("evicted = %v, want %v", evicted, want)
+	}
 }

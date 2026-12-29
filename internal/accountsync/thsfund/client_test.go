@@ -7,9 +7,11 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"portfolio-management/internal/accountsync"
 	"portfolio-management/models"
@@ -103,7 +105,9 @@ func TestScanLoginPKCEFlow(t *testing.T) {
 	client.gatewayURL = srv.URL
 	client.apiBaseURL = srv.URL
 
-	authURL, sessionID, err := client.StartScanSession(context.Background(), accountsync.Credentials{
+	ownerID := uuid.New()
+	otherUserID := uuid.New()
+	authURL, sessionID, err := client.StartScanSession(context.Background(), ownerID, accountsync.Credentials{
 		"deviceName": "my-mac",
 	})
 	if err != nil {
@@ -113,25 +117,116 @@ func TestScanLoginPKCEFlow(t *testing.T) {
 		t.Fatalf("unexpected session result: authURL=%q sessionID=%q", authURL, sessionID)
 	}
 
+	// Unscoped ExchangeCode must be rejected to prevent bypassing ownership checks
+	if _, err := client.ExchangeCode(context.Background(), nil, sessionID); err == nil {
+		t.Fatalf("expected unscoped ExchangeCode to be rejected")
+	}
+	// Another user must not be able to exchange or inspect the owner's session
+	if _, err := client.ExchangeScanSession(context.Background(), otherUserID, nil, sessionID); err == nil || !strings.Contains(err.Error(), "不存在或已过期") {
+		t.Fatalf("expected cross-user ExchangeScanSession to be rejected, got %v", err)
+	}
+
 	// First poll: CREATED -> waiting error
-	if _, err := client.ExchangeCode(context.Background(), nil, sessionID); err == nil || !strings.Contains(err.Error(), "尚未扫码") {
+	if _, err := client.ExchangeScanSession(context.Background(), ownerID, nil, sessionID); err == nil || !strings.Contains(err.Error(), "尚未扫码") {
 		t.Fatalf("expected CREATED waiting error, got %v", err)
 	}
 	// Second poll: SCANNED -> waiting error
-	if _, err := client.ExchangeCode(context.Background(), nil, sessionID); err == nil || !strings.Contains(err.Error(), "已扫码") {
+	if _, err := client.ExchangeScanSession(context.Background(), ownerID, nil, sessionID); err == nil || !strings.Contains(err.Error(), "已扫码") {
 		t.Fatalf("expected SCANNED waiting error, got %v", err)
 	}
 	// Third poll: APPROVED -> exchanges and returns credentials
-	creds, err := client.ExchangeCode(context.Background(), accountsync.Credentials{"deviceName": "my-mac"}, sessionID)
+	creds, err := client.ExchangeScanSession(context.Background(), ownerID, accountsync.Credentials{"deviceName": "my-mac"}, sessionID)
 	if err != nil {
-		t.Fatalf("ExchangeCode failed: %v", err)
+		t.Fatalf("ExchangeScanSession failed: %v", err)
 	}
 	if creds["refreshToken"] != "rt-initial" || creds["deviceHash"] != "dh-abc" || creds["deviceInfo"] != capturedDeviceInfo {
 		t.Fatalf("unexpected exchanged creds: %+v", creds)
 	}
 	// Reusing sessionID after completion should fail
-	if _, err := client.ExchangeCode(context.Background(), nil, sessionID); err == nil {
+	if _, err := client.ExchangeScanSession(context.Background(), ownerID, nil, sessionID); err == nil {
 		t.Fatalf("expected consumed sessionID to fail")
+	}
+}
+
+func TestStartScanSession_PerUserQuotaAndNoCrossUserEviction(t *testing.T) {
+	var seq int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != scanCreatePath {
+			http.NotFound(w, r)
+			return
+		}
+		seq++
+		sid := "sess-" + strconv.Itoa(seq)
+		_ = json.MarshalWrite(w, map[string]any{
+			"code": 0,
+			"data": map[string]any{
+				"sessionId":    sid,
+				"browserUrl":   "https://example.invalid/scan?s=" + sid,
+				"sdkPollToken": "pt-" + sid,
+				"expiresIn":    300,
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client := New()
+	client.gatewayURL = srv.URL
+	client.apiBaseURL = srv.URL
+
+	victim := uuid.New()
+	attacker := uuid.New()
+
+	_, victimSID, err := client.StartScanSession(context.Background(), victim, nil)
+	if err != nil {
+		t.Fatalf("victim StartScanSession failed: %v", err)
+	}
+
+	// Attacker starts more than maxPendingScanSessionsPerUser sessions; only attacker's oldest are evicted.
+	for i := range maxPendingScanSessionsPerUser + 3 {
+		if _, _, err := client.StartScanSession(context.Background(), attacker, nil); err != nil {
+			t.Fatalf("attacker StartScanSession %d failed: %v", i, err)
+		}
+	}
+
+	client.mu.Lock()
+	_, victimStillPresent := client.scanSessions[victimSID]
+	attackerCount := 0
+	for _, s := range client.scanSessions {
+		if s.UserID == attacker {
+			attackerCount++
+		}
+	}
+	client.mu.Unlock()
+
+	if !victimStillPresent {
+		t.Fatalf("expected victim scan session %q to remain intact", victimSID)
+	}
+	if attackerCount != maxPendingScanSessionsPerUser {
+		t.Fatalf("expected attacker sessions capped at %d, got %d", maxPendingScanSessionsPerUser, attackerCount)
+	}
+
+	// Even when the global map is full, another user's new session must fail rather than evict victim's session.
+	client.mu.Lock()
+	for i := len(client.scanSessions); i < maxPendingScanSessions; i++ {
+		id := "filler-" + strconv.Itoa(i)
+		client.scanSessions[id] = pendingScanSession{
+			UserID:    uuid.New(),
+			SessionID: id,
+			ExpiresAt: time.Now().Add(5 * time.Minute),
+		}
+	}
+	client.mu.Unlock()
+
+	if _, _, err := client.StartScanSession(context.Background(), uuid.New(), nil); err == nil || !strings.Contains(err.Error(), "已满") {
+		t.Fatalf("expected global capacity error without cross-user eviction, got %v", err)
+	}
+
+	client.mu.Lock()
+	_, victimStillPresent = client.scanSessions[victimSID]
+	client.mu.Unlock()
+	if !victimStillPresent {
+		t.Fatalf("expected victim scan session %q to survive global cap pressure", victimSID)
 	}
 }
 

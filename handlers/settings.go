@@ -70,7 +70,7 @@ func UpdateSetting(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFunc {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "syncInterval 必须为有效整数"})
 				return
 			}
-			if mins < 0 || mins > 10080 {
+			if mins < 0 || mins > models.MaxSyncIntervalMinutes {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "syncInterval 必须在 0 到 10080 分钟之间（7天）"})
 				return
 			}
@@ -313,6 +313,12 @@ func BatchUpdateSettings(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFu
 					return
 				}
 			}
+			if key == "barkServerURL" {
+				if _, err := bark.ValidateServerURL(value); err != nil {
+					c.JSON(consts.StatusBadRequest, map[string]string{"error": "无效的 Bark 服务器地址"})
+					return
+				}
+			}
 			if snapshot.IsSnapshotSettingKey(key) {
 				if err := snapshot.ValidateSetting(key, value); err != nil {
 					c.JSON(consts.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -328,7 +334,7 @@ func BatchUpdateSettings(db *gorm.DB, s *scheduler.PriceScheduler) app.HandlerFu
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "syncInterval 必须为有效整数"})
 				return
 			}
-			if mins < 0 || mins > 10080 {
+			if mins < 0 || mins > models.MaxSyncIntervalMinutes {
 				c.JSON(consts.StatusBadRequest, map[string]string{"error": "syncInterval 必须在 0 到 10080 分钟之间（7天）"})
 				return
 			}

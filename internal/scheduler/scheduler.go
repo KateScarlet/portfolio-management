@@ -158,6 +158,11 @@ func (s *PriceScheduler) schedulePortfolio(userID, portfolioID uuid.UUID) {
 		s.stopSchedule(userID, portfolioID)
 		return
 	}
+	if interval > models.MaxSyncIntervalMinutes {
+		slog.Warn("portfolio syncInterval exceeds maximum; stopping schedule", "userId", userID, "portfolioId", portfolioID, "syncInterval", interval, "max", models.MaxSyncIntervalMinutes)
+		s.stopSchedule(userID, portfolioID)
+		return
+	}
 
 	key := syncKey(userID, portfolioID)
 	s.mu.Lock()

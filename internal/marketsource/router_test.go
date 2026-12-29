@@ -727,3 +727,51 @@ func TestRouter_ResolveDisplayName(t *testing.T) {
 		}
 	})
 }
+
+func TestRouterCaches_DisableTouchOnHit(t *testing.T) {
+	src := &mockSource{name: "eastmoney", markets: []string{"US", "EXCHANGE"}}
+	r := NewRouter(nil, map[string]MarketSource{"eastmoney": src, "sina": src})
+	t.Cleanup(r.Close)
+	r.cacheTTL = 40 * time.Millisecond
+
+	if _, err := r.FetchQuote(uuid.UUID{}, "AAPL", "US"); err != nil {
+		t.Fatalf("initial quote fetch: %v", err)
+	}
+	if _, err := r.ExchangeRate(uuid.UUID{}, "USDCNY"); err != nil {
+		t.Fatalf("initial rate fetch: %v", err)
+	}
+	r.nameCache.Set("name-key", "Apple", 40*time.Millisecond)
+	r.historyCache.Set("hist-key", []HistoricalPoint{{Close: decimal.NewFromInt(1)}}, 40*time.Millisecond)
+	r.userCache.Set("user-key", &userConfigEntry{}, 40*time.Millisecond)
+
+	// Hit all caches repeatedly over ~60ms (> 40ms TTL). With touch-on-hit enabled,
+	// each hit would extend expiration by another 40ms and keep all entries alive.
+	for range 4 {
+		time.Sleep(15 * time.Millisecond)
+		if _, err := r.FetchQuote(uuid.UUID{}, "AAPL", "US"); err != nil {
+			t.Fatalf("quote fetch: %v", err)
+		}
+		if _, err := r.ExchangeRate(uuid.UUID{}, "USDCNY"); err != nil {
+			t.Fatalf("rate fetch: %v", err)
+		}
+		_ = r.nameCache.Get("name-key")
+		_ = r.historyCache.Get("hist-key")
+		_ = r.userCache.Get("user-key")
+	}
+
+	if got := src.quoteCalls.Load(); got < 2 {
+		t.Errorf("expected quote cache to expire despite repeated hits, got %d source calls", got)
+	}
+	if got := src.exchangeCalls.Load(); got < 2 {
+		t.Errorf("expected exchange rate cache to expire despite repeated hits, got %d source calls", got)
+	}
+	if r.nameCache.Get("name-key") != nil {
+		t.Errorf("expected nameCache entry to expire despite repeated hits")
+	}
+	if r.historyCache.Get("hist-key") != nil {
+		t.Errorf("expected historyCache entry to expire despite repeated hits")
+	}
+	if r.userCache.Get("user-key") != nil {
+		t.Errorf("expected userCache entry to expire despite repeated hits")
+	}
+}

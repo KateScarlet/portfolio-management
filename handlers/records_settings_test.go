@@ -780,3 +780,36 @@ func TestUpdateCardLayout_Validation(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchUpdateSettings_ValidatesBarkServerURL(t *testing.T) {
+	db := setupTestDB(t)
+
+	for _, badURL := range []string{
+		"http://127.0.0.1:8080",
+		"http://localhost:8080",
+		"ftp://bark.example.com",
+		"https://bark.example.com?foo=bar",
+	} {
+		t.Run("rejects_"+badURL, func(t *testing.T) {
+			c := newUserCtx("PUT", "/api/settings", map[string]string{
+				"barkServerURL": badURL,
+			})
+			BatchUpdateSettings(db, nil)(context.Background(), c)
+			if c.Response.StatusCode() != 400 || !strings.Contains(string(c.Response.Body()), "无效的 Bark 服务器地址") {
+				t.Fatalf("expected 400 for barkServerURL=%q, got %d: %s", badURL, c.Response.StatusCode(), string(c.Response.Body()))
+			}
+		})
+	}
+
+	for _, goodURL := range []string{"", "https://api.day.app"} {
+		t.Run("allows_"+goodURL, func(t *testing.T) {
+			c := newUserCtx("PUT", "/api/settings", map[string]string{
+				"barkServerURL": goodURL,
+			})
+			BatchUpdateSettings(db, nil)(context.Background(), c)
+			if c.Response.StatusCode() != 200 {
+				t.Fatalf("expected 200 for barkServerURL=%q, got %d: %s", goodURL, c.Response.StatusCode(), string(c.Response.Body()))
+			}
+		})
+	}
+}

@@ -213,3 +213,81 @@ func TestAggregatePortfolioPoints_LOCFAndLateStart(t *testing.T) {
 		t.Fatalf("expected aggregate TWR ~0.10, got %v", res.Metrics.TWR)
 	}
 }
+
+func TestApplyBenchmark_LateStartUsesAlignedWindow(t *testing.T) {
+	// Portfolio starts in 2024-01 and doubles (+100%) before the benchmark begins in 2025-01.
+	// Over the aligned window (2025-01 .. 2025-04), portfolio moves identically to the benchmark (+20%).
+	t0 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	t1 := time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC)
+	t2 := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	t3 := time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC)
+	t4 := time.Date(2025, 3, 3, 0, 0, 0, 0, time.UTC)
+	t5 := time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
+
+	res, err := Compute(ComputeInput{
+		Points: []ValuationPoint{
+			{Timestamp: t0, Total: d("100"), Principal: d("100")},
+			{Timestamp: t1, Total: d("150"), Principal: d("100")},
+			{Timestamp: t2, Total: d("200"), Principal: d("100")},
+			{Timestamp: t3, Total: d("220"), Principal: d("100")},
+			{Timestamp: t4, Total: d("210"), Principal: d("100")},
+			{Timestamp: t5, Total: d("240"), Principal: d("100")},
+		},
+		Now:          t5,
+		RiskFreeRate: DefaultRiskFreeRate,
+		Currency:     "CNY",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	spec, _, _ := ValidateBenchmark("CSIA500")
+	ApplyBenchmark(&res, spec, []BenchmarkPoint{
+		{Date: "2025-01-02", Close: 1000},
+		{Date: "2025-02-03", Close: 1100},
+		{Date: "2025-03-03", Close: 1050},
+		{Date: "2025-04-01", Close: 1200},
+	})
+
+	if res.Benchmark.Return == nil || !approxEqual(*res.Benchmark.Return, 0.2, 1e-9) {
+		t.Fatalf("expected benchmark return 0.2, got %v", res.Benchmark.Return)
+	}
+	// Aligned portfolio return is 240/200 - 1 = 0.2, so ExcessReturn must be 0.0 (not 1.4 - 0.2 = 1.2).
+	if res.Benchmark.ExcessReturn == nil || !approxEqual(*res.Benchmark.ExcessReturn, 0.0, 1e-9) {
+		t.Fatalf("expected aligned excess return 0.0, got %v", res.Benchmark.ExcessReturn)
+	}
+	if res.Benchmark.Beta == nil || !approxEqual(*res.Benchmark.Beta, 1.0, 1e-6) {
+		t.Fatalf("expected beta ~1.0, got %v", res.Benchmark.Beta)
+	}
+	if res.Benchmark.Alpha == nil || !approxEqual(*res.Benchmark.Alpha, 0.0, 1e-6) {
+		t.Fatalf("expected aligned alpha ~0.0, got %v", res.Benchmark.Alpha)
+	}
+	// Portfolio and benchmark returns match exactly over the aligned window, so IR must be nil or ~0.
+	if res.Benchmark.InformationRatio != nil && !approxEqual(*res.Benchmark.InformationRatio, 0.0, 1e-6) {
+		t.Fatalf("expected aligned IR nil or ~0.0, got %v", res.Benchmark.InformationRatio)
+	}
+
+	// Outperformance case over aligned window: portfolio ends at 260 (+30% vs benchmark +20%).
+	resOut := res
+	resOut.Series = append([]SeriesPoint(nil), res.Series...)
+	resOut.Series[len(resOut.Series)-1].NAV = 2.6
+	ApplyBenchmark(&resOut, spec, []BenchmarkPoint{
+		{Date: "2025-01-02", Close: 1000},
+		{Date: "2025-02-03", Close: 1100},
+		{Date: "2025-03-03", Close: 1050},
+		{Date: "2025-04-01", Close: 1200},
+	})
+	if resOut.Benchmark.ExcessReturn == nil || !approxEqual(*resOut.Benchmark.ExcessReturn, 0.1, 1e-9) {
+		t.Fatalf("expected aligned excess return 0.1 (0.3 - 0.2), got %v", resOut.Benchmark.ExcessReturn)
+	}
+	if resOut.Benchmark.InformationRatio == nil || *resOut.Benchmark.InformationRatio <= 0 {
+		t.Fatalf("expected positive aligned IR, got %v", resOut.Benchmark.InformationRatio)
+	}
+	alignedSpanDays := t5.Sub(t2).Hours() / 24.0
+	wantPortAnn := math.Pow(1.3, 365.25/alignedSpanDays) - 1.0
+	wantBenchAnn := math.Pow(1.2, 365.25/alignedSpanDays) - 1.0
+	wantAlpha := wantPortAnn - (resOut.RiskFreeRate + *resOut.Benchmark.Beta*(wantBenchAnn-resOut.RiskFreeRate))
+	if resOut.Benchmark.Alpha == nil || !approxEqual(*resOut.Benchmark.Alpha, wantAlpha, 1e-6) {
+		t.Fatalf("expected aligned alpha %f, got %v", wantAlpha, resOut.Benchmark.Alpha)
+	}
+}
